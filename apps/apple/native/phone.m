@@ -6,7 +6,7 @@
 #undef blood_ui_a11y_update
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-enum { WENT_AWAY = 1, CAME_BACK = 2, THEME_CHANGED = 3, SWIPED_BACK = 4 };
+enum { CAME_BACK = 1, THEME_CHANGED = 2, SWIPED_BACK = 3 };
 typedef NS_ENUM(NSUInteger, Typing) { TypingNothing, TypingText, TypingAddress, TypingEmail, TypingDigits, TypingSecret };
 
 /// Blood's view plus what an iPhone app needs around it: a real keyboard, paste, coasting and swiping back.
@@ -183,7 +183,6 @@ static __weak WardenSurface *shown;
     UIView *cover = _cover;
     dispatch_async(dispatch_get_main_queue(), ^{ [cover removeFromSuperview]; });
 }
-- (void)sceneDidEnterBackground:(UIScene *)scene { [shown tell:WENT_AWAY]; }
 - (void)sceneWillEnterForeground:(UIScene *)scene { [shown tell:CAME_BACK]; }
 @end
 

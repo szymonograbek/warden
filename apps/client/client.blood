@@ -10,6 +10,8 @@ pub struct Client {
     priv refused_edit: Option<Edit>
     priv handover: Handover
     priv shown_overview: Option<leases.Overview>
+    priv open_until: i64
+    priv agent_until: i64
 }
 
 @derive(Eq)
@@ -39,7 +41,7 @@ pub fn Client.start(folder: str, platform: session.Platform, device_name: str) -
     let saved = (try read_account(account_file)).ok()
     let id = if saved is .Some(account) { account.device_id.clone() } else { std.Uuid.v4()?.text() }
     let device = session.Device { platform, name: device_name.clone(), id }
-    Client { device, account_file, saved, open: .None, second_step: .Authenticator, refused_edit: .None, handover: .Settled, shown_overview: .None }
+    Client { device, account_file, saved, open: .None, second_step: .Authenticator, refused_edit: .None, handover: .Settled, shown_overview: .None, open_until: 0, agent_until: 0 }
 }
 
 /// A missing or damaged file means the person signs in again.
@@ -58,6 +60,44 @@ pub fn Client.greeting(client: Client) -> screens.HostMsg {
     }
 }
 
+/// Opens a vault that was left open and used in the last two days, and otherwise says what the person has to do.
+pub fn Client.resume(mut client: Client, now: i64) -> Answer needs { KeyStore } {
+    if client.saved is .Some(saved) && KeyStore.reopen() is .Some(kept) {
+        let resumed = client.open_with(saved, kept, now)
+        std.mem.volatile_zero_slice(mut kept.key)
+        if resumed is .Some(opened) { return opened }
+        KeyStore.close()
+    }
+    answer(client.greeting())
+}
+
+/// A deadline further away than an unlock allows means that the clock was set back.
+priv fn Client.open_with(mut client: Client, saved: session.SavedAccount, kept: OpenKey, now: i64) -> Option<Answer> needs { KeyStore } {
+    let left = kept.until - now
+    if left <= 0 || left > UNLOCKED_SECONDS + DEADLINE_STEP_SECONDS { return .None }
+    let live = try { session.Session.unlock_with_key(saved, client.device, kept.key)? } catch {
+        session.UnlockError.WrongPassword | session.UnlockError.Unusable => return .None
+    }
+    let opened = client.opened(move live, .None, true)
+    if client.open is .None { .None } else { .Some(opened) }
+}
+
+priv const UNLOCKED_SECONDS: i64 = leases.UNLOCKED_SECONDS.to_i64()
+
+/// Deadlines move in steps, because each move writes to the Keychain and asks the agent to open the vault again.
+priv const DEADLINE_STEP_SECONDS: i64 = 60 * 60
+
+/// Call it after each effect. An open vault then stays open until two days after `used_at`, also across a restart.
+pub fn Client.stay_open(mut client: Client, used_at: i64) needs { KeyStore } {
+    let until = used_at + UNLOCKED_SECONDS
+    let .Some(open) = client.open else { return }
+    if std.num.max(until, client.open_until) - std.num.min(until, client.open_until) < DEADLINE_STEP_SECONDS { return }
+    let kept = OpenKey { key: open.live.user_key.to_encoded(), until }
+    KeyStore.keep_open(kept)
+    std.mem.volatile_zero_slice(mut kept.key)
+    client.open_until = until
+}
+
 pub fn Client.address_for(client: Client, effect: screens.Effect) -> str {
     if effect is .SignIn { account, .. } { return account.server.clone() }
     if client.saved is .Some(saved) { saved.server.clone() } else { "" }
@@ -72,6 +112,7 @@ pub fn Client.perform(mut client: Client, effect: screens.Effect, now: i64) -> A
         .Lock => {
             client.lock_agent()
             client.lock()
+            KeyStore.close()
             nothing()
         }
         .Sync => client.sync(now)
@@ -95,6 +136,8 @@ pub fn Client.lock(mut client: Client) {
     client.refused_edit = .None
     client.handover = .Settled
     client.shown_overview = .None
+    client.open_until = 0
+    client.agent_until = 0
     let .Some(open) = std.mem.replace(mut client.open, .None) else { return }
     let Open { live, vault } = move open
     session.OpenVault.lock(move vault)

@@ -8,11 +8,11 @@ warden login https://vault.example.com ada@example.com
 warden items
 ```
 
-`warden --help` lists every command. `login` and `unlock` start a background agent that keeps the vault unlocked for 8 hours, or for as long as `--for` says. Showing a value, changing an item and approving a lease each need the master password, typed at the terminal.
+`warden --help` lists every command. `login` and `unlock` start a background agent that keeps the vault unlocked for 2 days, or for as long as `--for` says. Showing a value, changing an item and approving a lease each need the master password, typed at the terminal.
 
 ## With the Warden app on a Mac
 
-Unlocking the app unlocks `warden` too, and starts its agent. If `warden` isn't signed in, it uses the app's account. Requests from agents show up in the app under Agent access, where Touch ID approves them. Locking the app locks `warden`.
+Unlocking the app unlocks `warden` too, and starts its agent. Using the app keeps both unlocked. If `warden` isn't signed in, it uses the app's account. Requests from agents show up in the app under Agent access, where Touch ID approves them. Locking the app locks `warden`.
 
 The app starts its own copy of this program, at `Warden.app/Contents/Helpers/warden`. To use that copy in a terminal, link to it from a folder in your `PATH`.
 

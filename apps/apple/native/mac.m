@@ -2,7 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <UserNotifications/UserNotifications.h>
 
-enum { WENT_AWAY = 1001, THEME_CHANGED = 1002, BECAME_ACTIVE = 1003, REOPENED = 1004, NOTICE_OPENED = 1005 };
+enum { THEME_CHANGED = 1001, BECAME_ACTIVE = 1002, REOPENED = 1003, NOTICE_OPENED = 1004 };
 
 static NSMutableArray<NSNumber *> *commands;
 static uint32_t standing;
@@ -60,7 +60,6 @@ void warden_copy(const uint8_t *text, size_t length, bool concealed, uint32_t cl
     return NO;
 }
 - (void)applicationDidBecomeActive:(NSNotification *)note { tell(BECAME_ACTIVE); }
-- (void)wentAway:(NSNotification *)note { tell(WENT_AWAY); }
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center didReceiveNotificationResponse:(UNNotificationResponse *)response withCompletionHandler:(void (^)(void))done {
     dispatch_async(dispatch_get_main_queue(), ^{ tell(NOTICE_OPENED); });
     done();
@@ -81,10 +80,6 @@ static void take_over_app(void) {
     NSApp.delegate = delegate;
     UNUserNotificationCenter.currentNotificationCenter.delegate = delegate;
     [NSApp addObserver:delegate forKeyPath:@"effectiveAppearance" options:0 context:NULL];
-    NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
-    for (NSNotificationName name in @[ NSWorkspaceWillSleepNotification, NSWorkspaceScreensDidSleepNotification, NSWorkspaceSessionDidResignActiveNotification ])
-        [workspace addObserver:delegate selector:@selector(wentAway:) name:name object:nil];
-    [NSDistributedNotificationCenter.defaultCenter addObserver:delegate selector:@selector(wentAway:) name:@"com.apple.screenIsLocked" object:nil suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
     status_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     status_item.button.image = [NSImage imageWithSystemSymbolName:@"lock.shield.fill" accessibilityDescription:@"Warden"];
     status_item.menu = [NSMenu new];

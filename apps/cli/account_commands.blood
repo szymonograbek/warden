@@ -30,7 +30,7 @@ pub fn read_text_file(path: str) -> str needs { std.sys.Fs } fails { leases.Trou
 }
 
 pub fn unlock(home: leases.Home, seconds: u64) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
-    if seconds > MAX_LEASE_SECONDS { fail leases.trouble(.Other, "Warden stays unlocked for 24h at most.") }
+    if seconds > leases.UNLOCKED_SECONDS { fail leases.trouble(.Other, "Warden stays unlocked for 48h at most.") }
     if !(std.sys.Fs.exists(home.account_file()) ?? false) { fail leases.trouble(.NotSignedIn, NOT_SIGNED_IN) }
     let password = type_master_password()?
     let request = leases.Request.Unlock { proof: .Password { text: password.clone() }, seconds }

@@ -106,7 +106,7 @@ pub fn blood_ios_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns
         if event.ime_input(std.text.from_utf8_slice(text) catch { std.Malformed { .. } => "" }) is .Some(typed) { phone.input(typed) }
         else { ui.ios.route_with(mut phone.surface.window, mut phone.hand, event, draw, hear) }
         let now = seconds_now()
-        if now != phone.hand.app.model.now { phone.hand.act(phone.hand.app.tick(now, 0)) }
+        if now != phone.hand.app.model.now { phone.hand.act(phone.hand.app.tick(now)) }
         let focus = phone.carry_out()
         phone.frame(handle)
         if focus is .Some(target) {
@@ -119,10 +119,9 @@ pub fn blood_ios_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns
     requests
 }
 
-priv const WENT_AWAY: u32 = 1
-priv const CAME_BACK: u32 = 2
-priv const THEME_CHANGED: u32 = 3
-priv const SWIPED_BACK: u32 = 4
+priv const CAME_BACK: u32 = 1
+priv const THEME_CHANGED: u32 = 2
+priv const SWIPED_BACK: u32 = 3
 
 /// What happened outside the app's own view. The next event shows it.
 @export("warden_tell")
@@ -130,8 +129,10 @@ pub fn warden_tell(handle: u64, command: u32) {
     let .Some(phone) = std.hot.try_box_take<Phone>(handle) else { return }
     provide { std.sys.Clock.Live, apple.NativeSys } {
         match command {
-            WENT_AWAY => phone.hand.app.left(seconds_now())
-            CAME_BACK => phone.hand.act(phone.hand.app.returned(seconds_now()))
+            CAME_BACK => {
+                phone.hand.act(phone.hand.app.became_active(seconds_now()))
+                phone.hand.act(phone.hand.app.offer_biometrics())
+            }
             THEME_CHANGED => phone.hand.act(phone.hand.app.send(.Host(.Changed(screens.Environment { theme: apple.theme(), ..phone.hand.app.model.environment }))))
             SWIPED_BACK => phone.hand.act(phone.hand.app.send(.Browse(.Back)))
             _ => {}

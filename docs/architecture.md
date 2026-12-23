@@ -33,7 +33,14 @@ Packages have no I/O, except `connection` and the socket client in `leases`. The
 
 ## On this device
 
-`session.SavedAccount` is one text file: the server's address, the email, the wrapped user key, the refresh token sealed with the user key, and the last sync. Nothing in it opens without the master password, so the vault unlocks without a connection. The user key itself is kept only where the system guards it: the Keychain behind Touch ID or Face ID, or Chrome's in-memory session storage.
+`session.SavedAccount` is one text file: the server's address, the email, the wrapped user key, the refresh token sealed with the user key, and the last sync. Nothing in it opens without the master password, so the vault unlocks without a connection. The user key itself is kept only where the system guards it: the Keychain, or Chrome's in-memory session storage.
+
+One rule decides when the vault locks: two days without use, or the person locks it. Closing the app, a restart, a sleeping Mac and a locked screen don't. The system's own lock guards an open vault, so anyone who can use the unlocked device can open it.
+
+- `App.used_at` in `apps/apple` is when the person last did something. Every job carries it to the vault's thread.
+- `Client.stay_open` keeps the key and its deadline in a Keychain item that opens without asking while the device is unlocked, and gives the agent the same deadline. `Client.resume` opens the vault from it at the next start. Locking deletes it.
+- A second Keychain item, behind Touch ID or Face ID, opens the vault after it has locked.
+- Chrome keeps no key on disk, so closing the browser also locks it there.
 
 ## Apple apps
 
@@ -62,7 +69,7 @@ An item keeps the format it was stored in. New items on an account with a newer 
 The Mac app and the agent work as one:
 
 - `apps/client` talks to the agent through its `Agent` service. `LocalAgent` is the real one, and `NoAgent` is for the iPhone. A call gives up after two seconds, and a missing agent only means that there is nothing to show.
-- Unlocking the app starts the agent from `Warden.app/Contents/Helpers/warden` and unlocks it for 8 hours. Locking the app locks the agent. Quitting the app leaves the agent as it is.
+- Unlocking the app starts the agent from `Warden.app/Contents/Helpers/warden` and unlocks it for two days, and using the app moves that deadline. An agent that a terminal gave less time is left alone. Locking the app locks the agent. Quitting the app leaves the agent as it is.
 - An agent notices when its program file was replaced and says so in its status. At the next unlock the app stops it and starts the new one, unless a lease waits or is active.
 - The app proves itself with the vault's user key, which it holds after Touch ID. Whoever has that key can already open the whole vault, so it is worth as much as the master password. The agent compares it in constant time, and wrong keys count as wrong passwords, so guessing either makes both wait.
 - When the agent has no account, the app gives it the saved account and the key, so `warden` needs no second sign-in. An agent that is signed in to another account gets no key.

@@ -45,6 +45,8 @@ priv layer At(address: str): session.Server needs { Network } {
     }
 }
 
+fn seconds_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
 const AGENT_CHECK_NS: u64 = 1_000_000_000
 
 pub fn keep_vault(jobs: std.sync.Channel<Job>, done: std.sync.Sink<Done>, folder: str, platform: session.Platform, device_name: str) needs { Network, client.KeyStore, client.Agent, NativeSys, std.sys.Clock, std.sys.Fs, std.sys.Random } {
@@ -54,12 +56,15 @@ pub fn keep_vault(jobs: std.sync.Channel<Job>, done: std.sync.Sink<Done>, folder
             return
         }
     }
-    report(done, 0, client.Answer { replies: [vault.greeting()], sync_next: false })
+    let resumed = vault.resume(seconds_now())
+    save_identities(resumed)
+    report(done, 0, move resumed)
     let lock_count: u64 = 0
     loop {
         match jobs.recv_timeout(AGENT_CHECK_NS) {
             .Ok(job) => {
                 let answer = provide { At(vault.address_for(job.effect)) } { vault.perform(job.effect, job.now) }
+                vault.stay_open(job.used_at)
                 save_identities(answer)
                 lock_count = job.lock_count
                 report(done, lock_count, move answer)
@@ -67,7 +72,7 @@ pub fn keep_vault(jobs: std.sync.Channel<Job>, done: std.sync.Sink<Done>, folder
             .Err(.Timeout) => {}
             .Err(.Closed) => break
         }
-        if vault.agents_changed(std.sys.Clock.wall().ns / 1_000_000_000) is .Some(changed) {
+        if vault.agents_changed(seconds_now()) is .Some(changed) {
             let _ = done.send(Done { lock_count, answer: client.Answer { replies: [changed], sync_next: false }, biometrics: usable_biometrics(), was_asked: false })
             NativeSys.wake()
         }

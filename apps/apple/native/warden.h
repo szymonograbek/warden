@@ -14,6 +14,8 @@ static inline NSString *take_text(const uint8_t *bytes, size_t length) {
     return [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding] ?: @"";
 }
 
+bool warden_is_debug(void);
+
 /// A value the build puts in Info.plist, or nil when this build is signed without it.
 static inline NSString *build_value(NSString *key) {
     NSString *value = [NSBundle.mainBundle objectForInfoDictionaryKey:key];

@@ -4,9 +4,6 @@ namespace apple
 
 pub const SYNC_EVERY_SECONDS: i64 = 5 * 60
 
-pub const LOCK_WHEN_IDLE_SECONDS: i64 = 15 * 60
-pub const LOCK_WHEN_AWAY_SECONDS: i64 = 5 * 60
-
 pub struct App {
     pub model: screens.Model
     /// Locking raises this, so an answer to something asked before the lock is dropped.
@@ -14,7 +11,8 @@ pub struct App {
     unanswered: u64 = 0
     priv sync_wanted: bool = false
     priv sync_due_at: i64 = 0
-    priv left_at: Option<i64> = .None
+    /// When the person last did anything here. Two unused days lock the vault.
+    used_at: i64
     priv greeted: bool = false
 }
 
@@ -22,6 +20,7 @@ pub struct Job {
     pub lock_count: u64
     pub effect: screens.Effect
     pub now: i64
+    pub used_at: i64
 }
 
 /// The vault's thread also reports whether Touch ID or Face ID can unlock it from now on.
@@ -43,7 +42,7 @@ pub enum Act {
 }
 
 pub fn App.start(environment: screens.Environment, now: i64) -> App {
-    App { model: screens.Model { environment, now }, unanswered: 1 }
+    App { model: screens.Model { environment, now }, unanswered: 1, used_at: now }
 }
 
 pub fn App.is_open(app: App) -> bool { app.model.stage is .Open(_) }
@@ -52,6 +51,7 @@ pub fn App.is_settled(app: App) -> bool { app.unanswered == 0 }
 
 pub fn App.send(mut app: App, move msg: screens.Msg) -> Vec<Act> {
     let acts: Vec<Act> = []
+    if !(msg is .Host(_)) { app.used_at = app.model.now }
     let opens_panel = msg is .Quick(.Toggle) && app.model.quick is .None
     for effect in screens.update(mut app.model, move msg) { acts.push(app.act_for(effect)) }
     if opens_panel { append(mut acts, app.offer_biometrics()) }
@@ -81,7 +81,7 @@ priv fn append(mut acts: Vec<Act>, move more: Vec<Act>) {
 
 priv fn App.ask(mut app: App, effect: screens.Effect) -> Act {
     app.unanswered += 1
-    .Ask(Job { lock_count: app.lock_count, effect: effect.clone(), now: app.model.now })
+    .Ask(Job { lock_count: app.lock_count, effect: effect.clone(), now: app.model.now, used_at: app.used_at })
 }
 
 /// Shows what the vault's thread answered. A sync read while more changes wait is older than what
@@ -127,11 +127,13 @@ priv fn App.sync(mut app: App) -> Act {
     app.ask(.Sync)
 }
 
-pub fn App.tick(mut app: App, now: i64, idle_seconds: i64) -> Vec<Act> {
+/// After the clock was set back, the two days count from the new time.
+pub fn App.tick(mut app: App, now: i64) -> Vec<Act> {
     let acts = app.send(.Host(.Clock(now)))
     if app.model.stage is .Open(session) {
         append(mut acts, app.send(.Host(.Codes(client.codes(session.catalog.items, now)))))
-        if idle_seconds >= LOCK_WHEN_IDLE_SECONDS {
+    app.used_at = std.num.min(app.used_at, now)
+        if app.was_abandoned(now) {
             append(mut acts, app.lock())
         } else if app.unanswered == 0 && now >= app.sync_due_at { acts.push(app.sync()) }
     }
@@ -153,23 +155,11 @@ pub fn App.offer_biometrics(mut app: App) -> Vec<Act> {
     app.send(.Gate(.UseBiometrics))
 }
 
-pub fn App.left(mut app: App, now: i64) { app.left_at = .Some(now) }
-
-/// The clock can be set back while the person is away, so a time before the leaving also locks.
-pub fn App.returned(mut app: App, now: i64) -> Vec<Act> {
-    let left_at = std.mem.take(mut app.left_at)
-    let away: i64 = if left_at is .Some(at) { now - at } else { 0 }
-    if app.is_open() && away >= 0 && away < LOCK_WHEN_AWAY_SECONDS { return app.became_active() }
-    let acts = app.lock()
-    append(mut acts, app.offer_biometrics())
-    acts
+/// The person came to the app, which counts as using it unless it was already due to lock.
+pub fn App.became_active(mut app: App, now: i64) -> Vec<Act> {
+    if !app.was_abandoned(now) { app.used_at = now }
+    app.sync_due_at = now
+    app.tick(now)
 }
 
-pub fn App.became_active(mut app: App) -> Vec<Act> {
-    if !app.is_open() { return [] }
-    if app.unanswered > 0 {
-        app.sync_wanted = true
-        return []
-    }
-    [app.sync()]
-}
+priv fn App.was_abandoned(app: App, now: i64) -> bool { now - app.used_at >= leases.UNLOCKED_SECONDS.to_i64() }

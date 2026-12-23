@@ -6,7 +6,6 @@ pub shareable extern service NativeMac {
     fn next_command() -> u32 = "warden_next_command"
     fn keep_frame(title: [u8]) = "warden_keep_frame"
     fn is_visible(title: [u8]) -> bool = "warden_is_visible"
-    fn idle_seconds() -> i64 = "warden_idle_seconds"
     fn set_waiting(count: u32) = "warden_set_waiting"
     fn notify(id: [u8], title: [u8], text: [u8]) = "warden_notify"
     fn withdraw(id: [u8]) = "warden_withdraw"
@@ -65,7 +64,7 @@ priv fn keep_vault(jobs: std.sync.Channel<apple.Job>, done: std.sync.Sink<apple.
     }
 }
 
-priv fn environment() -> screens.Environment needs { apple.NativeSys, std.sys.Clock } {
+priv fn environment() -> screens.Environment needs { apple.NativeSys, NativeMac, std.sys.Clock } {
     let offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { std.sys.IoError { .. } => 0 }
     screens.Environment { theme: apple.theme(), insets: ui.Insets { top: TITLE_BAR }, utc_offset_seconds: offset }
 }
@@ -158,8 +157,8 @@ priv fn show(mut desk: Desk, end: apple.ScreenEnd) needs { std.sys.Clock, ui.Win
 
 fn Desk.act(mut d: Desk, move acts: Vec<apple.Act>) { for act in move acts { d.acts.push(move act) } }
 
-priv fn Desk.hear(mut d: Desk, move msg: screens.Msg) needs { std.sys.Clock, NativeMac } {
-    if msg is .Host(.Clock(_)) { d.act(d.app.tick(seconds_now(), NativeMac.idle_seconds())) } else { d.act(d.app.send(move msg)) }
+priv fn Desk.hear(mut d: Desk, move msg: screens.Msg) needs { std.sys.Clock } {
+    if msg is .Host(.Clock(_)) { d.act(d.app.tick(seconds_now())) } else { d.act(d.app.send(move msg)) }
 }
 
 /// The panel's content is opaque, so of the glass only the round corners show.

@@ -29,9 +29,9 @@ fn open() -> App {
 
 test "unlocking syncs once and then every five minutes" {
     let app = open()
-    assert asked(app.tick(NOW + 299, 0)).is_empty()
-    assert asked(app.tick(NOW + 300, 0)) == [.Sync]
-    assert asked(app.tick(NOW + 301, 0)).is_empty()
+    assert asked(app.tick(NOW + 299)).is_empty()
+    assert asked(app.tick(NOW + 300)) == [.Sync]
+    assert asked(app.tick(NOW + 301)).is_empty()
 }
 
 test "quick changes are all stored before one sync, and an older list never comes back" {
@@ -60,22 +60,35 @@ test "locking closes an open editor and drops answers asked for before it" {
     assert app.model.stage is .Locked(_)
 }
 
-test "fifteen idle minutes lock the vault" {
+test "two unused days lock the vault, and doing anything starts them again" {
     let app = open()
-    assert asked(app.tick(NOW + 1, LOCK_WHEN_IDLE_SECONDS - 1)).is_empty()
-    assert asked(app.tick(NOW + 2, LOCK_WHEN_IDLE_SECONDS)) == [.Lock]
+    let last_day = NOW + leases.UNLOCKED_SECONDS.to_i64() - 1
+    assert !asked(app.tick(last_day)).contains(.Lock)
+    let _ = app.send(.Browse(.Search("bank")))
+    assert !asked(app.tick(last_day + 1)).contains(.Lock)
+    assert !asked(app.tick(last_day + leases.UNLOCKED_SECONDS.to_i64() - 1)).contains(.Lock)
+    assert asked(app.tick(last_day + leases.UNLOCKED_SECONDS.to_i64())) == [.Lock]
 }
 
-test "coming back within five minutes syncs, later or with the clock set back locks" {
+test "coming back syncs and counts as use, but not after two unused days" {
     let app = open()
-    app.left(NOW)
-    assert asked(app.returned(NOW + 299)) == [.Sync]
+    let last_moment = NOW + leases.UNLOCKED_SECONDS.to_i64() - 1
+    let acts = app.became_active(last_moment)
+    assert acts.len() == 1 && acts[0] is .Ask(job) && job.effect == .Sync && job.used_at == last_moment
     let late = open()
-    late.left(NOW)
-    assert asked(late.returned(NOW + 300)) == [.Lock]
-    let set_back = open()
-    set_back.left(NOW)
-    assert asked(set_back.returned(NOW - 60)) == [.Lock]
+    assert asked(late.became_active(NOW + leases.UNLOCKED_SECONDS.to_i64())) == [.Lock]
+}
+
+test "a clock that was set back neither locks the vault nor keeps it open for longer" {
+    let app = open()
+    assert !asked(app.tick(NOW - 9000)).contains(.Lock)
+    assert asked(app.tick(NOW - 9000 + leases.UNLOCKED_SECONDS.to_i64())) == [.Lock]
+}
+
+test "a vault that was left open shows at once and syncs" {
+    let app = App.start(screens.Environment {}, NOW)
+    assert asked(app.hear(answered(app, [.Opened(contents())], true, .TouchId))) == [.Sync]
+    assert app.is_open()
 }
 
 test "Touch ID is offered at the start and in Quick Access, and not after locking by hand" {

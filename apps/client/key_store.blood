@@ -8,16 +8,30 @@ pub enum KeyStoreError {
     Refused
 }
 
-/// Keeps the vault's key where only the system can open it, after Touch ID or Face ID.
+/// The key of a vault that was left open, with the Unix time when it locks unless it is used again.
+@derive(Eq)
+pub struct OpenKey {
+    pub key: Vec<u8>
+    pub until: i64
+}
+
+/// Keeps the vault's key where only the system can open it: one copy behind Touch ID or Face ID, and one
+/// that opens without asking, which exists only from an unlock until the vault locks.
 pub shareable service KeyStore {
     fn keep(key: [u8]) fails { KeyStoreError };
     fn release(reason: str) -> Vec<u8> fails { KeyStoreError };
     fn forget();
+    fn keep_open(open: OpenKey);
+    fn reopen() -> Option<OpenKey>;
+    fn close();
 }
 
-/// For devices without Touch ID or Face ID. The master password is always asked for.
+/// For devices that can't keep a key. The master password is always asked for.
 pub layer NoKeyStore: KeyStore {
     fn keep(key: [u8]) fails { KeyStoreError } { fail .Unavailable }
     fn release(reason: str) -> Vec<u8> fails { KeyStoreError } { fail .Unavailable }
     fn forget() {}
+    fn keep_open(open: OpenKey) {}
+    fn reopen() -> Option<OpenKey> { .None }
+    fn close() {}
 }

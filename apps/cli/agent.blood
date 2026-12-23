@@ -503,13 +503,14 @@ priv fn Agent.after_proof(mut agent: Agent, question: Question, now: u64) -> lea
 
 priv fn Agent.opened(mut agent: Agent, question: Question, move live: session.Session, move open: session.OpenVault, item_id: str, now: u64) -> leases.Reply fails { leases.Trouble } {
     let locks_at = match question.request {
-        .Unlock { seconds, .. } | .UseAccount { seconds, .. } => now + std.num.min(seconds, MAX_LEASE_SECONDS)
+        .Unlock { seconds, .. } | .UseAccount { seconds, .. } => now + std.num.min(seconds, leases.UNLOCKED_SECONDS)
         .SignIn { .. } => {
             agent.lock("signed in again")
-            now + DEFAULT_UNLOCK_SECONDS
+            now + leases.UNLOCKED_SECONDS
         }
         _ => if agent.unlocked is .Some(held) { held.locks_at } else { now }
     }
+    let was_unlocked = agent.unlocked.is_some()
     let before = try agent.saved_item(item_id)
     agent.account = .Some(live.account.clone())
     agent.unlocked = .Some(Unlocked { live: move live, open: move open, locks_at })
@@ -526,7 +527,7 @@ priv fn Agent.opened(mut agent: Agent, question: Question, move live: session.Se
         }
         .Unlock { .. } => {
             agent.sync_at = now
-            agent.audit.push(AuditEntry { event: .Unlocked, requester: question.requester.chain.clone() })
+            if !was_unlocked { agent.audit.push(AuditEntry { event: .Unlocked, requester: question.requester.chain.clone() }) }
             .Status { status: agent.status()? }
         }
         .Sync => {
@@ -548,8 +549,6 @@ priv fn Agent.opened(mut agent: Agent, question: Question, move live: session.Se
         _ => .Done
     }
 }
-
-pub const DEFAULT_UNLOCK_SECONDS: u64 = 8 * 60 * 60
 
 priv fn leases.Request.change_name(request: leases.Request) -> str {
     match request {

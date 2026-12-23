@@ -53,6 +53,56 @@ int32_t warden_key_release(const uint8_t *reason, size_t reason_length, uint8_t 
     return (int32_t)key.length;
 }
 
+/// The key of a vault left open, which needs no answer from the person. The keychain that never asks belongs to
+/// signed builds. A build without an account uses the login keychain, and there an updated app may not read what the
+/// old one stored. Test builds keep theirs apart.
+static NSMutableDictionary *open_key_query(void) {
+    NSMutableDictionary *query = key_query();
+    query[(id)kSecAttrService] = warden_is_debug() ? @"com.ograbek.warden.open-key.debug" : @"com.ograbek.warden.open-key";
+#if TARGET_OS_OSX
+    if (!query[(id)kSecAttrAccessGroup]) [query removeObjectForKey:(id)kSecUseDataProtectionKeychain];
+#endif
+    return query;
+}
+
+/// Fails instead of letting the login keychain ask for its own password.
+static OSStatus without_asking(OSStatus (^work)(void)) {
+#if TARGET_OS_OSX
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    SecKeychainSetUserInteractionAllowed(false);
+    OSStatus status = work();
+    SecKeychainSetUserInteractionAllowed(true);
+#pragma clang diagnostic pop
+    return status;
+#else
+    return work();
+#endif
+}
+
+void warden_open_key_forget(void) {
+    without_asking(^{ return SecItemDelete((__bridge CFDictionaryRef)open_key_query()); });
+}
+
+void warden_open_key_keep(const uint8_t *bytes, size_t length) {
+    warden_open_key_forget();
+    NSMutableDictionary *item = open_key_query();
+    item[(id)kSecAttrAccessible] = (id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
+    item[(id)kSecValueData] = [NSData dataWithBytes:bytes length:length];
+    without_asking(^{ return SecItemAdd((__bridge CFDictionaryRef)item, NULL); });
+}
+
+int32_t warden_open_key_read(uint8_t *out, size_t room) {
+    NSMutableDictionary *query = open_key_query();
+    query[(id)kSecReturnData] = @YES;
+    __block CFTypeRef found = NULL;
+    OSStatus status = without_asking(^{ return SecItemCopyMatching((__bridge CFDictionaryRef)query, &found); });
+    NSData *kept = (__bridge_transfer NSData *)found;
+    if (status != errSecSuccess || kept.length > room) return KEY_MISSING;
+    memcpy(out, kept.bytes, kept.length);
+    return (int32_t)kept.length;
+}
+
 /// 1 for Touch ID and 2 for Face ID, when one can open the key kept here. 0 otherwise.
 uint32_t warden_biometrics(void) {
     LAContext *context = [LAContext new];

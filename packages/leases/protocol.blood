@@ -2,6 +2,9 @@ namespace leases
 
 pub const MAX_REQUEST_BYTES: u64 = 1024 * 1024
 pub const MAX_REPLY_BYTES: u64 = 64 * 1024 * 1024
+
+/// How long an unlocked vault may go unused before it locks: two days.
+pub const UNLOCKED_SECONDS: u64 = 48 * 60 * 60
 priv const LENGTH_BYTES: u64 = 4
 
 @derive(Eq, std.Json)

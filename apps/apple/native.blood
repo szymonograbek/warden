@@ -14,6 +14,9 @@ pub shareable extern service NativeSys {
     fn key_keep(key: [u8]) -> i32 = "warden_key_keep"
     fn key_release(reason: [u8], mut out: [u8]) -> i32 = "warden_key_release"
     fn key_forget() = "warden_key_forget"
+    fn open_key_keep(bytes: [u8]) = "warden_open_key_keep"
+    fn open_key_read(mut out: [u8]) -> i32 = "warden_open_key_read"
+    fn open_key_forget() = "warden_open_key_forget"
     fn biometrics() -> u32 = "warden_biometrics"
 }
 
@@ -47,16 +50,43 @@ pub fn usable_biometrics() -> screens.Biometrics needs { NativeSys } {
 priv const KEY_ROOM: u64 = 128
 priv const KEY_REFUSED: i32 = -2
 
+priv const DEADLINE_BYTES: u64 = 8
+
+priv fn empty_room() -> Vec<u8> {
+    let room: Vec<u8> = []
+    for _ in 0..KEY_ROOM { room.push(0) }
+    room
+}
+
+priv fn shorten(mut bytes: Vec<u8>, length: i32) { while bytes.len() > length.to_u64() { let _ = bytes.pop() ?? 0 } }
+
 pub layer Keychain: client.KeyStore needs { NativeSys } {
     fn keep(key: [u8]) fails { client.KeyStoreError } { if NativeSys.key_keep(key) != 0 { fail .Unavailable } }
     fn release(reason: str) -> Vec<u8> fails { client.KeyStoreError } {
-        let out: Vec<u8> = []
-        for _ in 0..KEY_ROOM { out.push(0) }
+        let out = empty_room()
         let length = NativeSys.key_release(reason, mut out.items.slice_mut(0, KEY_ROOM))
         if length == KEY_REFUSED { fail .Refused }
         if length <= 0 { fail .Unavailable }
-        while out.len() > length.to_u64() { let _ = out.pop() ?? 0 }
+        shorten(mut out, length)
         out
     }
     fn forget() { NativeSys.key_forget() }
+    fn keep_open(open: client.OpenKey) {
+        let bytes: Vec<u8> = Vec.with_capacity(DEADLINE_BYTES + open.key.len())
+        defer std.mem.volatile_zero_slice(mut bytes)
+        for i in 0..DEADLINE_BYTES { bytes.push((open.until.to_u64() >> (8 * i) & 0xff).to_u8()) }
+        for byte in open.key { bytes.push(byte) }
+        NativeSys.open_key_keep(bytes)
+    }
+    fn reopen() -> Option<client.OpenKey> {
+        let out = empty_room()
+        defer std.mem.volatile_zero_slice(mut out)
+        let length = NativeSys.open_key_read(mut out.items.slice_mut(0, KEY_ROOM))
+        if length <= DEADLINE_BYTES.to_i32() { return .None }
+        shorten(mut out, length)
+        let until: u64 = 0
+        for i in 0..DEADLINE_BYTES { until = until | (out[i].to_u64() << (8 * i)) }
+        .Some(client.OpenKey { key: out.slice(DEADLINE_BYTES, out.len()), until: until.to_i64() })
+    }
+    fn close() { NativeSys.open_key_forget() }
 }

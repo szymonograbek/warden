@@ -35,8 +35,6 @@ priv enum Handover {
     WaitingForAgent
 }
 
-priv const AGENT_UNLOCK_SECONDS: i64 = 8 * 60 * 60
-
 priv fn is_same_account(status: leases.AgentStatus, saved: session.SavedAccount) -> bool {
     status.server == saved.server && std.text.eq_ignore_ascii_case(status.email, saved.email)
 }
@@ -47,6 +45,7 @@ pub fn Client.agents_changed(mut client: Client, now: i64) -> Option<screens.Hos
     if client.open is .None { return .None }
     if client.handover != .Settled { client.hand_over(now) }
     let overview = client.overview()
+    if overview is .Some(current) { client.extend_agent(current.status, now) }
     if overview == client.shown_overview { return .None }
     client.shown_overview = overview.clone()
     .Some(.AgentsChanged(if overview is .Some(current) { access_in(current) } else { screens.AgentAccess {} }))
@@ -75,18 +74,36 @@ priv fn Client.hand_over(mut client: Client, now: i64) needs { Agent } {
                 client.handover = .Due
                 return
             }
-            let left = if status.locks_at is .Some(until) { until.to_i64() - now } else { 0 }
-            let _ = try Agent.ask(.Unlock { proof: .UserKey { base64: key.clone() }, seconds: std.num.max(left, AGENT_UNLOCK_SECONDS).to_u64() })
+            client.unlock_agent(key, now, now + UNLOCKED_SECONDS)
         }
         .Err(leases.Trouble { problem: .NotSignedIn, .. }) => {
             let account = open.live.account.clone()
             account.sync = EMPTY_SYNC.clone()
-            let _ = try Agent.ask(.UseAccount { account: account.to_text(), key: key.clone(), seconds: AGENT_UNLOCK_SECONDS.to_u64() })
+            let _ = try Agent.ask(.UseAccount { account: account.to_text(), key: key.clone(), seconds: leases.UNLOCKED_SECONDS })
+            client.agent_until = now + UNLOCKED_SECONDS
         }
         .Err(leases.Trouble { problem: .NoAgent, .. }) => client.handover = .WaitingForAgent
         _ => {}
     }
 }
+
+priv fn Client.unlock_agent(mut client: Client, key: str, now: i64, until: i64) needs { Agent } {
+    let _ = try Agent.ask(.Unlock { proof: .UserKey { base64: key.clone() }, seconds: (until - now).to_u64() })
+    client.agent_until = until
+}
+
+/// Keeps the agent open as long as the app. An agent that was locked or given less time from a terminal is left alone.
+priv fn Client.extend_agent(mut client: Client, status: leases.AgentStatus, now: i64) needs { Agent } {
+    let .Some(open) = client.open else { return }
+    let .Some(locks_at) = status.locks_at else { return }
+    let was_shortened = locks_at.to_i64() + CLOCK_SLACK_SECONDS < client.agent_until
+    if was_shortened || client.open_until < client.agent_until + DEADLINE_STEP_SECONDS { return }
+    let key = encoded_key(open.live.user_key)
+    defer std.text.zeroize(mut key)
+    client.unlock_agent(key, now, client.open_until)
+}
+
+priv const CLOCK_SLACK_SECONDS: i64 = 60
 
 /// The agent reads the vault from the server itself. A whole vault can be longer than the agent accepts.
 priv const EMPTY_SYNC: str = "{\"profile\":{},\"folders\":[],\"ciphers\":[]}"
