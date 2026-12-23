@@ -1,0 +1,66 @@
+namespace ssh
+
+const USERAUTH_REQUEST: u8 = 50
+const SSHSIG_MAGIC: [u8; 6] = b"SSHSIG"
+
+@derive(Eq)
+pub enum SignPurpose {
+    Login { user: str, service: str, session_id: Vec<u8> }
+    File { signature_namespace: str }
+    Unknown
+}
+
+pub fn SignRequest.purpose(request: SignRequest) -> SignPurpose {
+    let data = request.data.view_of()
+    let decoded = try {
+        if data.starts_with(SSHSIG_MAGIC) { read_file_purpose(data)? } else { read_login_purpose(data, request.key_blob)? }
+    } catch { std.Malformed { .. } => SignPurpose.Unknown }
+    if decoded.is_displayable() { decoded } else { .Unknown }
+}
+
+priv fn read_file_purpose(data: [u8]) -> SignPurpose fails { std.Malformed } {
+    let reader = Reader.new(data)
+    let _magic = reader.raw(SSHSIG_MAGIC.len())?
+    let signature_namespace = reader.text()?
+    let _reserved = reader.string()?
+    let _hash_algorithm = reader.string()?
+    let _message_hash = reader.string()?
+    reader.finish()?
+    .File { signature_namespace }
+}
+
+priv fn read_login_purpose(data: [u8], key_blob: [u8]) -> SignPurpose fails { std.Malformed } {
+    let reader = Reader.new(data)
+    let session_id = reader.string()?
+    if reader.byte()? != USERAUTH_REQUEST { return .Unknown }
+    let user = reader.text()?
+    let service = reader.text()?
+    let method = reader.text()?
+    let is_host_bound = method == "publickey-hostbound-v00@openssh.com"
+    if method != "publickey" && !is_host_bound { return .Unknown }
+    let has_signature = reader.boolean()?
+    let _algorithm = reader.string()?
+    let login_key = reader.string()?
+    if is_host_bound { let _host_key = reader.string()? }
+    reader.finish()?
+    if !has_signature || login_key.view_of() != key_blob { return .Unknown }
+    .Login { user, service, session_id }
+}
+
+priv fn SignPurpose.is_displayable(p: SignPurpose) -> bool {
+    match p {
+        .Login { user, service, .. } => is_displayable(user) && is_displayable(service)
+        .File { signature_namespace } => is_displayable(signature_namespace)
+        .Unknown => true
+    }
+}
+
+priv fn is_displayable(text: str) -> bool {
+    if text.is_empty() { return false }
+    for char in text.chars() {
+        let is_control = char < 0x20 || (char >= 0x7f && char <= 0x9f)
+        let is_invisible_or_reordering = (char >= 0x200b && char <= 0x200f) || (char >= 0x2028 && char <= 0x202e) || (char >= 0x2060 && char <= 0x206f) || char == 0xfeff
+        if is_control || is_invisible_or_reordering { return false }
+    }
+    true
+}
