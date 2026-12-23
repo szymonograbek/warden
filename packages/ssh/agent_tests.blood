@@ -1,0 +1,87 @@
+namespace ssh
+
+priv fn framed(kind: u8, fields: [Vec<u8>], tail: [u8]) -> Vec<u8> {
+    let message = Writer.new()
+    message.byte(kind)
+    for field in fields { message.string(field) }
+    message.raw(tail)
+    let frame = Writer.new()
+    frame.string(Writer.into_vec(move message))
+    Writer.into_vec(move frame)
+}
+
+priv fn only_request(bytes: [u8]) -> Option<AgentRequest> fails { BadFrameLength } {
+    let requests = AgentRequests.new()
+    requests.push(bytes)
+    requests.next()?
+}
+
+priv fn sign_frame(flags: u8) -> Vec<u8> { framed(13, [b"key", b"data"], [0, 0, 0, flags]) }
+
+priv fn sign_request(digest: Option<RsaDigest>) -> AgentRequest {
+    .Sign(SignRequest { key_blob: b"key", data: b"data", rsa_digest: digest })
+}
+
+test "requests arrive whole however the bytes are split" (seed: u64) {
+    let bind = framed(27, [b"session-bind@openssh.com", b"host", b"session", b"signature"], [1])
+    let stream = std.bytes.Bytes.new()
+    stream.push_bytes(framed(11, [], []))
+    stream.push_bytes(sign_frame(2))
+    stream.push_bytes(bind)
+    stream.push_bytes(framed(17, [], []))
+    let tape = std.tape.fresh_biased(seed)
+    for _ in 0..50 {
+        let requests = AgentRequests.new()
+        let received: Vec<AgentRequest> = []
+        let at: u64 = 0
+        while at < stream.len() {
+            let end = std.num.min(at + 1 + tape.pick(20), stream.len())
+            requests.push(stream.view_of()[at..end])
+            while requests.next()? is .Some(request) { received.push(request.clone()) }
+            at = end
+        }
+        assert received.len() == 4
+        assert received[0] == .ListIdentities
+        assert received[1] == sign_request(.Some(.Sha256))
+        assert received[2] == .BindSession(SessionBind { host_key: b"host", session_id: b"session", signature: b"signature", is_forwarding: true })
+        assert received[3] == .Unsupported(17)
+    }
+}
+
+test "the sign flags choose the RSA digest and never SHA-1" {
+    assert only_request(sign_frame(2))? == .Some(sign_request(.Some(.Sha256)))
+    assert only_request(sign_frame(4))? == .Some(sign_request(.Some(.Sha512)))
+    assert only_request(sign_frame(0))? == .Some(sign_request(.None))
+}
+
+test "a request that cannot be decoded is unsupported" {
+    assert only_request(framed(13, [b"key"], []))? == .Some(.Unsupported(13))
+    assert only_request(framed(13, [b"key", b"data"], [0, 0, 0, 2, 9]))? == .Some(.Unsupported(13))
+    assert only_request([0, 0, 0, 5, 13, 0xff, 0xff, 0xff, 0xff])? == .Some(.Unsupported(13))
+    assert only_request(framed(27, [b"query"], []))? == .Some(.Unsupported(27))
+}
+
+test "a frame may be 256 KiB and no longer" {
+    assert only_request([0, 4, 0, 0])? == .None
+    assert (try only_request([0, 4, 0, 1])).err() == .Some(BadFrameLength { length: 262_145 })
+    assert (try only_request([0xff, 0xff, 0xff, 0xff])).is_err()
+    assert (try only_request([0, 0, 0, 0])).is_err()
+}
+
+test "any bytes are handled without a trap" (seed: u64) {
+    let tape = std.tape.fresh_biased(seed)
+    for _ in 0..500 {
+        let body = std.draw.bytes_biased(mut tape, 60, [0, 0, 0, 1, 4, 13, 27, 50, 255], 70)
+        assert only_request(framed(tape.pick(30).to_u8(), [], body))? is .Some(_)
+        let _ = try only_request(body)
+        let _ = SignRequest { key_blob: [], data: body, rsa_digest: .None }.purpose()
+    }
+}
+
+test "replies use the agent protocol's layout" {
+    let key = PublicKey { algorithm: "test", blob: b"key" }
+    assert AgentReply.Success.encode() == [0, 0, 0, 1, 6]
+    assert AgentReply.Failure.encode() == [0, 0, 0, 1, 5]
+    assert AgentReply.Signature(b"sig").encode() == b"\x00\x00\x00\x08\x0e\x00\x00\x00\x03sig"
+    assert AgentReply.Identities([Identity { key, comment: "me" }]).encode() == b"\x00\x00\x00\x12\x0c\x00\x00\x00\x01\x00\x00\x00\x03key\x00\x00\x00\x02me"
+}

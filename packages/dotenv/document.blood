@@ -1,0 +1,113 @@
+namespace dotenv
+
+@derive(Eq)
+pub struct Document {
+    priv entries: Vec<Entry>
+}
+
+@derive(Eq)
+pub enum Entry {
+    Text(str)
+    Assignment(Assignment)
+}
+
+@derive(Eq)
+pub struct Assignment {
+    pub key: str
+    pub value: str
+    priv before_value: str
+    priv written_value: str
+    priv after_value: str
+}
+
+@derive(Copy, Eq, Show)
+pub struct InvalidKey {}
+
+pub fn Document.new() -> Document { Document { entries: [] } }
+
+pub fn Document.entries(d: Document) -> [Entry] from { d } { d.entries.view_of() }
+
+pub fn Document.get(d: Document, key: str) -> Option<str> {
+    let found: Option<str> = .None
+    for entry in d.entries {
+        if entry is .Assignment(a) && a.key == key { found = .Some(a.value.clone()) }
+    }
+    found
+}
+
+pub fn Document.set(mut d: Document, key: str, value: str) fails { InvalidKey } {
+    if !is_key(key) { fail InvalidKey {} }
+    let .Some(index) = d.last_index_of(key) else {
+        d.append(key, value)
+        return
+    }
+    if d.entries[index] is .Assignment(old) {
+        let updated = old.with_value(value)
+        d.entries[index] = .Assignment(move updated)
+    }
+}
+
+pub fn Document.remove(mut d: Document, key: str) {
+    let kept: Vec<Entry> = []
+    for entry in d.entries {
+        let is_removed = entry is .Assignment(a) && a.key == key
+        if !is_removed { kept.push(entry.clone()) }
+    }
+    d.entries = kept
+}
+
+pub fn Document.to_text(d: Document) -> str {
+    let text = ""
+    for entry in d.entries { text.push(entry.to_text()) }
+    text
+}
+
+priv fn Document.last_index_of(d: Document, key: str) -> Option<u64> {
+    let last: Option<u64> = .None
+    for i in 0..d.entries.len() {
+        if d.entries[i] is .Assignment(a) && a.key == key { last = .Some(i) }
+    }
+    last
+}
+
+priv fn Document.append(mut d: Document, key: str, value: str) {
+    let newline = if d.to_text().contains("\r\n") { "\r\n" } else { "\n" }
+    let count = d.entries.len()
+    if count > 0 && !d.entries[count - 1].to_text().ends_with("\n") {
+        let ended = d.entries[count - 1].followed_by(newline)
+        d.entries[count - 1] = ended
+    }
+    d.entries.push(.Assignment(Assignment {
+        key: key.clone(),
+        value: value.clone(),
+        before_value: "$key=",
+        written_value: render_value(value),
+        after_value: newline.clone(),
+    }))
+}
+
+priv fn Assignment.with_value(a: Assignment, value: str) -> Assignment {
+    let comment_touches_value = a.after_value.starts_with("#")
+    let after_value = if comment_touches_value { " ${a.after_value}" } else { a.after_value.clone() }
+    Assignment {
+        key: a.key.clone(),
+        value: value.clone(),
+        before_value: a.before_value.clone(),
+        written_value: render_value(value),
+        after_value,
+    }
+}
+
+priv fn Entry.to_text(e: Entry) -> str {
+    match e {
+        .Text(text) => text.clone()
+        .Assignment(a) => "${a.before_value}${a.written_value}${a.after_value}"
+    }
+}
+
+priv fn Entry.followed_by(e: Entry, newline: str) -> Entry {
+    match e {
+        .Text(text) => .Text("$text$newline")
+        .Assignment(a) => .Assignment(Assignment { after_value: "${a.after_value}$newline", ..a.clone() })
+    }
+}

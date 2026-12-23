@@ -1,0 +1,26 @@
+namespace ssh
+
+@derive(Copy, Eq, Show)
+pub enum RsaDigest {
+    Sha256
+    Sha512
+}
+
+pub fn Ed25519Key.sign(k: Ed25519Key, data: [u8]) -> Vec<u8> {
+    signature_of(ED25519, std.crypto.ed25519_sign_slice(k.seed.expose()[..], data))
+}
+
+pub fn RsaDigest.signature_blob(digest: RsaDigest, raw_signature: [u8]) -> Vec<u8> {
+    let algorithm = match digest {
+        .Sha256 => "rsa-sha2-256"
+        .Sha512 => "rsa-sha2-512"
+    }
+    signature_of(algorithm, raw_signature)
+}
+
+priv fn signature_of(algorithm: str, raw_signature: [u8]) -> Vec<u8> {
+    let writer = Writer.new()
+    writer.string(algorithm)
+    writer.string(raw_signature)
+    Writer.into_vec(move writer)
+}

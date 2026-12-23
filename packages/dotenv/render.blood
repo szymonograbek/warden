@@ -1,0 +1,24 @@
+namespace dotenv
+
+pub fn render_value(value: str) -> str {
+    if is_plain(value) { return value.clone() }
+    if !value.contains("'") && !value.contains("\r") { return "'$value'" }
+    "\"${escape(value)}\""
+}
+
+priv fn is_plain(value: str) -> bool {
+    for byte in std.bytes.of_str(value) {
+        let is_safe_mark = byte == '_' || byte == '-' || byte == '.' || byte == '/' || byte == ':' || byte == '@' || byte == '%' || byte == '+' || byte == ',' || byte == '='
+        if !is_letter_or_digit(byte) && !is_safe_mark { return false }
+    }
+    true
+}
+
+priv fn escape(value: str) -> str {
+    value
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+        .replace("$", r"\$")
+        .replace("`", "\\`")
+        .replace("\r", "\\r")
+}

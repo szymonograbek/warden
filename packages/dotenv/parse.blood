@@ -1,0 +1,168 @@
+namespace dotenv
+
+priv const BYTE_ORDER_MARK: str = "\u{feff}"
+
+@derive(Copy, Eq, Show)
+pub struct ParseError {
+    pub line: u64
+    pub problem: Problem
+}
+
+@derive(Copy, Eq, Show)
+pub enum Problem {
+    InvalidKey
+    MissingEquals
+    UnclosedQuote
+    TextAfterQuote
+}
+
+priv struct ParsedEntry {
+    entry: Entry
+    end: u64
+}
+
+priv struct ParsedValue {
+    value: str
+    end: u64
+}
+
+pub fn parse(text: str) -> Document fails { ParseError } {
+    let entries: Vec<Entry> = []
+    let at: u64 = if text.starts_with(BYTE_ORDER_MARK) { BYTE_ORDER_MARK.len() } else { 0 }
+    let start: u64 = 0
+    let line: u64 = 1
+    while at < text.len() {
+        let parsed = parse_entry(text, start, at) catch { problem => fail ParseError { line, problem } }
+        line += std.bytes.count_byte(text[at..parsed.end], '\n')
+        at = parsed.end
+        start = at
+        entries.push(parsed.entry.clone())
+    }
+    if start < at { entries.push(.Text(text.clone())) }
+    Document { entries }
+}
+
+priv fn is_key(text: str) -> bool { !text.is_empty() && skip_key(text, 0) == text.len() }
+
+priv fn parse_entry(text: str, start: u64, line_start: u64) -> ParsedEntry fails { Problem } {
+    let content = skip_blanks(text, line_start)
+    let line_end = after_line(text, content)
+    let line = text[content..line_end].trim()
+    if line.is_empty() || line.starts_with("#") {
+        return ParsedEntry { entry: .Text(text[start..line_end].clone()), end: line_end }
+    }
+
+    let key_start = skip_export(text, content)
+    let key_end = skip_key(text, key_start)
+    let equals = skip_blanks(text, key_end)
+    if key_end == key_start { fail .InvalidKey }
+    if text[equals..line_end].trim().is_empty() { fail .MissingEquals }
+    if text.byte(equals) != '=' { fail .InvalidKey }
+
+    let value_start = skip_blanks(text, equals + 1)
+    let parsed = parse_value(text, value_start)?
+    let end = after_line(text, parsed.end)
+    let assignment = Assignment {
+        key: text[key_start..key_end].clone(),
+        value: parsed.value.clone(),
+        before_value: text[start..value_start].clone(),
+        written_value: text[value_start..parsed.end].clone(),
+        after_value: text[parsed.end..end].clone(),
+    }
+    ParsedEntry { entry: .Assignment(move assignment), end }
+}
+
+priv fn parse_value(text: str, start: u64) -> ParsedValue fails { Problem } {
+    if start == text.len() { return ParsedValue { value: "", end: start } }
+    let parsed = match text.byte(start) {
+        '\'' => parse_single_quoted(text, start + 1)?
+        '"' => parse_double_quoted(text, start + 1)?
+        _ => return parse_unquoted(text, start)
+    }
+    let rest = text[parsed.end..after_line(text, parsed.end)].trim()
+    if !rest.is_empty() && !rest.starts_with("#") { fail .TextAfterQuote }
+    parsed
+}
+
+priv fn parse_unquoted(text: str, start: u64) -> ParsedValue {
+    let line_end = after_line(text, start)
+    let end = start
+    while end < line_end && !starts_comment(text, end) { end += 1 }
+    while end > start && is_space(text.byte(end - 1)) { end -= 1 }
+    ParsedValue { value: text[start..end].clone(), end }
+}
+
+priv fn starts_comment(text: str, at: u64) -> bool { text.byte(at) == '#' && at > 0 && is_blank(text.byte(at - 1)) }
+
+priv fn parse_single_quoted(text: str, start: u64) -> ParsedValue fails { Problem } {
+    let close = text.find_from("'", start) catch { NotFound => fail .UnclosedQuote }
+    ParsedValue { value: text[start..close].clone(), end: close + 1 }
+}
+
+priv fn parse_double_quoted(text: str, start: u64) -> ParsedValue fails { Problem } {
+    let value = ""
+    let at = start
+    let copied = start
+    while at < text.len() && text.byte(at) != '"' {
+        let escaped = if text.byte(at) == '\\' && at + 1 < text.len() { unescape(text.byte(at + 1)) } else { Option<str>.None }
+        if escaped is .Some(replacement) {
+            value.push(text[copied..at])
+            value.push(replacement)
+            at += 2
+            copied = at
+        } else {
+            at += 1
+        }
+    }
+    if at >= text.len() { fail .UnclosedQuote }
+    value.push(text[copied..at])
+    ParsedValue { value, end: at + 1 }
+}
+
+priv fn unescape(letter: u8) -> Option<str> {
+    match letter {
+        'n' => .Some("\n")
+        'r' => .Some("\r")
+        't' => .Some("\t")
+        '"' => .Some("\"")
+        '\\' => .Some("\\")
+        '$' => .Some("$")
+        '`' => .Some("`")
+        _ => .None
+    }
+}
+
+priv fn skip_export(text: str, at: u64) -> u64 {
+    if !text[at..].starts_with("export") { return at }
+    let after_word = at + "export".len()
+    let key_start = skip_blanks(text, after_word)
+    let has_key = skip_key(text, key_start) > key_start
+    if key_start > after_word && has_key { key_start } else { at }
+}
+
+priv fn skip_key(text: str, at: u64) -> u64 {
+    let end = at
+    while end < text.len() && is_key_byte(text.byte(end)) { end += 1 }
+    end
+}
+
+priv fn skip_blanks(text: str, at: u64) -> u64 {
+    let end = at
+    while end < text.len() && is_blank(text.byte(end)) { end += 1 }
+    end
+}
+
+priv fn after_line(text: str, at: u64) -> u64 {
+    let newline = text.find_from("\n", at) catch { NotFound => return text.len() }
+    newline + 1
+}
+
+priv fn is_letter_or_digit(byte: u8) -> bool {
+    (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9')
+}
+
+priv fn is_key_byte(byte: u8) -> bool { is_letter_or_digit(byte) || byte == '_' || byte == '.' || byte == '-' }
+
+priv fn is_blank(byte: u8) -> bool { byte == ' ' || byte == '\t' }
+
+priv fn is_space(byte: u8) -> bool { is_blank(byte) || byte == '\r' || byte == '\n' }

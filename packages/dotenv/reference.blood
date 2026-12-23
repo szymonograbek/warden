@@ -1,0 +1,33 @@
+namespace dotenv
+
+@derive(Eq, Show)
+pub struct Reference {
+    pub item: str
+    pub field: str
+}
+
+@derive(Copy, Eq, Show)
+pub struct BadReference {}
+
+pub fn Reference.parse(value: str, scheme: str) -> Option<Reference> fails { BadReference } {
+    let prefix = "$scheme://"
+    if !value.starts_with(prefix) { return .None }
+    let names = value[prefix.len()..].clone().split("/")
+    if names.len() != 2 { fail BadReference {} }
+    .Some(Reference { item: decode_name(names[0])?, field: decode_name(names[1])? })
+}
+
+pub fn Reference.to_text(r: Reference, scheme: str) -> str {
+    let text = "$scheme://"
+    std.enc.push_percent(mut text, r.item, .Component)
+    text.push("/")
+    std.enc.push_percent(mut text, r.field, .Component)
+    text
+}
+
+priv fn decode_name(encoded: str) -> str fails { BadReference } {
+    let name = ""
+    std.enc.push_percent_decode(mut name, encoded) catch { std.Malformed { .. } => fail BadReference {} }
+    if name.is_empty() { fail BadReference {} }
+    name
+}

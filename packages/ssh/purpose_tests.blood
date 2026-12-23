@@ -1,0 +1,61 @@
+namespace ssh
+
+priv fn login_data(user: str, method: str, key: str, has_signature: u8) -> Vec<u8> {
+    let data = Writer.new()
+    data.string("session")
+    data.byte(50)
+    data.string(user)
+    data.string("ssh-connection")
+    data.string(method)
+    data.byte(has_signature)
+    data.string("ssh-ed25519")
+    data.string(key)
+    if method == "publickey-hostbound-v00@openssh.com" { data.string("host key") }
+    Writer.into_vec(move data)
+}
+
+priv fn file_data(signature_namespace: str) -> Vec<u8> {
+    let data = Writer.new()
+    data.raw(b"SSHSIG")
+    data.string(signature_namespace)
+    data.string("")
+    data.string("sha512")
+    data.string("hash")
+    Writer.into_vec(move data)
+}
+
+priv fn purpose_of(move data: Vec<u8>) -> SignPurpose {
+    SignRequest { key_blob: b"key", data, rsa_digest: .None }.purpose()
+}
+
+test "a login names the user and service" {
+    let expected = SignPurpose.Login { user: "deploy", service: "ssh-connection", session_id: b"session" }
+    assert purpose_of(login_data("deploy", "publickey", "key", 1)) == expected
+    assert purpose_of(login_data("deploy", "publickey-hostbound-v00@openssh.com", "key", 1)) == expected
+}
+
+test "a file signature names its namespace" {
+    assert purpose_of(file_data("git")) == .File("git")
+}
+
+test "a login that is not for the requested key is unknown" {
+    assert purpose_of(login_data("deploy", "publickey", "another key", 1)) == .Unknown
+    assert purpose_of(login_data("deploy", "password", "key", 1)) == .Unknown
+    assert purpose_of(login_data("deploy", "publickey", "key", 0)) == .Unknown
+}
+
+test "a name that could mislead a prompt is unknown" {
+    assert purpose_of(file_data("gít")) == .File("gít")
+    assert purpose_of(file_data("")) == .Unknown
+    assert purpose_of(file_data("git\napproved")) == .Unknown
+    assert purpose_of(file_data("git\u{202e}")) == .Unknown
+    assert purpose_of(login_data("root\u{200b}", "publickey", "key", 1)) == .Unknown
+}
+
+test "other data is unknown" {
+    let trailing = file_data("git")
+    trailing.push(0)
+    assert purpose_of(move trailing) == .Unknown
+    assert purpose_of(b"hello") == .Unknown
+    assert purpose_of([]) == .Unknown
+}

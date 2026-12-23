@@ -1,0 +1,125 @@
+namespace ssh
+
+priv fn key_error(text: str) -> Option<KeyError> { (try PrivateKey.parse(text)).err() }
+
+priv fn hex(text: str) -> Vec<u8> fails { std.Malformed } {
+    let bytes = std.bytes.Bytes.new()
+    let _ = bytes.push_hex_decoded(text)?
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn replace_container_byte(text: str, at: u64, value: u8) -> str fails { KeyError } {
+    let block = parse_pem(text)?
+    block.contents[at] = value
+    render_pem(block.label, block.contents)
+}
+
+test "an Ed25519 key from ssh-keygen gives its public line and fingerprint" {
+    let key = PrivateKey.parse(TEST_ED25519)?
+    assert key.comment == "test-only@example"
+    assert key.public_key().line(key.comment) == TEST_ED25519_LINE
+    assert key.public_key().fingerprint() == "SHA256:GBdbs9I7juJ1XMwb+RkdNFVwh8aLAMlIK8UZblbaLhc"
+}
+
+test "a key built from a seed is the file ssh-keygen wrote" {
+    let seed = seed_from(hex("3077f39e7328fee4b5d9159e4e33cdfbc9f468ceba137ed7ee4ca97346490d58")?)
+    let text = Ed25519Key.from_seed(seed).to_openssh("test-only@example", 0x821d23ae)
+    assert text.trim() == TEST_ED25519.trim()
+}
+
+test "a built key parses back for every seed and comment" (seed: u64) {
+    let tape = std.tape.fresh_biased(seed)
+    for _ in 0..10 {
+        let key_seed: [u8; 32] = [0; 32]
+        for i in 0..32 { key_seed[i] = tape.pick(256).to_u8() }
+        let comment = tape.utf8(40)
+        let key = Ed25519Key.from_seed(key_seed)
+        let parsed = PrivateKey.parse(key.to_openssh(comment, tape.pick(1 << 32).to_u32()))?
+        assert parsed.comment == comment
+        assert parsed.public_key() == key.public_key()
+        let .Ed25519(secret) = parsed.secret else { fail KeyError.Malformed }
+        assert secret.sign(b"data") == key.sign(b"data")
+    }
+}
+
+test "a PKCS#8 key from OpenSSL gives its public key" {
+    let key = PrivateKey.parse(TEST_PKCS8)?
+    let point = hex("3d2bddd1870ff4725a57aa303927e007029564aa9691883aee2a535862ee9f65")?
+    assert key.comment == ""
+    assert key.public_key() == PublicKey.ed25519(seed_from(point))
+}
+
+test "an RSA key from ssh-keygen gives its numbers and public line" {
+    let key = PrivateKey.parse(TEST_RSA)?
+    assert key.public_key().line(key.comment) == TEST_RSA_LINE
+    assert key.public_key().fingerprint() == "SHA256:lNh4L8g7unahmLArve7+C4HD02mxh6ZsC4cmvIvtLHA"
+    let .Rsa(rsa) = key.secret else { fail KeyError.Malformed }
+    assert rsa.e == [1, 0, 1]
+    assert rsa.n.len() == 128
+    assert rsa.d == hex("44574966837be4d357460c583cfc634f8a13963650acdeaeee01a5178f23eb05776692ac0069ae7586fb15efc5a6c71e92bb045bf15527ef90cecab29d48acc1111e9bee77ba41613bb890b3d38aade28777e4553a7acefe1b3d9b0b255aee6ebf7b6661191ebc09a193157cc746a25b250ff90334e4e1d2e8d5e95887716219")?
+    assert rsa.p == hex("f527b219c6659657dcddf23c9c70fd99284b0eacb118fa72d1accd6218d3f8349573d243079c0f05476d18ce0a3b41188554bb67a5bf158eabeb2e05ba05edcd")?
+    assert rsa.q == hex("e59d018cef2c3381b14d1baa9b8f951f113a37171b51e0b89cb57bc2b37501ec9d12efb4dedc4b12b123b7add3b6d588307cedbfd9816d6fece4d07c40e424c3")?
+}
+
+test "a key with a passphrase has its own error" {
+    assert key_error(TEST_PASSPHRASE) == .Some(.PassphraseProtected)
+    assert key_error(TEST_PKCS8_PASSPHRASE) == .Some(.PassphraseProtected)
+}
+
+test "other key formats are named as unsupported" {
+    let legacy = "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----"
+    assert key_error(legacy) == .Some(.Unsupported("RSA PRIVATE KEY"))
+}
+
+test "Windows line endings and surrounding blank lines are accepted" {
+    let windows = TEST_ED25519.replace("\n", "\r\n")
+    assert PrivateKey.parse("\r\n$windows\r\n")?.public_key().line("") == PrivateKey.parse(TEST_ED25519)?.public_key().line("")
+}
+
+test "a public key that does not belong to the seed is refused" {
+    let container = parse_pem(TEST_ED25519)?.contents
+    let public_section_byte: u64 = 62
+    let seed_byte: u64 = 161
+    assert key_error(replace_container_byte(TEST_ED25519, public_section_byte, container[public_section_byte])?) == .None
+    assert key_error(replace_container_byte(TEST_ED25519, public_section_byte, container[public_section_byte] ^ 1)?) == .Some(.Malformed)
+    assert key_error(replace_container_byte(TEST_ED25519, seed_byte, container[seed_byte] ^ 1)?) == .Some(.Malformed)
+}
+
+test "damaged key files are refused without a trap" (seed: u64) {
+    assert key_error("") == .Some(.Malformed)
+    assert key_error("-----BEGIN -----\n-----END -----") is .Some(_)
+    let tape = std.tape.fresh(seed)
+    for source in [TEST_ED25519, TEST_RSA, TEST_PKCS8] {
+        let block = parse_pem(source)?
+        for _ in 0..40 {
+            let cut = tape.pick(block.contents.len())
+            assert key_error(render_pem(block.label, block.contents.view_of()[..cut])) is .Some(_)
+            let _ = key_error(replace_container_byte(source, cut, tape.pick(256).to_u8())?)
+        }
+    }
+}
+
+test "a comment cannot add a second line to authorized_keys" {
+    let line = PrivateKey.parse(TEST_ED25519)?.public_key().line("me\nssh-ed25519 AAAA")
+    assert line.lines().len() == 1
+    assert line.ends_with(" me ssh-ed25519 AAAA")
+}
+
+test "an Ed25519 signature is the one ssh-keygen makes" {
+    let .Ed25519(key) = PrivateKey.parse(TEST_ED25519)?.secret else { fail KeyError.Malformed }
+    let signed = Writer.new()
+    signed.raw(b"SSHSIG")
+    signed.string("git")
+    signed.string("")
+    signed.string("sha512")
+    signed.string(hex(TEST_GIT_MESSAGE_HASH)?)
+    let signature = Reader.new(key.sign(Writer.into_vec(move signed)))
+    assert signature.text()? == "ssh-ed25519"
+    assert signature.string()? == hex(TEST_GIT_SIGNATURE)?
+    assert signature.is_empty()
+}
+
+test "an RSA signature names its digest" {
+    assert RsaDigest.Sha256.signature_blob([7]) == b"\x00\x00\x00\x0crsa-sha2-256\x00\x00\x00\x01\x07"
+    assert RsaDigest.Sha512.signature_blob([7]) == b"\x00\x00\x00\x0crsa-sha2-512\x00\x00\x00\x01\x07"
+}

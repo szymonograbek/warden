@@ -1,0 +1,34 @@
+namespace dotenv
+
+priv fn is_bad(value: str) -> bool { (try Reference.parse(value, "warden")).is_err() }
+
+test "a reference names an item and a field" {
+    assert Reference.parse("warden://GitHub/token", "warden")? == .Some(Reference { item: "GitHub", field: "token" })
+    assert Reference.parse("warden://My%20Site%2FEU/api%20key", "warden")? == .Some(Reference { item: "My Site/EU", field: "api key" })
+}
+
+test "other values are not references" {
+    assert Reference.parse("https://example.com/a", "warden")? == .None
+    assert Reference.parse("see warden://a/b", "warden")? == .None
+    assert Reference.parse("", "warden")? == .None
+}
+
+test "an incomplete reference is an error, not a plain value" {
+    assert is_bad("warden://")
+    assert is_bad("warden://item")
+    assert is_bad("warden://item/")
+    assert is_bad("warden:///field")
+    assert is_bad("warden://a/b/c")
+    assert is_bad("warden://a/%zz")
+    assert is_bad("warden://a/%ff")
+}
+
+test "any names read back from the written reference" (seed: u64) {
+    let tape = std.tape.fresh_biased(seed)
+    for _ in 0..200 {
+        let reference = Reference { item: "i${tape.utf8(20)}", field: "f/%${tape.utf8(20)}" }
+        let text = reference.to_text("warden")
+        assert Reference.parse(text, "warden")? == .Some(reference)
+        assert render_value(text) == text || text.contains("~")
+    }
+}

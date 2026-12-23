@@ -1,0 +1,37 @@
+namespace ssh
+
+priv const PEM_COLUMNS: u64 = 70
+
+priv struct PemBlock {
+    label: str
+    contents: Vec<u8>
+}
+
+priv fn parse_pem(text: str) -> PemBlock fails { KeyError } {
+    let lines = [line.trim().clone() for line in text.trim().lines()]
+    if lines.len() < 2 { fail .Malformed }
+    let first = lines[0].clone()
+    if !first.starts_with("-----BEGIN ") || !first.ends_with("-----") || first.len() < 17 { fail .Malformed }
+    let label = first[11..first.len() - 5].clone()
+    if lines[lines.len() - 1] != "-----END $label-----" { fail .Malformed }
+    let encoded = ""
+    for i in 1..lines.len() - 1 { encoded.push(lines[i]) }
+    let has_legacy_headers = encoded.contains(":")
+    if has_legacy_headers { fail .Unsupported(move label) }
+    let contents = std.enc.base64_decode_vec(encoded, .Standard) catch { std.Malformed { .. } => fail .Malformed }
+    PemBlock { label, contents }
+}
+
+priv fn render_pem(label: str, contents: [u8]) -> str {
+    let encoded = std.enc.base64_str(contents, .Standard)
+    let text = "-----BEGIN $label-----\n"
+    let start: u64 = 0
+    while start < encoded.len() {
+        let end = std.num.min(start + PEM_COLUMNS, encoded.len())
+        text.push(encoded[start..end])
+        text.push("\n")
+        start = end
+    }
+    text.push("-----END $label-----\n")
+    text
+}

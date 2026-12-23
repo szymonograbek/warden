@@ -1,0 +1,87 @@
+namespace ssh
+
+@derive(Copy)
+pub struct Reader {
+    priv cursor: std.bytes.Reader
+}
+
+pub fn Reader.new(bytes: [u8]) -> Reader { Reader { cursor: std.bytes.Reader.new(bytes) } }
+
+pub fn Reader.is_empty(r: Reader) -> bool { r.cursor.is_empty() }
+
+pub fn Reader.byte(mut r: Reader) -> u8 fails { std.Malformed } {
+    let .Some(value) = r.cursor.u8() else { fail std.Malformed { at: r.cursor.pos() } }
+    value
+}
+
+pub fn Reader.boolean(mut r: Reader) -> bool fails { std.Malformed } { r.byte()? != 0 }
+
+pub fn Reader.uint32(mut r: Reader) -> u32 fails { std.Malformed } {
+    let .Some(value) = r.cursor.u32_be() else { fail std.Malformed { at: r.cursor.pos() } }
+    value
+}
+
+pub fn Reader.string(mut r: Reader) -> Vec<u8> fails { std.Malformed } {
+    let length = r.uint32()?
+    r.raw(length.to_u64())?
+}
+
+pub fn Reader.text(mut r: Reader) -> str fails { std.Malformed } { r.string()?.into_str()? }
+
+pub fn Reader.mpint(mut r: Reader) -> Vec<u8> fails { std.Malformed } {
+    let at = r.cursor.pos()
+    let encoded = r.string()?
+    if encoded.is_empty() { return encoded }
+    let is_negative = encoded[0] >= 0x80
+    let starts_with_zero = encoded[0] == 0
+    let needs_zero = encoded.len() > 1 && encoded[1] >= 0x80
+    if is_negative || (starts_with_zero && !needs_zero) { fail std.Malformed { at } }
+    if starts_with_zero { encoded.slice(1, encoded.len()) } else { encoded }
+}
+
+pub fn Reader.raw(mut r: Reader, count: u64) -> Vec<u8> fails { std.Malformed } {
+    let .Some(bytes) = r.cursor.take(count) else { fail std.Malformed { at: r.cursor.pos() } }
+    bytes.to_vec()
+}
+
+pub fn Reader.finish(r: Reader) fails { std.Malformed } {
+    if !r.is_empty() { fail std.Malformed { at: r.cursor.pos() } }
+}
+
+pub struct Writer {
+    priv bytes: std.bytes.Bytes
+}
+
+pub fn Writer.new() -> Writer { Writer { bytes: std.bytes.Bytes.new() } }
+
+pub fn Writer.len(w: Writer) -> u64 { w.bytes.len() }
+
+pub fn Writer.byte(mut w: Writer, value: u8) { w.bytes.push_byte(value) }
+
+pub fn Writer.uint32(mut w: Writer, value: u32) { w.bytes.push_u32_be(value) }
+
+pub fn Writer.string(mut w: Writer, value: [u8]) {
+    w.uint32(value.len().to_u32())
+    w.raw(value)
+}
+
+pub fn Writer.mpint(mut w: Writer, magnitude: [u8]) {
+    let start: u64 = 0
+    while start < magnitude.len() && magnitude[start] == 0 { start += 1 }
+    let digits = magnitude[start..]
+    let needs_zero = digits.len() > 0 && digits[0] >= 0x80
+    if !needs_zero {
+        w.string(digits)
+        return
+    }
+    w.uint32(digits.len().to_u32() + 1)
+    w.byte(0)
+    w.raw(digits)
+}
+
+pub fn Writer.raw(mut w: Writer, value: [u8]) { w.bytes.push_bytes(value) }
+
+pub fn Writer.into_vec(move w: Writer) -> Vec<u8> {
+    let Writer { bytes } = w
+    std.bytes.Bytes.into_vec(move bytes)
+}
