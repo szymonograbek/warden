@@ -1,0 +1,3 @@
+Workspace {
+    members: ["packages/cipher", "packages/otp", "packages/ssh", "packages/webauthn", "packages/vault", "packages/bitwarden"]
+}

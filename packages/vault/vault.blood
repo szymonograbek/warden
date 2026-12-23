@@ -1,0 +1,123 @@
+namespace vault
+
+@derive(Eq)
+pub struct Item {
+    pub id: str
+    pub folder_id: Option<str>
+    pub organization_id: Option<str>
+    pub name: str
+    pub notes: str
+    pub favorite: bool
+    pub reprompt: bool
+    pub content: Content
+    pub fields: Vec<Field>
+    pub revised_at: str
+    pub deleted_at: Option<str>
+}
+
+@derive(Eq)
+pub enum Content {
+    Login(Login)
+    Note
+    Card(Card)
+    Identity(Identity)
+    SshKey(SshKey)
+}
+
+@derive(Eq)
+pub struct Login {
+    pub username: str
+    pub password: str
+    pub totp: str
+    pub sites: Vec<Site>
+    pub passkeys: Vec<Passkey>
+}
+
+@derive(Eq)
+pub struct Site {
+    pub uri: str
+    pub matching: Option<SiteMatch>
+}
+
+@derive(Copy, Eq)
+pub enum SiteMatch {
+    Domain
+    Host
+    StartsWith
+    Exact
+    Regex
+    Never
+}
+
+@derive(Eq)
+pub struct Passkey {
+    pub credential_id: str
+    pub private_key_pkcs8: Vec<u8>
+    pub rp_id: str
+    pub rp_name: str
+    pub user_handle: Vec<u8>
+    pub user_name: str
+    pub user_display_name: str
+    pub counter: u32
+    pub discoverable: bool
+    pub created_at: str
+}
+
+@derive(Eq)
+pub struct Card {
+    pub cardholder: str
+    pub brand: str
+    pub number: str
+    pub expiry_month: str
+    pub expiry_year: str
+    pub code: str
+}
+
+@derive(Eq)
+pub struct Identity {
+    pub title: str
+    pub first_name: str
+    pub middle_name: str
+    pub last_name: str
+    pub username: str
+    pub company: str
+    pub email: str
+    pub phone: str
+    pub address1: str
+    pub address2: str
+    pub address3: str
+    pub city: str
+    pub state: str
+    pub postal_code: str
+    pub country: str
+    pub national_id: str
+    pub passport_number: str
+    pub license_number: str
+}
+
+@derive(Eq)
+pub struct SshKey {
+    pub private_key: str
+    pub public_key: str
+    pub fingerprint: str
+}
+
+@derive(Eq)
+pub struct Field {
+    pub name: str
+    pub value: FieldValue
+}
+
+@derive(Eq)
+pub enum FieldValue {
+    Text(str)
+    Hidden(str)
+    Checkbox(bool)
+    Linked(u32)
+}
+
+@derive(Eq)
+pub struct Folder {
+    pub id: str
+    pub name: str
+}

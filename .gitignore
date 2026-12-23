@@ -1,0 +1,7 @@
+.blood/
+*.o
+*.a
+*.wasm
+build/
+node_modules/
+.DS_Store

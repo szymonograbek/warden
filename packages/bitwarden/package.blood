@@ -1,0 +1,6 @@
+Package {
+    name: "bitwarden"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "cipher" }, Dep { name: "vault" }]
+}
