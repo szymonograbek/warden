@@ -100,3 +100,38 @@ test "one program cannot pile up requests without end" {
     for n in 0..50 { book.request(asking(.Run), "r$n", 0)? }
     assert (try book.request(asking(.Run), "more", 0)) is .Err(.TooManyWaiting)
 }
+
+test "whatever happens to a lease, only an approved one that has not ended gives access" {
+    for seed in 1u64..=400 {
+        let steps = std.rand.stream_bytes(seed, 24)
+        let book = LeaseBook.new()
+        book.request(asking(.Run), "a", 1000)?
+        let now: u64 = 1000
+        let ends: Option<u64> = .None
+        let is_answered = false
+        for step in steps {
+            now += (step / 8).to_u64() * 20
+            if ends is .Some(at) && now >= at { ends = .None }
+            if !is_answered && now >= 1600 { is_answered = true }
+            let _ = book.end_overdue(now)
+            match step % 8 {
+                0 | 1 => if (try book.approve("a", now)).is_ok() {
+                    assert !is_answered
+                    is_answered = true
+                    ends = .Some(now + 3600)
+                }
+                2 => if (try book.deny("a")).is_ok() {
+                    assert !is_answered
+                    is_answered = true
+                }
+                3 => if (try book.revoke("a")).is_ok() {
+                    is_answered = true
+                    ends = .None
+                }
+                _ => {}
+            }
+            assert (try book.check_use("a", ref_to(DATABASE), .Run)).is_ok() == ends.is_some()
+            assert (try book.check_use("a", ref_to(DATABASE), .Read)).is_err()
+        }
+    }
+}

@@ -62,12 +62,3 @@ test "text from other programs cannot move the cursor or reorder what is shown" 
     assert leases.on_one_line("a\u{1b}[2Jb\nc\u{202e}d", 100) == "a\u{FFFD}[2Jb\u{FFFD}c\u{FFFD}d"
     assert leases.on_one_line("żółw", 3) == "żół…"
 }
-
-test "a password has the asked length and only characters that are hard to misread" {
-    let random: [u8; 160] = [0; 160]
-    for at in 0u64..160 { random[at] = (at * 37 % 251).to_u8() }
-    let password = password_from(random, false)
-    assert password.len() == 20
-    for byte in std.bytes.of_str(password) { assert byte != 'O' && byte != '0' && byte != 'l' && byte != 'I' && byte != '1' && byte != '!' }
-    assert password_from(random, true) != password
-}

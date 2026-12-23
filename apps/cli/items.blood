@@ -84,12 +84,10 @@ pub fn drafted_item(draft: leases.ItemDraft) -> vault.Item {
 @derive(Copy, Eq, Show)
 pub struct NotALogin {}
 
-priv fn edited_login(login: vault.Login, edit: leases.ItemEdit, today: str) -> vault.Login {
+priv fn edited_login(login: vault.Login, edit: leases.ItemEdit) -> vault.Login {
     let sites = if edit.url is .Some(url) { with_first_url(login.sites, url) } else { login.sites.clone() }
     vault.Login {
         username: edit.username.clone() ?? login.username.clone()
-        password: edit.password.clone() ?? login.password.clone()
-        password_revised_at: if edit.password.is_some() { .Some(today.clone()) } else { login.password_revised_at.clone() }
         totp: edit.totp.clone() ?? login.totp.clone()
         sites
         ..login.clone()
@@ -109,12 +107,8 @@ pub fn edited_item(item: vault.Item, edit: leases.ItemEdit, today: str) -> vault
     changed.notes = edit.notes.clone() ?? item.notes.clone()
     let changes_login = edit.username.is_some() || edit.password.is_some() || edit.url.is_some() || edit.totp.is_some()
     if item.content is .Login(login) {
-        changed.content = .Login(edited_login(login, edit, today))
-        if edit.password is .Some(password) && password != login.password && !login.password.is_empty() {
-            let history = [vault.PastPassword { password: login.password.clone(), last_used_at: today.clone() }].to_vec()
-            for past in item.password_history { history.push(past.clone()) }
-            changed.password_history = history
-        }
+        changed.content = .Login(edited_login(login, edit))
+        if edit.password is .Some(password) { changed = changed.with_password(password, today) }
     } else if changes_login {
         fail NotALogin {}
     }

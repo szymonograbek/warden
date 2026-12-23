@@ -54,10 +54,10 @@ pub fn request_lease(home: leases.Home, wish: LeaseWish) -> u8 needs { std.sys.S
     let .Lease { lease } = leases.ask(home, .RequestLease { items: wish.items.clone(), may_read: wish.may_read, reason: wish.reason.clone(), seconds: wish.seconds })? else { return 1 }
     if !wish.waits {
         if wish.as_json { print(std.json.encode(lease))? } else { print(lease.id)? }
-        say("A person has to approve it with `warden lease approve ${lease.id}`.")
+        say("A person has to approve it in the Warden app, or with `warden lease approve ${lease.id}`.")
         return 0
     }
-    say("Waiting for a person to run `warden lease approve ${lease.id}`.")
+    say("Waiting for a person to approve it in the Warden app, or with `warden lease approve ${lease.id}`.")
     await_lease(home, lease.id, wish.as_json)?
 }
 

@@ -123,7 +123,6 @@ pub struct AgentStatus {
     pub is_outdated: bool
 }
 
-/// What the Warden app shows about agents. `leases` holds only those that wait or are active.
 @derive(Eq, std.Json)
 pub struct Overview {
     pub status: AgentStatus

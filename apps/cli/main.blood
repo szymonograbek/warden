@@ -233,7 +233,7 @@ pub enum SshWords {
 
 priv fn print_ssh_setup(home: leases.Home) needs { std.sys.Stdio } fails { leases.Trouble } {
     print("Host *\n    IdentityAgent \"${home.ssh_socket()}\"")?
-    say("Put these lines in ~/.ssh/config. When ssh or git needs a key, run `warden lease approve` in another terminal within 60 seconds. A lease on the key's item covers it without asking each time.")
+    say("Put these lines in ~/.ssh/config. When ssh or git needs a key, approve it in the Warden app, or with `warden lease approve` in another terminal, within 60 seconds. A lease on the key's item covers it without asking each time.")
 }
 
 priv fn obey(home: leases.Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, pty.PtySys, std.os.Libc, SystemCalls, DarwinProcesses } fails { leases.Trouble } {

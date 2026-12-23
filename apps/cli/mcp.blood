@@ -74,6 +74,11 @@ priv fn call_tool(home: leases.Home, id: std.json.Value, parameters: std.json.Va
     } catch { problem => result_message(id, tool_result(problem.message, true)) }
 }
 
+pub fn file_in(directory: str, file: Option<str>) -> Option<str> {
+    let path = file.clone()?
+    if directory.is_empty() || path.starts_with("/") { .Some(path) } else { .Some(std.path.join(directory, path)) }
+}
+
 priv fn perform_tool(home: leases.Home, call: ToolCall) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
     let nothing = leases.trouble(.Other, "The Warden agent sent an unexpected reply.")
     match call {
@@ -90,7 +95,7 @@ priv fn perform_tool(home: leases.Home, call: ToolCall) -> str needs { std.sys.F
             lease_advice(found, unix_now())
         }
         .RunCommand { lease, command, env, env_file, directory, timeout_seconds } => {
-            let wanted = variables_for(env_file, [])?
+            let wanted = variables_for(file_in(directory, env_file), [])?
             for variable in env { replace_variable(mut wanted, wanted_variable(variable.name, variable.value)?) }
             captured_text(run_captured(launch_with(home, lease, wanted, command)?, directory, LONGEST_MCP_OUTPUT, std.num.max(timeout_seconds, 1))?)
         }

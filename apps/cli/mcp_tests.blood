@@ -20,7 +20,9 @@ test "the tool list is one line of JSON with every tool" {
         let message = arguments(answer)?
         let .Some(result) = message.get_view("result") else { fail NotFound {} }
         let .Some(.List { items }) = result.get_view("tools") else { fail NotFound {} }
-        assert items.len() == 5 && !answer.contains("\n")
+        let names: Vec<str> = []
+        for at in 0..items.len() { if items[at].get_view("name") is .Some(name) && name.as_str() is .Some(text) { names.push(text.clone()) } }
+        assert names == ["list_items", "request_lease", "check_lease", "run_command", "read_value"] && !answer.contains("\n")
     }
 }
 
@@ -52,4 +54,26 @@ test "wrong tool arguments name the argument" {
         let .Err(problem) = (try parse_tool_call(tool, arguments(given)?)) else { fail NotFound {} }
         assert problem.message.contains(name)
     }
+}
+
+priv fn advice_for(state: leases.LeaseState, access: leases.Access = .Run) -> str {
+    lease_advice(leases.Lease { id: "a1", items: [leases.ItemRef { id: "1", name: "GitHub" }], access, reason: "deploy", requester: "claude (7)", agent: "claude", seconds: 3600, asked_at: 1000, state }, 1000)
+}
+
+test "an agent learns what to do next in every state of a lease" {
+    let waiting = advice_for(.Waiting { until: 1600 })
+    assert waiting.contains("Warden app") && waiting.contains("warden lease approve a1") && waiting.contains("check_lease")
+    assert advice_for(.Active { until: 4600 }).ends_with("Use it with run_command.")
+    assert advice_for(.Active { until: 4600 }, .Read).contains("read_value")
+    assert advice_for(.Denied).ends_with("Do not ask again unless they tell you to.")
+    for ended in [leases.LeaseState.Revoked, .Expired, .Unanswered, .Used] {
+        assert advice_for(ended).ends_with("Items: GitHub. Request a new lease if you still need the items.")
+    }
+}
+
+test "a relative .env file belongs to the command's folder" {
+    assert file_in("/proj", .Some(".env")) == .Some("/proj/.env")
+    assert file_in("/proj", .Some("/etc/app.env")) == .Some("/etc/app.env")
+    assert file_in("", .Some(".env")) == .Some(".env")
+    assert file_in("/proj", .None) == .None
 }

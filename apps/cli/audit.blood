@@ -47,7 +47,6 @@ priv fn name_of(event: leases.AuditEvent) -> str {
     }
 }
 
-/// What the line says about an agent, or nothing when the line is about something else.
 pub fn activity_in(line: str) -> Option<leases.Activity> {
     let decoded: Option<std.json.Value> = try std.json.decode<std.json.Value>(line)
     let entry = decoded?

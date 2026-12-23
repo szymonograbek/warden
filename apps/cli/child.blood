@@ -104,13 +104,14 @@ pub fn run_piped(launch: Launch, is_interactive: bool) -> u8 needs { std.sys.Env
     }
     let _ = try std.sys.Stdio.write_out(output.redactor.finish())
     let _ = try std.sys.Stdio.write_err_bytes(errors.redactor.finish())
-    let exit: std.sys.Exit = loop {
-        if (child.try_wait() ?? .Some(.Unknown)) is .Some(ended) { break ended }
+    let exit = child.try_wait() ?? .Some(.Unknown)
+    while exit is .None {
         if (std.sys.Signals.try_recv(signals) ?? .None) is .Some(signal) && !(signal is .Int && is_interactive) { let _ = try std.sys.Process.kill(child.pid().to_u64(), signal.number()) }
         std.sys.Clock.sleep(std.time.millis(TERMINAL_TURN_MILLISECONDS))
+        exit = child.try_wait() ?? .Some(.Unknown)
     }
     std.sys.IoChild.abort(move child)
-    exit_status(exit)
+    exit_status(exit ?? .Unknown)
 }
 
 pub fn run_captured(launch: Launch, directory: str, longest_output: u64, timeout_seconds: u64) -> Captured needs { std.sys.Env, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
@@ -195,7 +196,8 @@ priv fn relay(terminal: std.os.Fd, mut child: pty.Pty, move redactor: Redactor, 
     let shown_size = size
     let events: Vec<std.sys.PollEvent> = []
     let quiet_turns: u64 = 0
-    loop {
+    let is_over = false
+    while !is_over {
         let _ = std.sys.Poll.wait(mut poller, mut events, .Some(TURN_NS))?
         for event in events { if event.token == typing { pass_typing(mut child)? } }
         if (std.sys.Signals.try_recv(signals) ?? .None) is .Some(signal) { let _ = try child.signal(if signal is .Term { .Terminate } else { .Hangup }) }
@@ -210,7 +212,7 @@ priv fn relay(terminal: std.os.Fd, mut child: pty.Pty, move redactor: Redactor, 
         if !is_quiet { std.sys.Stdio.write_out(redactor.push(piece))? }
         quiet_turns = if is_quiet { quiet_turns + 1 } else { 0 }
         if redactor.is_holding() && quiet_turns >= QUIET_TURNS_BEFORE_SHOWING_HELD_OUTPUT { std.sys.Stdio.write_out(redactor.finish())? }
-        if child.is_eof() || (has_ended && quiet_turns >= QUIET_TURNS_BEFORE_SHOWING_HELD_OUTPUT) { break }
+        is_over = child.is_eof() || (has_ended && quiet_turns >= QUIET_TURNS_BEFORE_SHOWING_HELD_OUTPUT)
     }
     std.sys.Stdio.write_out(redactor.finish())?
     child.try_wait()

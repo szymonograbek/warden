@@ -76,12 +76,12 @@ pub fn add_ssh_key(home: leases.Home, name: str) needs { std.sys.Stdio, std.sys.
 }
 
 pub const DEFAULT_PASSWORD_LENGTH: u64 = 24
+priv const SHORTEST_PASSWORD: u64 = 8
+priv const LONGEST_PASSWORD: u64 = 128
 
 pub fn new_password(length: u64, with_symbols: bool) -> str needs { std.sys.Random } fails { leases.Trouble } {
     if length < SHORTEST_PASSWORD || length > LONGEST_PASSWORD { fail leases.trouble(.Other, "A password has $SHORTEST_PASSWORD to $LONGEST_PASSWORD characters.") }
-    let random = std.sys.Random.bytes(length * RANDOM_BYTES_PER_CHARACTER) catch { _ => fail leases.trouble(.Other, "This computer gave no random numbers.") }
-    defer std.mem.volatile_zero_slice(mut random)
-    password_from(random, with_symbols)
+    generator.characters(generator.Characters { length, symbols: with_symbols }) catch { std.os.Errno { .. } => fail leases.trouble(.Other, "This computer gave no random numbers.") }
 }
 
 priv fn type_totp() -> str needs { std.sys.Stdio, std.sys.Tty } fails { leases.Trouble } {
