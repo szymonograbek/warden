@@ -50,17 +50,17 @@ priv fn Model.hear(mut m: Model, move msg: HostMsg) -> Vec<Effect> {
             m.stage = .Open(Session.from_contents(move contents))
             if m.quick is .Some(_) { [.Focus(.QuickSearch)] } else { [] }
         }
-        .NeedsTwoFactor => m.ask_for_code()
+        .NeedsTwoFactor(source) => m.ask_for_code(move source)
         .Refused(reason) => m.refuse(reason)
         other => m.in_session(.Host(move other))
     }
 }
 
-priv fn Model.ask_for_code(mut m: Model) -> Vec<Effect> {
+priv fn Model.ask_for_code(mut m: Model, move source: CodeSource) -> Vec<Effect> {
     let stage = std.mem.replace(mut m.stage, Stage.Starting)
     match move stage {
         .SignIn(s) => {
-            s.step = .TwoFactor
+            s.step = .TwoFactor(move source)
             s.code = ""
             s.progress = .Idle
             m.stage = .SignIn(move s)
@@ -77,7 +77,7 @@ priv fn Model.refuse(mut m: Model, reason: str) -> Vec<Effect> {
     let stage = std.mem.replace(mut m.stage, Stage.Starting)
     match move stage {
         .SignIn(s) => {
-            let target: FocusTarget = if s.step == .TwoFactor { .TwoFactorCode } else { .Password }
+            let target: FocusTarget = if s.step is .TwoFactor(_) { .TwoFactorCode } else { .Password }
             s.progress = .Refused(reason.clone())
             m.stage = .SignIn(move s)
             [.Focus(target)]
@@ -151,7 +151,7 @@ priv fn SignIn.submit(mut s: SignIn) -> Vec<Effect> {
     [.SignIn {
         account: Account { server: server_address(s.server), email: s.email.trim() }
         password: s.password.secret()
-        two_factor_code: if s.step == .TwoFactor { .Some(s.code.replace(" ", "")) } else { .None }
+        two_factor_code: if s.step is .TwoFactor(_) { .Some(s.code.replace(" ", "")) } else { .None }
     }]
 }
 
@@ -162,7 +162,7 @@ priv fn SignIn.problem(s: SignIn) -> Option<str> {
     }
     if !s.email.contains("@") { return .Some("Enter the email address of your account.") }
     if s.password.is_empty() { return .Some("Enter your master password.") }
-    if s.step == .TwoFactor && s.code.trim().is_empty() { return .Some("Enter the code from your authenticator app.") }
+    if s.step is .TwoFactor(source) && s.code.trim().is_empty() { return .Some(source.missing()) }
     .None
 }
 

@@ -56,7 +56,6 @@ priv fn draw_session(mut v: ui.View<Msg>, m: Session, model: Model, s: Skin) {
     if m.toast is .Some(toast) { draw_toast(mut v, toast, s) }
 }
 
-/// The space under the window's buttons, in the colour of the column below it.
 priv fn draw_top_strip(mut v: ui.View<Msg>, m: Session, height: f32, shape: Shape, s: Skin) {
     if height <= 0.0 { return }
     v.row("strip", ui.Box { h: px(height) }) { mut v =>

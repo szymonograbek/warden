@@ -1,9 +1,7 @@
 namespace client
 
-/// The Warden agent on this computer, which lends items to programs. It can be missing or busy, so neither call waits long.
 pub shareable service Agent {
     fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble };
-    /// Starts the agent that came with this app, unless one runs already.
     fn start();
 }
 
@@ -30,7 +28,6 @@ priv fn start_bundled(home: leases.Home) needs { std.sys.Fs, std.sys.Net, std.sy
     if !is_running && std.sys.Fs.exists(program)? { leases.launch_agent(home, program)? }
 }
 
-/// Whether the agent still has to get the vault's key after an unlock.
 @derive(Copy, Eq)
 priv enum Handover {
     Settled
@@ -55,7 +52,6 @@ pub fn Client.agents_changed(mut client: Client, now: i64) -> Option<screens.Hos
     .Some(.AgentsChanged(if overview is .Some(current) { access_in(current) } else { screens.AgentAccess {} }))
 }
 
-/// What agents ask for and hold, or nothing when no agent runs for this account.
 pub fn Client.agent_access(client: Client) -> Option<screens.AgentAccess> needs { Agent } {
     if client.overview() is .Some(overview) { .Some(access_in(overview)) } else { .None }
 }

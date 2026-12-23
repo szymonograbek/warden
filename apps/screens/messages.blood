@@ -15,7 +15,7 @@ pub enum HostMsg {
     Changed(Environment)
     NeedsSignIn
     NeedsUnlock(Account)
-    NeedsTwoFactor
+    NeedsTwoFactor(CodeSource)
     Refused(str)
     Opened(Contents)
     Synced(Contents)
@@ -36,6 +36,7 @@ pub struct Contents {
     pub items: Vec<vault.Item>
     pub folders: Vec<vault.Folder>
     pub synced_at: Option<i64>
+    pub unreadable: u64 = 0
 }
 
 @derive(Eq)

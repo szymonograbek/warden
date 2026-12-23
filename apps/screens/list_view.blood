@@ -3,11 +3,13 @@ namespace screens
 const BAR_HEIGHT: f32 = 52.0
 const TITLE_HEIGHT: f32 = 34.0
 const BANNER_HEIGHT: f32 = 72.0
+const UNREADABLE_HEIGHT: f32 = 44.0
 
 pub fn draw_list(mut v: ui.View<Msg>, m: Session, s: Skin, input: InputStyle, shape: Shape, height: f32, b: ui.Box) {
     let rows = m.rows()
     let banner = m.sync.phase is .Failed(_)
-    let list_height = height - BAR_HEIGHT - TITLE_HEIGHT - (if banner { BANNER_HEIGHT } else { 0.0 })
+    let hides_items = m.unreadable > 0 && m.place == .All
+    let list_height = height - BAR_HEIGHT - TITLE_HEIGHT - (if banner { BANNER_HEIGHT } else { 0.0 }) - (if hides_items { UNREADABLE_HEIGHT } else { 0.0 })
     v.col("list", ui.Box { style: v.style(ui.Style { bg: .Some(s.list) }), ..b }) { mut v =>
         if m.editor is .None && m.overlay is .None {
             v.key(.Down, ui.Mods {}, .Browse(.Step { by: 1, list_height }))
@@ -16,6 +18,7 @@ pub fn draw_list(mut v: ui.View<Msg>, m: Session, s: Skin, input: InputStyle, sh
         draw_bar(mut v, m, s, shape)
         draw_title(mut v, m, s, rows)
         if banner { draw_failure(mut v, m, s) }
+        if hides_items { draw_unreadable(mut v, m.unreadable, s) }
         if rows.is_empty() { draw_empty(mut v, m, s) }
         else { draw_rows(mut v, m, s, input, rows, list_height) }
     }
@@ -53,6 +56,13 @@ priv fn draw_failure(mut v: ui.View<Msg>, m: Session, s: Skin) {
             }
             button(mut v, "retry", "Try again", .Quiet, s, .Browse(.Sync))
         }
+    }
+}
+
+priv fn draw_unreadable(mut v: ui.View<Msg>, count: u64, s: Skin) {
+    let what = if count == 1 { "1 item can't be opened here and isn't shown." } else { "$count items can't be opened here and aren't shown." }
+    v.row("unreadable", ui.Box { h: px(UNREADABLE_HEIGHT), align: .Center, pad: pad(16.0, 0.0), style: v.style(ui.Style { bg: .Some(s.danger_wash) }) }) { mut v =>
+        v.text_box("text", "$what They stay safe on your server.", .Fill, px(s.pt(32.0)), v.style(s.words(12.0, s.muted)))
     }
 }
 

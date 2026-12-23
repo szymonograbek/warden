@@ -68,7 +68,7 @@ test "every focus target is a field on its screen" {
     let gate = Rig.open(Model { environment: Environment {} })
     gate.send(.Host(.NeedsSignIn))
     assert gate.shows(.Server) && gate.shows(.Password)
-    gate.send(.Host(.NeedsTwoFactor))
+    gate.send(.Host(.NeedsTwoFactor(.Authenticator)))
     assert gate.shows(.TwoFactorCode)
     assert Rig.open(locked()).shows(.Password)
     let main = Rig.open(three())

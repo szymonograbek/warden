@@ -42,8 +42,19 @@ pub enum Progress {
     Refused(str)
 }
 
-@derive(Copy, Eq)
-pub enum SignInStep { Credentials, TwoFactor }
+@derive(Eq)
+pub enum CodeSource {
+    Authenticator
+    /// The address is partly hidden, or empty when the server doesn't name it.
+    Email(str)
+    YubiKey
+}
+
+@derive(Eq)
+pub enum SignInStep {
+    Credentials
+    TwoFactor(CodeSource)
+}
 
 pub struct SignIn {
     pub server: str = ""
@@ -66,6 +77,7 @@ pub struct Session {
     pub catalog: Catalog
     pub folders: Vec<vault.Folder>
     pub sync: Sync
+    pub unreadable: u64 = 0
     pub codes: Vec<OneTimeCode> = []
     pub agents: AgentAccess = AgentAccess {}
     pub place: Place = .All

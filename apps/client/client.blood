@@ -1,6 +1,5 @@
 namespace client
 
-/// One person's vault on this device. It carries out what the screens ask for and answers with what they show.
 pub struct Client {
     priv device: session.Device
     priv account_file: str
@@ -34,20 +33,11 @@ priv fn answer(move reply: screens.HostMsg) -> Answer { Answer { replies: [move 
 
 priv fn nothing() -> Answer { Answer { replies: [], sync_next: false } }
 
-priv fn random_id() -> str needs { std.sys.Random } fails { std.os.Errno } {
-    let hex = ""
-    for b in std.sys.Random.bytes(16)? {
-        for digit in [b / 16, b % 16] { hex.push("0123456789abcdef"[digit.to_u64()..digit.to_u64() + 1]) }
-    }
-    "${hex[0..8]}-${hex[8..12]}-4${hex[13..16]}-a${hex[17..20]}-${hex[20..32]}"
-}
-
-/// Opens the account kept in `folder`, which is made when missing.
 pub fn Client.start(folder: str, platform: session.Platform, device_name: str) -> Client needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     std.sys.Fs.make_dir_all(folder)?
     let account_file = std.path.join(folder, "account.json")
     let saved = (try read_account(account_file)).ok()
-    let id = if saved is .Some(account) { account.device_id.clone() } else { random_id()? }
+    let id = if saved is .Some(account) { account.device_id.clone() } else { std.Uuid.v4()?.text() }
     let device = session.Device { platform, name: device_name.clone(), id }
     Client { device, account_file, saved, open: .None, second_step: .Authenticator, refused_edit: .None, handover: .Settled, shown_overview: .None }
 }
@@ -68,7 +58,6 @@ pub fn Client.greeting(client: Client) -> screens.HostMsg {
     }
 }
 
-/// The server that `effect` talks to: the one being signed in to, or the saved account's.
 pub fn Client.address_for(client: Client, effect: screens.Effect) -> str {
     if effect is .SignIn { account, .. } { return account.server.clone() }
     if client.saved is .Some(saved) { saved.server.clone() } else { "" }
@@ -102,7 +91,6 @@ pub fn Client.perform(mut client: Client, effect: screens.Effect, now: i64) -> A
     }
 }
 
-/// Wipes the keys and forgets the readable vault.
 pub fn Client.lock(mut client: Client) {
     client.refused_edit = .None
     client.handover = .Settled
@@ -114,7 +102,7 @@ pub fn Client.lock(mut client: Client) {
 }
 
 priv fn contents(account: session.SavedAccount, vault: session.OpenVault, synced_at: Option<i64>) -> screens.Contents {
-    screens.Contents { account: account_of(account), items: vault.items.clone(), folders: vault.folders.clone(), synced_at }
+    screens.Contents { account: account_of(account), items: vault.items.clone(), folders: vault.folders.clone(), synced_at, unreadable: vault.unreadable.len() }
 }
 
 priv fn Client.write_account(client: Client, account: session.SavedAccount) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -123,7 +111,7 @@ priv fn Client.write_account(client: Client, account: session.SavedAccount) need
 
 priv fn Client.sign_in(mut client: Client, account: screens.Account, password: str, code: Option<str>, now: i64) -> Answer needs { session.Server, KeyStore, std.sys.Fs, std.sys.Random } {
     let second_step: Option<session.SecondStepCode> = match code {
-        .Some(typed) => .Some(session.SecondStepCode { step: client.second_step.clone(), code: typed.clone(), remember: true })
+        .Some(typed) => .Some(session.SecondStepCode { step: client.second_step.clone(), code: typed.clone(), remember: false })
         .None => .None
     }
     let outcome = try { session.sign_in(account.server, account.email, password, client.device, second_step)? } catch {
@@ -139,8 +127,8 @@ priv fn Client.sign_in(mut client: Client, account: screens.Account, password: s
             let .Some(step) = usable_step(steps) else {
                 return answer(.Refused("Warden can use an authenticator app, an email code or a YubiKey as the second step. This account asks for something else."))
             }
-            client.second_step = step
-            answer(.NeedsTwoFactor)
+            client.second_step = step.clone()
+            answer(.NeedsTwoFactor(code_source(step)))
         }
         .Done(live) => {
             if (try client.write_account(live.account)) is .Err(_) { return answer(.Refused(UNWRITABLE.clone())) }
@@ -148,6 +136,14 @@ priv fn Client.sign_in(mut client: Client, account: screens.Account, password: s
             client.saved = .Some(live.account.clone())
             client.opened(move live, .Some(now), false)
         }
+    }
+}
+
+priv fn code_source(step: session.SecondStep) -> screens.CodeSource {
+    match step {
+        .Email { address } => .Email(address.clone())
+        .YubiKey => .YubiKey
+        .Authenticator | .Other { .. } => .Authenticator
     }
 }
 
@@ -195,7 +191,6 @@ priv fn Client.unlock_with_biometrics(mut client: Client) -> Answer needs { KeyS
     client.opened(move live, .None, true)
 }
 
-/// Lends the open vault to `work`, then writes the account to disk when `work` changed it.
 priv fn Client.with_open<T>(mut client: Client, work: (mut Open) -> Result<T, Trouble>) -> T needs { std.sys.Fs } fails { Trouble } {
     let .Some(open) = std.mem.replace(mut client.open, .None) else { fail .Said("Warden is locked.") }
     let outcome = work(mut open)

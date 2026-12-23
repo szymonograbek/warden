@@ -1,13 +1,12 @@
 namespace screens
 
-/// What the person types into the focused field, for choosing a keyboard.
 @derive(Copy, Eq)
 pub enum Typing { Text, Address, Email, Digits, Secret }
 
-pub fn typing_at(field: ui.Id) -> Typing {
+pub fn Model.typing_at(m: Model, field: ui.Id) -> Typing {
     if field == FocusTarget.Server.id() { return .Address }
     if field == id_of(["root", "gate", "form", "email", "input"]) { return .Email }
-    if field == FocusTarget.TwoFactorCode.id() { return .Digits }
+    if field == FocusTarget.TwoFactorCode.id() { return if m.stage is .SignIn(form) && form.step == .TwoFactor(.YubiKey) { .Text } else { .Digits } }
     if field == FocusTarget.Password.id() || field == FocusTarget.ProofPassword.id() { return .Secret }
     .Text
 }

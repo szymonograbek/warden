@@ -4,7 +4,6 @@ priv const PASSWORD: str = "correct horse battery staple 42"
 priv const ACCOUNT_EMAIL: str = "warden-test@example.com"
 priv const WRAPPED_USER_KEY: str = "2.v3mwSkwvwQ2CbEHxeztvcg==|4H9fjkQ2HpMPRu8hgCBqGHc77qTlry50zqTCR9FqG5Je6wGo2D8cnHqOV9q4KG4uc+qOEOPeeqaY8hSxR0cVAL5H9LwUhLRGfc7SiLHS1lk=|wNsus1NcZ9LTNKdccHgEyDwH6YNe8ZiMapzWbHrPe94="
 
-/// A server that holds one account and answers a change to item 7 by storing it.
 priv layer OneAccount: session.Server {
     fn send(request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response { reply_to(request) }
 }

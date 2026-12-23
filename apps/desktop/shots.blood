@@ -28,12 +28,15 @@ priv fn gate_shots() -> Vec<Shot> {
     let refused = credentials.clone()
     refused.push(.Gate(.Submit))
     let two = credentials.clone()
-    two.push(.Host(.NeedsTwoFactor))
+    two.push(.Host(.NeedsTwoFactor(.Authenticator)))
     two.push(.Gate(.Code("482 913")))
+    let emailed = credentials.clone()
+    emailed.push(.Host(.NeedsTwoFactor(.Email("n***@fernhill.example"))))
     [
         Shot { name: "01-first-run", locked: true, w: 900.0, h: 640.0, msgs: [.Host(.NeedsSignIn)] }
         Shot { name: "02-sign-in-refused", locked: true, w: 900.0, h: 640.0, msgs: move refused }
         Shot { name: "03-two-factor", locked: true, w: 900.0, h: 640.0, msgs: move two }
+        Shot { name: "05-email-code", locked: true, w: 900.0, h: 640.0, msgs: move emailed }
         Shot { name: "04-locked", locked: true, w: 900.0, h: 640.0 }
     ]
 }

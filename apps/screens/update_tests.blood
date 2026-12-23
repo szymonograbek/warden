@@ -73,9 +73,23 @@ test "first sign in asks for a two-factor code and sends everything again with i
     let _ = update(mut m, .Gate(.Email("mira@example.org")))
     let _ = update(mut m, .Gate(.Password(typed("pw"))))
     assert update(mut m, .Gate(.Submit)) == [.SignIn { account: account(), password: "pw", two_factor_code: .None }]
-    let _ = update(mut m, .Host(.NeedsTwoFactor))
+    let _ = update(mut m, .Host(.NeedsTwoFactor(.Authenticator)))
     let _ = update(mut m, .Gate(.Code("123 456")))
     assert update(mut m, .Gate(.Submit)) == [.SignIn { account: account(), password: "pw", two_factor_code: .Some("123456") }]
+}
+
+test "a second step says where its code comes from" {
+    let m = Model { environment: Environment {} }
+    let _ = update(mut m, .Host(.NeedsSignIn))
+    let _ = update(mut m, .Gate(.Server("vault.example")))
+    let _ = update(mut m, .Gate(.Email("mira@example.org")))
+    let _ = update(mut m, .Gate(.Password(typed("pw"))))
+    let _ = update(mut m, .Host(.NeedsTwoFactor(.Email("m***@example.org"))))
+    assert m.typing_at(FocusTarget.TwoFactorCode.id()) == .Digits
+    assert update(mut m, .Gate(.Submit)).is_empty()
+    assert m.stage is .SignIn(form) && form.progress == .Refused("Enter the code from the email.")
+    let _ = update(mut m, .Host(.NeedsTwoFactor(.YubiKey)))
+    assert m.typing_at(FocusTarget.TwoFactorCode.id()) == .Text
 }
 
 test "sign in refuses to send a password over plain http, except to this computer" {

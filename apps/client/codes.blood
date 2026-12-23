@@ -1,6 +1,5 @@
 namespace client
 
-/// The one-time code of each login that has one, at `now` in Unix seconds.
 pub fn codes(items: [vault.Item], now: i64) -> Vec<screens.OneTimeCode> {
     let shown: Vec<screens.OneTimeCode> = []
     for item in items {

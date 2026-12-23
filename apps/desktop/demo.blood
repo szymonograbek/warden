@@ -67,7 +67,7 @@ priv fn Demo.perform(mut d: Demo, effect: screens.Effect) needs { std.sys.Random
     match effect {
         .SignIn { password, two_factor_code, .. } => {
             if password != DEMO_PASSWORD { d.reply(.Refused("The email or master password is not right.")) }
-            else if two_factor_code is .None { d.reply(.NeedsTwoFactor) }
+            else if two_factor_code is .None { d.reply(.NeedsTwoFactor(.Authenticator)) }
             else { d.open() }
         }
         .Unlock { password } => if password == DEMO_PASSWORD { d.open() } else { d.reply(.Refused("That master password is not right.")) }

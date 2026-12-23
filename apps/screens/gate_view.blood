@@ -4,7 +4,7 @@ pub fn draw_sign_in(mut v: ui.View<Msg>, form: SignIn, s: Skin) {
     gate_frame(mut v, s) { mut v =>
         match form.step {
             .Credentials => draw_credentials(mut v, form, s)
-            .TwoFactor => draw_two_factor(mut v, form, s)
+            .TwoFactor(source) => draw_two_factor(mut v, form, source, s)
         }
     }
 }
@@ -48,9 +48,26 @@ priv fn draw_credentials(mut v: ui.View<Msg>, form: SignIn, s: Skin) {
     if form.previous is .Some(account) { button(mut v, "return", "Back to ${account.email}", .Quiet, s, .Gate(.ReturnToAccount), .Fill) }
 }
 
-priv fn draw_two_factor(mut v: ui.View<Msg>, form: SignIn, s: Skin) {
+priv fn CodeSource.instruction(source: CodeSource, email: str) -> str {
+    match source {
+        .Authenticator => "Open your authenticator app and type the code for $email."
+        .Email("") => "Type the code your server sent by email."
+        .Email(address) => "Type the code your server sent to $address."
+        .YubiKey => "Plug in your YubiKey and touch it. It types the code for you."
+    }
+}
+
+fn CodeSource.missing(source: CodeSource) -> str {
+    match source {
+        .Authenticator => "Enter the code from your authenticator app."
+        .Email(_) => "Enter the code from the email."
+        .YubiKey => "Touch your YubiKey to enter its code."
+    }
+}
+
+priv fn draw_two_factor(mut v: ui.View<Msg>, form: SignIn, source: CodeSource, s: Skin) {
     draw_mark(mut v, s, "number")
-    gate_title(mut v, "Enter your code", "Open your authenticator app and type the code for ${form.email}.", s)
+    gate_title(mut v, "Enter your code", source.instruction(form.email), s)
     let tall = s.pt(38.0)
     well(mut v, "code", s, tall + 6.0) { mut v =>
         v.field("input", "Code", form.code, input_spec(mut v, s, Blank.of(form.code.is_empty()), tall, ui.FACE_TABULAR_MONO, 22.0), { move t => .Gate(.Code(move t)) })

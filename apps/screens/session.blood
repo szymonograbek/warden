@@ -6,6 +6,7 @@ pub fn Session.from_contents(move contents: Contents) -> Session {
         catalog: Catalog.from_items(move contents.items)
         folders: contents.folders.clone()
         sync: Sync { last_at: contents.synced_at }
+        unreadable: contents.unreadable
     }
 }
 
@@ -39,6 +40,7 @@ fn Session.receive(mut s: Session, move contents: Contents) -> Vec<Effect> {
     s.account = contents.account.clone()
     s.folders = contents.folders.clone()
     s.sync = Sync { last_at: contents.synced_at }
+    s.unreadable = contents.unreadable
     s.catalog = Catalog.from_items(move contents.items)
     if s.selected is .Some(id) && s.catalog.find(id) is .None { s.select(.None) }
     []
@@ -67,7 +69,7 @@ fn Session.hear(mut s: Session, move msg: HostMsg, now: i64) -> Vec<Effect> {
         }
         .Pasted { slot, text } => s.with_editor { mut e => e.type_area(slot, .Insert(text.clone())) }
         .Clock(at) => if s.toast is .Some(toast) && toast.until <= at { s.toast = .None }
-        .Changed(_) | .NeedsSignIn | .NeedsUnlock(_) | .NeedsTwoFactor | .Refused(_) | .Opened(_) => {}
+        .Changed(_) | .NeedsSignIn | .NeedsUnlock(_) | .NeedsTwoFactor(_) | .Refused(_) | .Opened(_) => {}
     }
     []
 }
@@ -271,7 +273,9 @@ priv fn Session.step(mut s: Session, by: i64, list_height: f32, input: InputStyl
     let last = places.len() - 1
     let next = match at {
         .None => if by < 0 { last } else { 0 }
-        .Some(i) => if by < 0 { if i == 0 { 0 } else { i - 1 } } else { if i == last { last } else { i + 1 } }
+        .Some(0) if by < 0 => 0
+        .Some(i) if by < 0 => i - 1
+        .Some(i) => std.num.min(i + 1, last)
     }
     let row = places[next]
     if rows[row] is .Item(ix) { s.select(.Some(s.catalog.items[ix].id.clone())) }
