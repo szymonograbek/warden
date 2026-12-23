@@ -1,0 +1,47 @@
+namespace webauthn
+
+@derive(Copy, Eq)
+pub enum Ceremony {
+    Create
+    Get
+}
+
+pub struct ClientData {
+    pub ceremony: Ceremony
+    pub challenge: Vec<u8>
+    pub origin: str
+    pub cross_origin: bool
+}
+
+pub fn ClientData.json(client_data: ClientData) -> str {
+    let json = "{\"type\":"
+    push_json_string(mut json, match client_data.ceremony {
+        .Create => "webauthn.create"
+        .Get => "webauthn.get"
+    })
+    json.push(",\"challenge\":")
+    push_json_string(mut json, std.enc.base64_str(client_data.challenge, .UrlNoPad))
+    json.push(",\"origin\":")
+    push_json_string(mut json, client_data.origin)
+    json.push(",\"crossOrigin\":")
+    json.push(if client_data.cross_origin { "true}" } else { "false}" })
+    json
+}
+
+// WebAuthn's CCDToString (https://www.w3.org/TR/webauthn-3/#clientdatajson-serialization) writes
+// every control character as \u00xx, where std.json writes short forms such as \n.
+priv fn push_json_string(mut json: str, text: str) {
+    json.push("\"")
+    for character in text.chars() {
+        match character {
+            '"' => json.push("\\\"")
+            '\\' => json.push("\\\\")
+            _ if character < 0x20 => {
+                json.push("\\u00")
+                std.enc.push_hex(mut json, [character.to_u8()], 1)
+            }
+            _ => json.push_char(character)
+        }
+    }
+    json.push("\"")
+}

@@ -1,0 +1,46 @@
+namespace webauthn
+
+test "an RP ID matches its own host and the subdomains under it" {
+    assert rp_id_allowed("example.com", "https://example.com")
+    assert rp_id_allowed("example.com", "https://login.example.com:8443")
+    assert rp_id_allowed("login.example.com", "https://a.b.login.example.com")
+    assert rp_id_allowed("example.com", "https://LOGIN.Example.COM")
+    assert rp_id_allowed("xn--bcher-kva.example", "https://bücher.example")
+}
+
+test "an RP ID outside the origin's host is refused" {
+    let cases: [(str, str); 8] = [
+        ("example.com", "https://badexample.com"),
+        ("login.example.com", "https://example.com"),
+        ("example.com", "https://example.com.evil.net"),
+        ("example.com", "https://example.com@evil.net"),
+        ("example.com", "https://evil.net/example.com"),
+        ("example.com", "https://evil.net#.example.com"),
+        ("other.org", "https://example.com"),
+        ("example.com", "not an origin"),
+    ]
+    for (rp_id, origin) in cases { assert !rp_id_allowed(rp_id, origin) }
+}
+
+test "RP IDs that are not a domain with several labels are refused" {
+    for rp_id in ["com", "", ".", ".com", "com.", ".example.com", "example..com", "EXAMPLE.com"] {
+        assert !rp_id_allowed(rp_id, "https://example.com")
+    }
+    assert !rp_id_allowed("com.", "https://example.com.")
+    assert !rp_id_allowed("intranet", "https://intranet")
+}
+
+test "IP addresses are never RP IDs" {
+    assert !rp_id_allowed("127.0.0.1", "https://127.0.0.1")
+    assert !rp_id_allowed("0.1", "https://127.0.0.1")
+    assert !rp_id_allowed("[::1]", "https://[::1]")
+}
+
+test "only localhost may use plain http or a single label" {
+    assert rp_id_allowed("localhost", "http://localhost:3000")
+    assert rp_id_allowed("localhost", "https://localhost")
+    assert rp_id_allowed("app.localhost", "http://app.localhost")
+    assert !rp_id_allowed("localhost", "http://app.localhost")
+    assert !rp_id_allowed("example.com", "http://example.com")
+    assert !rp_id_allowed("example.com", "ftp://example.com")
+}
