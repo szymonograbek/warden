@@ -1,6 +1,5 @@
 namespace bridge
 
-/// One device's vault, driven by commands. The host sends the network requests it asks for.
 pub struct State {
     priv device: session.Device
     priv account: Option<session.SavedAccount>

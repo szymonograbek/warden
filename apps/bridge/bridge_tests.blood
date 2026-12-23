@@ -33,15 +33,6 @@ test "the server's address is accepted as people type it, and only over https" {
     assert (try server_address("https://")) is .Err(_)
 }
 
-test "changing a password keeps the last five old ones" {
-    let item = new_login("Shop", "https://shop.test", "me", "0")
-    for i in 1..=7 { item = with_password(item, "$i", 1_766_000_000_000)? }
-    let kept: Vec<str> = []
-    for past in item.password_history { kept.push(past.password.clone()) }
-    assert kept == ["6", "5", "4", "3", "2"]
-    assert with_password(item, "7", 0)?.password_history == item.password_history
-}
-
 priv fn unlocked_with(move items: Vec<vault.Item>) -> State needs { std.sys.Random } fails { std.os.Errno, session.Refusal } {
     let state = locked()
     let open = session.OpenVault.read(bitwarden.SymmetricKey.generate_cbc_hmac()?, "{\"profile\":{},\"folders\":[],\"ciphers\":[]}")?

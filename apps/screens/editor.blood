@@ -156,21 +156,17 @@ pub fn Editor.finished(e: Editor, now: i64) -> vault.Item {
         .Login(l) => {
             l.sites = [s.clone() for s in l.sites if !s.uri.trim().is_empty()]
             let old = read_slot(e.original, .Login(.Password))
-            if old != l.password && !e.is_new() {
-                l.password_revised_at = .Some(rfc3339_from_seconds(now))
-                if !old.is_empty() { remember_password(mut item, old, now) }
+            if e.is_new() {
+                item.content = .Login(move l)
+            } else {
+                let typed = std.mem.replace(mut l.password, old)
+                item.content = .Login(move l)
+                item = item.with_password(typed, rfc3339_from_seconds(now))
             }
-            item.content = .Login(move l)
         }
         other => item.content = move other
     }
     item
-}
-
-priv fn remember_password(mut item: vault.Item, old: str, now: i64) {
-    let history: Vec<vault.PastPassword> = [vault.PastPassword { password: old.clone(), last_used_at: rfc3339_from_seconds(now) }]
-    for past in item.password_history { history.push(past.clone()) }
-    item.password_history = move history
 }
 
 fn Editor.update(mut e: Editor, move msg: EditMsg, now: i64) -> Vec<Effect> {

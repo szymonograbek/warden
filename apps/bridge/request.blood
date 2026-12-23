@@ -1,6 +1,5 @@
 namespace bridge
 
-/// Why a command could not be done. `code` is for the host program and `message` for the person.
 @derive(Eq)
 pub struct Problem {
     pub code: str

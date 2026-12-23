@@ -16,7 +16,6 @@ priv fn start_sign_in(mut state: State, json: std.json.Value) -> str fails { Pro
     send(mut state, server, request, false, .Rules { entered })
 }
 
-/// Accepts what a person types, such as `vault.example.com/`.
 priv fn server_address(typed: str) -> str fails { Problem } {
     let trimmed = typed.trim()
     if trimmed.starts_with("http://") { fail problem("insecure", "The server's address must start with https://.") }
@@ -74,7 +73,6 @@ priv fn renew_access(mut state: State, request: session.Request, purpose: Purpos
     send(mut state, server, session.refresh_request(state.device.platform, refresh_token), false, .Renewal { request: request.clone(), purpose })
 }
 
-/// Takes the reply to a request made earlier.
 priv fn take_reply(mut state: State, json: std.json.Value) -> str needs { std.sys.Random } fails { Problem } {
     let .Some(step) = state.waiting.remove(needed_number(json, "ticket")?) else { fail problem("cancelled", "Warden was locked before the server answered.") }
     let response = session.Response { status: std.num.min(needed_number(json, "status")?, 999).to_u16(), body: needed_text(json, "body")? }

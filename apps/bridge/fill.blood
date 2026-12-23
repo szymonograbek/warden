@@ -38,7 +38,6 @@ priv fn logins(state: State, json: std.json.Value) -> str fails { Problem } {
     std.json.Writer.finish(move writer)
 }
 
-/// Every login whose name, username or address holds the text, for a person who searches on purpose.
 priv fn search(state: State, json: std.json.Value) -> str fails { Problem } {
     let wanted = std.text.lower(needed_text(json, "text")?.trim())
     let writer = std.json.Writer.new()
@@ -103,7 +102,6 @@ priv fn new_login(name: str, address: str, username: str, password: str) -> vaul
 
 priv fn now_text(now_ms: u64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: now_ms.to_i64() * 1_000_000 }) }
 
-/// Saves what a person typed into a page: over the login named by `id`, or as a new one.
 priv fn save_login(mut state: State, json: std.json.Value, now_ms: u64) -> str needs { std.sys.Random } fails { Problem } {
     let username = needed_text(json, "username")?
     let password = needed_text(json, "password")?
@@ -111,7 +109,7 @@ priv fn save_login(mut state: State, json: std.json.Value, now_ms: u64) -> str n
         .Some(id) => {
             let item = item_with_id(state, id)?
             check_password_for(item, state, json)?
-            update_request(state, with_password(item, password, now_ms)?)?
+            update_request(state, item.with_password(password, now_text(now_ms)))?
         }
         .None => {
             let address = needed_text(json, "address")?
@@ -149,23 +147,6 @@ priv fn generate_password(json: std.json.Value) -> str needs { std.sys.Random } 
     writer.field_str("password", password)
     writer.end_object()
     std.json.Writer.finish(move writer)
-}
-
-/// Bitwarden keeps the last five passwords.
-priv const KEPT_PASSWORDS: u64 = 5
-
-priv fn with_password(item: vault.Item, password: str, now_ms: u64) -> vault.Item fails { Problem } {
-    let login = login_of(item)?
-    let changed = item.clone()
-    if !login.password.is_empty() && login.password != password {
-        let history: Vec<vault.PastPassword> = [vault.PastPassword { password: login.password.clone(), last_used_at: now_text(now_ms) }]
-        for past in item.password_history { if history.len() < KEPT_PASSWORDS { history.push(past.clone()) } }
-        changed.password_history = history
-        login.password_revised_at = .Some(now_text(now_ms))
-    }
-    login.password = password.clone()
-    changed.content = .Login(login)
-    changed
 }
 
 priv fn cannot_write(error: bitwarden.Error) -> Problem { problem("cannot_save", "This item cannot be encrypted for its owner.") }
