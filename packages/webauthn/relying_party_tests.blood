@@ -44,3 +44,9 @@ test "only localhost may use plain http or a single label" {
     assert !rp_id_allowed("example.com", "http://example.com")
     assert !rp_id_allowed("example.com", "ftp://example.com")
 }
+
+test "a registry's domain is refused, so one site cannot claim passkeys for its neighbours" {
+    assert !rp_id_allowed("co.uk", "https://example.co.uk")
+    assert !rp_id_allowed("github.io", "https://alice.github.io")
+    assert rp_id_allowed("alice.github.io", "https://alice.github.io")
+}

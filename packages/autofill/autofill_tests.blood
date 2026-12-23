@@ -1,0 +1,66 @@
+namespace autofill
+
+priv fn fits(uri: str, matching: Option<vault.SiteMatch>, address: str) -> bool {
+    site_matches(vault.Site { uri: uri.clone(), matching }, address)
+}
+
+test "a login is offered across one owner's subdomains and nowhere else" {
+    assert fits("https://example.co.uk", .None, "https://www.example.co.uk/login?next=1")
+    assert fits("www.example.com", .None, "https://account.example.com/")
+    assert !fits("https://example.co.uk", .None, "https://other.co.uk/")
+    assert !fits("https://alice.github.io", .None, "https://mallory.github.io/")
+    assert !fits("https://example.com", .None, "https://example.com.evil.net/")
+    assert !fits("https://example.com", .None, "https://example.com@evil.net/")
+    assert !fits("https://example.com", .None, "https://notexample.com/")
+}
+
+test "home servers match by their address" {
+    assert fits("192.168.1.1", .None, "http://192.168.1.1/admin")
+    assert !fits("192.168.1.1", .None, "http://192.168.1.2/admin")
+    assert fits("http://localhost:3000", .None, "http://localhost:3000/")
+}
+
+test "a login saved for a secure site is not offered on the plain one" {
+    assert !fits("https://example.com", .None, "http://example.com/login")
+    assert fits("http://example.com", .None, "https://example.com/login")
+}
+
+test "each way of matching keeps to its own rule" {
+    assert fits("https://a.example.com:8443", .Some(.Host), "https://a.example.com:8443/x")
+    assert !fits("https://a.example.com:8443", .Some(.Host), "https://a.example.com/x")
+    assert !fits("https://a.example.com", .Some(.Host), "https://b.example.com/")
+    assert fits("https://example.com/app", .Some(.StartsWith), "https://example.com/app/login")
+    assert !fits("https://example.com", .Some(.StartsWith), "https://example.com.evil.net/")
+    assert fits("https://example.com/login", .Some(.Exact), "https://example.com/login")
+    assert !fits("https://example.com/login", .Some(.Exact), "https://example.com/login?x=1")
+    assert fits("^https://[a-z]+\\.example\\.com/", .Some(.Regex), "https://Shop.example.com/")
+    assert !fits("^https://(", .Some(.Regex), "https://example.com/")
+    assert !fits("https://example.com", .Some(.Never), "https://example.com/")
+}
+
+test "pages that are not web pages are never filled" {
+    for address in ["file:///home/me/login.html", "chrome://settings", "data:text/html,x", "", "about:blank"] {
+        assert !fits(".*", .Some(.Regex), address)
+    }
+}
+
+priv fn login(name: str, uri: str) -> vault.Item {
+    vault.Item {
+        id: name.clone(), folder_id: .None, organization_id: .None, name: name.clone(), notes: "", favorite: false, reprompt: false
+        content: .Login(vault.Login {
+            username: "me", password: "x", password_revised_at: .None, totp: ""
+            sites: [vault.Site { uri: uri.clone(), matching: .None }]
+            autofill_on_page_load: .None, http_authentication: .None, passkeys: []
+        })
+        fields: [], password_history: [], created_at: "", revised_at: "", archived_at: .None, deleted_at: .None
+    }
+}
+
+test "logins for this host come first and deleted ones are left out" {
+    let deleted = login("deleted", "https://shop.example.com")
+    deleted.deleted_at = .Some("2026-01-01T00:00:00Z")
+    let items = [login("related", "https://example.com"), login("other", "https://other.org"), move deleted, login("exact", "https://shop.example.com")]
+    let names: Vec<str> = []
+    for item in logins_for(items, "https://shop.example.com/cart") { names.push(item.name.clone()) }
+    assert names == ["exact", "related"]
+}

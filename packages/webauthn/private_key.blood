@@ -69,6 +69,20 @@ pub fn PrivateKey.cose_public_key(key: PrivateKey) -> Vec<u8> {
     cose.finish()
 }
 
+/// The public key as X.509 SubjectPublicKeyInfo, which browsers return from `getPublicKey()`.
+pub fn PrivateKey.public_key_info(key: PrivateKey) -> Vec<u8> {
+    let der = std.bytes.Bytes.with_capacity(91)
+    der.push_bytes([DER_SEQUENCE, 0x59, DER_SEQUENCE, 0x13, DER_OID, 7])
+    der.push_bytes(OID_EC_PUBLIC_KEY)
+    der.push_bytes([DER_OID, 8])
+    der.push_bytes(OID_P256)
+    der.push_bytes([DER_BIT_STRING, 0x42, 0])
+    der.push_bytes(key.public_point)
+    der.into_vec()
+}
+
+pub fn PrivateKey.wipe(mut key: PrivateKey) { std.mem.volatile_zero(mut key.scalar) }
+
 pub fn PrivateKey.sign(key: PrivateKey, message: [u8]) -> Vec<u8> {
     tls.ecdsa_p256_sign(key.scalar, std.crypto.sha256(message))
 }

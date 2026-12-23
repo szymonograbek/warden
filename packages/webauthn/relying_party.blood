@@ -6,12 +6,7 @@ pub fn rp_id_allowed(rp_id: str, origin: str) -> bool {
     let is_local = url.host == "localhost" || url.host.ends_with(".localhost")
     if url.scheme != "https" && !(url.scheme == "http" && is_local) { return false }
     if rp_id == "localhost" { return url.host == "localhost" }
-    has_several_labels(rp_id) && (url.host == rp_id || url.host.ends_with(".$rp_id"))
-}
-
-priv fn has_several_labels(domain: str) -> bool {
-    let labels = domain.split(".")
-    labels.len() >= 2 && !labels.contains("")
+    site.registrable_domain(rp_id).is_some() && (url.host == rp_id || url.host.ends_with(".$rp_id"))
 }
 
 priv fn is_ip_address(host: str) -> bool {

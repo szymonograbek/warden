@@ -73,3 +73,9 @@ test "scalars outside the curve order are refused" {
         assert outcome.is_err()
     }
 }
+
+test "the public key info matches the one Node's crypto exports for the same key" {
+    let scalar: [u8; 32] = [7; 32]
+    let info = PrivateKey.from_scalar(scalar)?.public_key_info()
+    assert std.enc.hex_str(info) == "3059301306072a8648ce3d020106082a8648ce3d030107034200041e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896ea46c311c4e2ff40dd96a3653e6e45445d32dfe486eced75c7a90c6a18881c0a3"
+}

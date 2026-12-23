@@ -1,0 +1,58 @@
+namespace autofill
+
+/// A saved address with no scheme, such as `192.168.1.1`, fits both the secure and the plain site.
+priv fn address_of(saved: str) -> str {
+    if saved.contains("://") { saved.clone() } else { "http://$saved" }
+}
+
+priv fn same_owner(a: std.url.Url, b: std.url.Url) -> bool {
+    let left = site.registrable_domain(a.host)
+    if left is .None { a.host == b.host } else { left == site.registrable_domain(b.host) }
+}
+
+priv fn matches_pattern(pattern: str, address: str) -> bool {
+    let compiled: Option<regex.Matcher> = try regex.Matcher.compile("(?i)$pattern", regex.CompileOptions {})
+    if compiled is .Some(matcher) { regex.is_match(matcher, address) } else { false }
+}
+
+/// Whether a login saved for `saved` may be offered on the page at `address`.
+pub fn site_matches(saved: vault.Site, address: str) -> bool {
+    let .Ok(page) = (try std.url.parse(address)) else { return false }
+    if page.scheme != "https" && page.scheme != "http" { return false }
+    let matching = saved.matching ?? .Domain
+    if matching == .Never || saved.uri.is_empty() { return false }
+    if matching == .Regex { return matches_pattern(saved.uri, address) }
+    let written = address_of(saved.uri)
+    let .Ok(target) = (try std.url.parse(written)) else { return false }
+    if target.scheme == "https" && page.scheme == "http" { return false }
+    match matching {
+        .Domain => same_owner(target, page)
+        .Host => target.host == page.host && target.port == page.port
+        .StartsWith => target.host == page.host && page.text.starts_with(target.text)
+        .Exact => page.text == target.text
+        .Regex | .Never => false
+    }
+}
+
+priv fn is_usable(item: vault.Item) -> bool { item.deleted_at.is_none() && item.archived_at.is_none() }
+
+/// The logins to offer on a page, those saved for exactly this host first and the rest in vault order.
+pub fn logins_for(items: [vault.Item], address: str) -> Vec<vault.Item> {
+    let exact: Vec<vault.Item> = []
+    let related: Vec<vault.Item> = []
+    for item in items {
+        if is_usable(item) && item.content is .Login(login) {
+            let on_this_host = false
+            let on_this_site = false
+            for saved in login.sites {
+                if site_matches(saved, address) {
+                    on_this_site = true
+                    if site_matches(vault.Site { uri: saved.uri.clone(), matching: .Some(.Host) }, address) { on_this_host = true }
+                }
+            }
+            if on_this_host { exact.push(item.clone()) } else if on_this_site { related.push(item.clone()) }
+        }
+    }
+    for item in related { exact.push(item.clone()) }
+    exact
+}

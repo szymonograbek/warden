@@ -1,0 +1,59 @@
+namespace autofill
+
+priv const NOW: str = "2026-12-23T12:00:00.000Z"
+
+priv fn created(rp_id: str, id: u64) -> CreatedPasskey fails { webauthn.BadPrivateKey } {
+    let creation = PasskeyCreation { rp_id: rp_id.clone(), rp_name: "Example", user_handle: [1, 2, 3, 255], user_name: "me", user_display_name: "Me", user_verified: true }
+    let scalar: [u8; 32] = [7; 32]
+    create_passkey(creation, std.Uuid { hi: 1, lo: id }, scalar, NOW)?
+}
+
+priv fn holding(name: str, passkey: vault.Passkey) -> vault.Item {
+    let item = login(name, "https://example.com")
+    if item.content is .Login(details) {
+        let changed = details.clone()
+        changed.passkeys = [passkey.clone()]
+        item.content = .Login(changed)
+    }
+    item
+}
+
+test "a new passkey answers for its own site only" {
+    let made = created("example.com", 1)?
+    let items = [holding("a", made.passkey), holding("b", created("other.org", 2)?.passkey)]
+    let choices = passkeys_for(items, "example.com", [])
+    assert choices.len() == 1
+    assert choices[0].item_id == "a"
+    assert choices[0].credential_id == made.credential_id
+    let hash: [u8; 32] = [9; 32]
+    let answer = answer_with_passkey(choices[0].passkey, hash, true)?
+    assert answer.user_handle == [1, 2, 3, 255]
+    assert answer.counter == 0
+}
+
+test "a site that names its credentials gets only those" {
+    let first = created("example.com", 1)?
+    let second = created("example.com", 2)?
+    let items = [holding("a", first.passkey), holding("b", second.passkey)]
+    let choices = passkeys_for(items, "example.com", [second.credential_id.clone()])
+    assert choices.len() == 1 && choices[0].item_id == "b"
+    assert passkeys_for(items, "example.com", [[1, 2, 3]]).is_empty()
+}
+
+test "passkeys imported from 1Password work" {
+    let imported = created("example.com", 1)?.passkey
+    imported.credential_id = "b64.AQIDBAUGBwgJCgsMDQ4PEBES"
+    imported.private_key = imported.private_key.replace("-", "+").replace("_", "/")
+    imported.counter = 4
+    let choices = passkeys_for([holding("a", imported)], "example.com", [])
+    assert choices[0].credential_id == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    let hash: [u8; 32] = [9; 32]
+    assert answer_with_passkey(choices[0].passkey, hash, true)?.counter == 5
+}
+
+test "a damaged passkey is an error, not a crash" {
+    let broken = created("example.com", 1)?.passkey
+    broken.private_key = "not a key"
+    let hash: [u8; 32] = [9; 32]
+    assert (try answer_with_passkey(broken, hash, true)) is .Err(.Unusable)
+}

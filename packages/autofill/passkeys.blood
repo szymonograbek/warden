@@ -1,0 +1,111 @@
+namespace autofill
+
+/// What a site asks for when it makes a new passkey.
+pub struct PasskeyCreation {
+    pub rp_id: str
+    pub rp_name: str
+    pub user_handle: Vec<u8>
+    pub user_name: str
+    pub user_display_name: str
+    pub user_verified: bool
+}
+
+pub struct CreatedPasskey {
+    pub passkey: vault.Passkey
+    pub credential_id: Vec<u8>
+    pub attestation: webauthn.Attestation
+    pub public_key_info: Vec<u8>
+}
+
+/// Warden's own authenticator model, which sites use to show where a passkey is kept.
+priv const WARDEN_AAGUID: std.Uuid = std.Uuid { hi: 0x7761_7264_656e_4b65, lo: 0x8b1d_5c3e_9a42_6f10 }
+
+/// `credential_id` and `scalar` are fresh random values. `now` is an ISO 8601 time.
+/// Fails for the one random scalar in 2^32 that is not a valid key, so draw another.
+pub fn create_passkey(creation: PasskeyCreation, credential_id: std.Uuid, scalar: [u8; 32], now: str) -> CreatedPasskey fails { webauthn.BadPrivateKey } {
+    let key = webauthn.PrivateKey.from_scalar(scalar)?
+    let id = webauthn.CredentialId.from_uuid(credential_id)
+    let registration = webauthn.Registration { rp_id: creation.rp_id.clone(), credential_id: id.clone(), aaguid: WARDEN_AAGUID, user_verified: creation.user_verified }
+    let made = CreatedPasskey {
+        passkey: vault.Passkey {
+            credential_id: id.text()
+            private_key: std.enc.base64_str(key.to_pkcs8(), .UrlNoPad)
+            rp_id: creation.rp_id.clone()
+            rp_name: creation.rp_name.clone()
+            user_handle: std.enc.base64_str(creation.user_handle, .UrlNoPad)
+            user_name: creation.user_name.clone()
+            user_display_name: creation.user_display_name.clone()
+            counter: 0
+            discoverable: true
+            created_at: now.clone()
+        }
+        credential_id: id.bytes().to_vec()
+        attestation: webauthn.make_credential(key, registration)
+        public_key_info: key.public_key_info()
+    }
+    webauthn.PrivateKey.wipe(mut key)
+    made
+}
+
+@derive(Copy, Eq, Show)
+pub enum PasskeyError {
+    /// The saved passkey is damaged or in a form this version cannot read.
+    Unusable
+}
+
+/// Password managers have written both base64 alphabets, with and without padding.
+priv fn from_any_base64(text: str) -> Vec<u8> fails { PasskeyError } {
+    let bare = text.replace("=", "").replace("+", "-").replace("/", "_")
+    try { std.enc.base64_decode_vec(bare, .UrlNoPad)? } catch { std.Malformed { .. } => fail .Unusable }
+}
+
+priv fn credential_id_of(passkey: vault.Passkey) -> Vec<u8> fails { PasskeyError } {
+    let id = try { webauthn.CredentialId.parse(passkey.credential_id)? } catch { webauthn.BadCredentialId { .. } => fail .Unusable }
+    id.bytes().to_vec()
+}
+
+pub struct PasskeyChoice {
+    pub item_id: str
+    pub passkey: vault.Passkey
+    pub credential_id: Vec<u8>
+}
+
+/// The passkeys to offer a site. `allowed` holds the credential IDs it named, or nothing when any will do.
+pub fn passkeys_for(items: [vault.Item], rp_id: str, allowed: Vec<Vec<u8>>) -> Vec<PasskeyChoice> {
+    let choices: Vec<PasskeyChoice> = []
+    for item in items {
+        if is_usable(item) && item.content is .Login(login) {
+            for passkey in login.passkeys {
+                if passkey.rp_id == rp_id && (try credential_id_of(passkey)) is .Ok(id) {
+                    let is_wanted = if allowed.is_empty() { passkey.discoverable } else { allowed.contains(id) }
+                    if is_wanted { choices.push(PasskeyChoice { item_id: item.id.clone(), passkey: passkey.clone(), credential_id: id }) }
+                }
+            }
+        }
+    }
+    choices
+}
+
+pub struct PasskeyAnswer {
+    pub assertion: webauthn.Assertion
+    pub user_handle: Vec<u8>
+    /// Save the passkey with this counter when it differs from the stored one.
+    pub counter: u64
+}
+
+/// A passkey kept on several devices keeps its counter at zero, because sites reject one that goes back.
+/// One that was counting before it was imported has to go on counting.
+priv fn next_counter(counter: u64) -> u64 { if counter == 0 { 0 } else { counter + 1 } }
+
+pub fn answer_with_passkey(passkey: vault.Passkey, client_data_hash: [u8; 32], user_verified: bool) -> PasskeyAnswer fails { PasskeyError } {
+    let der = from_any_base64(passkey.private_key)?
+    let key = try { webauthn.PrivateKey.from_pkcs8(der)? } catch { webauthn.BadPrivateKey { .. } => fail .Unusable }
+    let user_handle = from_any_base64(passkey.user_handle)?
+    let counter = next_counter(passkey.counter)
+    if counter > std.u32.MAX.to_u64() { fail .Unusable }
+    let request = webauthn.AssertionRequest { rp_id: passkey.rp_id.clone(), client_data_hash, sign_count: counter.to_u32(), user_verified }
+    let assertion = webauthn.get_assertion(key, request)
+    webauthn.PrivateKey.wipe(mut key)
+    std.mem.volatile_zero_slice(mut der)
+    PasskeyAnswer { assertion, user_handle, counter }
+}

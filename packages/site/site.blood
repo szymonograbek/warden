@@ -1,0 +1,62 @@
+namespace site
+
+priv fn start_of_line(at: u64) -> u64 {
+    let start = at
+    while start > 0 && SUFFIX_RULES.byte(start - 1) != '\n' { start -= 1 }
+    start
+}
+
+priv fn end_of_line(at: u64) -> u64 {
+    let end = at
+    while end < SUFFIX_RULES.len() && SUFFIX_RULES.byte(end) != '\n' { end += 1 }
+    end
+}
+
+/// The rules are sorted by their bytes, one on each line.
+priv fn is_rule(wanted: str) -> bool {
+    let low: u64 = 0
+    let high = SUFFIX_RULES.len()
+    while low < high {
+        let start = start_of_line(low + (high - low) / 2)
+        let end = end_of_line(start)
+        match std.Ord.cmp(SUFFIX_RULES[start..end].clone(), wanted) {
+            .Equal => return !wanted.is_empty()
+            .Less => { low = end + 1 }
+            .Greater => { high = start }
+        }
+    }
+    false
+}
+
+priv fn joined(labels: [str]) -> str { std.text.join(labels.to_vec(), ".") }
+
+/// How many labels at the end of `labels` belong to a registry, by the algorithm on publicsuffix.org.
+/// `labels` that match no rule fall under the list's default rule, one label.
+priv fn suffix_length(labels: [str]) -> u64 {
+    for start in 0..labels.len {
+        let domain = joined(labels[start..labels.len])
+        if is_rule("!$domain") { return labels.len - start - 1 }
+        if is_rule(domain) { return labels.len - start }
+        if start + 1 < labels.len && is_rule("*.${joined(labels[start + 1..labels.len])}") { return labels.len - start }
+    }
+    1
+}
+
+priv fn is_ip_address(host: str) -> bool {
+    if host.starts_with("[") { return true }
+    let labels = host.split(".")
+    let last: Option<u64> = try std.num.parse_u64(labels[labels.len() - 1])
+    last.is_some()
+}
+
+/// The part of `host` that one owner registered, such as `example.co.uk` for `www.example.co.uk`.
+/// `host` is in the form browsers report, lowercase with non-ASCII labels in Punycode.
+/// There is none for a registry's own domain such as `co.uk`, an IP address or a single label.
+pub fn registrable_domain(host: str) -> Option<str> {
+    if is_ip_address(host) { return .None }
+    let labels = host.split(".")
+    if labels.contains("") { return .None }
+    let suffix = suffix_length(labels)
+    if labels.len() <= suffix { return .None }
+    .Some(joined(labels[labels.len() - suffix - 1..labels.len()]))
+}
