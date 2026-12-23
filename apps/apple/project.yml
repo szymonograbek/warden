@@ -79,6 +79,8 @@ targets:
       - native/main_mac.m
       - native/drive_mac.m
       - path: ../../build/apple/macosx/warden
+        type: file
+        optional: true
         buildPhase: { copyFiles: { destination: wrapper, subpath: Contents/Helpers } }
         attributes: [CodeSignOnCopy]
     info:
