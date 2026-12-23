@@ -1,0 +1,181 @@
+name: Warden
+options:
+  bundleIdPrefix: com.ograbek
+  deploymentTarget: { macOS: "15.0", iOS: "18.0" }
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+configs: { Debug: debug, Release: release }
+include:
+  - path: signing/${WARDEN_SIGNING}.yml
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    PRODUCT_NAME: Warden
+    CLANG_ENABLE_OBJC_ARC: YES
+    CLANG_ENABLE_MODULES: YES
+    GCC_C_LANGUAGE_STANDARD: c23
+    ENABLE_HARDENED_RUNTIME: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    ARCHS: arm64
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    HEADER_SEARCH_PATHS: [$(SRCROOT)/../../build/apple/ui, $(SRCROOT)/../../build/apple/ui/mac, $(SRCROOT)/../../build/apple/ui/ios, $(SRCROOT)/../../build/apple/$(PLATFORM_NAME)]
+    LIBRARY_SEARCH_PATHS: [$(SRCROOT)/../../build/apple/$(PLATFORM_NAME)]
+  configs:
+    Debug: { GCC_PREPROCESSOR_DEFINITIONS: [DEBUG=1] }
+
+targetTemplates:
+  AutoFill:
+    sources:
+      - autofill
+      - native/shared.m
+      - native/keychain.m
+      - native/identities.m
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.ograbek.warden.autofill
+      PRODUCT_NAME: WardenAutoFill
+      SWIFT_VERSION: "5.0"
+      SWIFT_OBJC_BRIDGING_HEADER: autofill/Bridging.h
+      APPLICATION_EXTENSION_API_ONLY: YES
+      TARGETED_DEVICE_FAMILY: "1"
+      ASSETCATALOG_COMPILER_APPICON_NAME: ""
+      HEADER_SEARCH_PATHS: [$(SRCROOT)/native]
+      OTHER_LDFLAGS: [-lwardenbridge]
+    dependencies:
+      - { sdk: AuthenticationServices.framework }
+      - { sdk: LocalAuthentication.framework }
+      - { sdk: Security.framework }
+    info:
+      path: ../../build/apple/${target_name}-Info.plist
+      properties:
+        CFBundleDisplayName: Warden
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSFaceIDUsageDescription: Unlock your vault with Face ID.
+        NSLocalNetworkUsageDescription: Warden connects to the server you run at home.
+        WardenConfiguration: $(CONFIGURATION)
+        WardenAppGroup: $(WARDEN_APP_GROUP)
+        WardenKeychainGroup: $(WARDEN_KEYCHAIN_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: WardenProvider
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities: { ProvidesPasswords: true, ProvidesPasskeys: true, ProvidesOneTimeCodes: true }
+    entitlements:
+      path: ../../build/apple/${target_name}.entitlements
+      properties:
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+        com.apple.security.application-groups: [$(WARDEN_APP_GROUP)]
+        keychain-access-groups: [$(WARDEN_KEYCHAIN_GROUP)]
+
+targets:
+  WardenMac:
+    type: application
+    platform: macOS
+    sources:
+      - icon/AppIcon.icon
+      - native/main_mac.m
+      - native/drive_mac.m
+      - path: ../../build/apple/macosx/warden
+        buildPhase: { copyFiles: { destination: wrapper, subpath: Contents/Helpers } }
+        attributes: [CodeSignOnCopy]
+    info:
+      path: ../../build/apple/Mac-Info.plist
+      properties:
+        CFBundleDisplayName: Warden
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.utilities
+        NSHumanReadableCopyright: ""
+        WardenConfiguration: $(CONFIGURATION)
+        WardenAppGroup: $(WARDEN_APP_GROUP)
+        WardenKeychainGroup: $(WARDEN_KEYCHAIN_GROUP)
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.ograbek.warden
+      LD_RUNPATH_SEARCH_PATHS: ["@executable_path/../Frameworks"]
+    dependencies:
+      - { framework: ../../build/apple/macosx/libwarden.dylib, embed: true }
+      - { sdk: AppKit.framework }
+      - { sdk: UserNotifications.framework }
+
+  WardenPhone:
+    type: application
+    platform: iOS
+    sources:
+      - icon/AppIcon.icon
+      - native/shared.m
+      - native/keychain.m
+      - native/identities.m
+      - native/https.m
+      - native/phone.m
+      - ../../build/apple/ui/mac/metal_mac.m
+    info:
+      path: ../../build/apple/Phone-Info.plist
+      properties:
+        CFBundleDisplayName: Warden
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSFaceIDUsageDescription: Unlock your vault with Face ID.
+        NSLocalNetworkUsageDescription: Warden connects to the server you run at home.
+        UILaunchScreen: {}
+        UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        WardenConfiguration: $(CONFIGURATION)
+        WardenAppGroup: $(WARDEN_APP_GROUP)
+        WardenKeychainGroup: $(WARDEN_KEYCHAIN_GROUP)
+    entitlements:
+      path: ../../build/apple/Phone.entitlements
+      properties:
+        com.apple.security.application-groups: [$(WARDEN_APP_GROUP)]
+        keychain-access-groups: [$(WARDEN_KEYCHAIN_GROUP)]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.ograbek.warden
+      TARGETED_DEVICE_FAMILY: "1"
+      OTHER_LDFLAGS: [-lwarden]
+    dependencies:
+      - { sdk: AuthenticationServices.framework }
+      - { sdk: UIKit.framework }
+      - { sdk: Metal.framework }
+      - { sdk: QuartzCore.framework }
+      - { sdk: CoreText.framework }
+      - { sdk: CoreGraphics.framework }
+      - { sdk: ImageIO.framework }
+      - { sdk: UniformTypeIdentifiers.framework }
+      - { sdk: CoreVideo.framework }
+      - { sdk: IOSurface.framework }
+      - { sdk: Security.framework }
+      - { sdk: LocalAuthentication.framework }
+
+  WardenPhoneAutoFill:
+    type: app-extension
+    platform: iOS
+    templates: [AutoFill]
+
+  WardenMacAutoFill:
+    type: app-extension
+    platform: macOS
+    templates: [AutoFill]
+    entitlements:
+      path: ../../build/apple/WardenMacAutoFill.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+
+  WardenPhoneTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [{ path: ui_tests, excludes: [site] }]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.ograbek.warden.tests
+      PRODUCT_NAME: WardenPhoneTests
+      GENERATE_INFOPLIST_FILE: YES
+      ASSETCATALOG_COMPILER_APPICON_NAME: ""
+    dependencies:
+      - { target: WardenPhone }
+
+schemes:
+  WardenPhone:
+    build: { targets: { WardenPhone: all, WardenPhoneTests: [test] } }
+    test: { targets: [WardenPhoneTests] }
+  WardenMac:
+    build: { targets: { WardenMac: all } }

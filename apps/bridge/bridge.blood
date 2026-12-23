@@ -38,6 +38,7 @@ priv fn run_command(mut state: State, request: str, now_ms: u64) -> str needs { 
         "save_login" => save_login(mut state, json, now_ms)?
         "passkeys" => passkeys(state, json)?
         "use_passkey" => use_passkey(mut state, json)?
+        "identities" => identities(state)?
         "make_passkey" => make_passkey(mut state, json, now_ms)?
         other => fail problem("bad_request", "There is no command called $other.")
     }

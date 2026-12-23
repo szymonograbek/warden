@@ -16,6 +16,7 @@ pub struct Agent {
     priv ssh_sessions: Vec<(u64, ssh.SessionBind)>
     priv sync_at: u64
     pub is_stopped: bool
+    pub is_outdated: bool
     priv answers: Vec<Answer>
     priv audit: Vec<AuditEntry>
     priv activity: Vec<leases.Activity>
@@ -65,6 +66,7 @@ pub fn Agent.new(account: Option<session.SavedAccount>, activity: [leases.Activi
         ssh_sessions: []
         sync_at: 0
         is_stopped: false
+        is_outdated: false
         answers: []
         audit: []
         activity: newest(activity)
@@ -251,7 +253,7 @@ priv fn Agent.status(agent: Agent) -> leases.AgentStatus fails { leases.Trouble 
     let waiting: u64 = 0
     let active: u64 = 0
     for lease in agent.leases.leases() { if lease.is_waiting() { waiting += 1 } else if lease.is_live() { active += 1 } }
-    let status = leases.AgentStatus { server: account.server.clone(), email: account.email.clone(), locks_at: .None, items: 0, unreadable: 0, waiting_leases: waiting, active_leases: active }
+    let status = leases.AgentStatus { server: account.server.clone(), email: account.email.clone(), locks_at: .None, items: 0, unreadable: 0, waiting_leases: waiting, active_leases: active, is_outdated: agent.is_outdated }
     if agent.unlocked is .Some(held) {
         status.locks_at = .Some(held.locks_at)
         status.items = items_in(held.open.items, false).len()

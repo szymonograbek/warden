@@ -54,6 +54,7 @@ The Mac app and the agent work as one:
 
 - `apps/client` talks to the agent through its `Agent` service. `LocalAgent` is the real one, and `NoAgent` is for the iPhone. A call gives up after two seconds, and a missing agent only means that there is nothing to show.
 - Unlocking the app starts the agent from `Warden.app/Contents/Helpers/warden` and unlocks it for 8 hours. Locking the app locks the agent. Quitting the app leaves the agent as it is.
+- An agent notices when its program file was replaced and says so in its status. At the next unlock the app stops it and starts the new one, unless a lease waits or is active.
 - The app proves itself with the vault's user key, which it holds after Touch ID. Whoever has that key can already open the whole vault, so it is worth as much as the master password. The agent compares it in constant time, and wrong keys count as wrong passwords, so guessing either makes both wait.
 - When the agent has no account, the app gives it the saved account and the key, so `warden` needs no second sign-in. An agent that is signed in to another account gets no key.
 - The app shows requests, leases and the last 50 events from the audit log.

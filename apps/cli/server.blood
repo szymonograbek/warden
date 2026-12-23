@@ -34,7 +34,7 @@ pub fn unix_now() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u6
 
 pub fn time_text(now: u64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: (now * SECOND_NS).to_i64() }) }
 
-pub fn serve(home: leases.Home) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc, std.tasks.Tasks, SystemCalls, DarwinProcesses } fails { leases.Trouble } {
+pub fn serve(home: leases.Home) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc, std.tasks.Tasks, SystemCalls, DarwinProcesses } fails { leases.Trouble } {
     home.prepare()?
     let lock = std.os.lock_file(home.lock_file()) catch { _ => fail leases.trouble(.Other, "Another Warden agent is already running.") }
     defer std.os.close_quiet(move lock)
@@ -72,7 +72,7 @@ priv fn wipe_job(move job: Job) {
     }
 }
 
-priv fn run_loop(home: leases.Home, move agent: Agent) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc, std.tasks.Tasks, SystemCalls, DarwinProcesses } fails { std.sys.IoError } {
+priv fn run_loop(home: leases.Home, move agent: Agent) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc, std.tasks.Tasks, SystemCalls, DarwinProcesses } fails { std.sys.IoError } {
     let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
     defer { let _ = try std.sys.SignalWatcher.close(move signals) }
     let clients = listen_at(home.agent_socket())?
@@ -99,6 +99,7 @@ priv fn run_loop(home: leases.Home, move agent: Agent) needs { std.sys.Fs, std.s
         let next_connection = FIRST_CONNECTION
         let events: Vec<std.sys.PollEvent> = []
         let is_stopping = false
+        let program = program_file()
         while !is_stopping {
             let now = unix_now()
             agent.tick(now)
@@ -110,6 +111,7 @@ priv fn run_loop(home: leases.Home, move agent: Agent) needs { std.sys.Fs, std.s
             let waited = try std.sys.Poll.wait(mut poller, mut events, .Some(std.num.max(sleep * SECOND_NS, SECOND_NS / 20)))
             is_stopping = waited.is_err()
             let woke_at = unix_now()
+            agent.is_outdated = program_file() != program
             agent.tick(woke_at)
             for event in events {
                 match event.token.raw {
@@ -134,6 +136,14 @@ priv fn run_loop(home: leases.Home, move agent: Agent) needs { std.sys.Fs, std.s
         std.os.exit(0)
         std.tasks.Task.join_ok(move worker)
     }
+}
+
+/// The inode, length and time of this program's file, or nothing when it is gone.
+priv fn program_file() -> Option<(u64, u64, i64)> needs { std.sys.Fs, std.sys.Process } {
+    try {
+        let found = std.sys.Fs.stat(std.sys.Process.self_path()?)?
+        .Some((found.inode, found.len, found.modified.ns))
+    } catch { std.sys.IoError { .. } => .None }
 }
 
 priv fn accept_from(listener: std.os.Fd, kind: WireKind, mut wires: Vec<Wire>, mut poller: std.sys.Poller, mut next_connection: u64, now: u64) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, DarwinProcesses } {

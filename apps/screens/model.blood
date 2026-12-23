@@ -4,6 +4,7 @@ pub struct Model {
     pub environment: Environment
     pub now: i64 = 0
     pub stage: Stage = .Starting
+    pub quick: Option<Quick> = .None
 }
 
 @derive(Copy)

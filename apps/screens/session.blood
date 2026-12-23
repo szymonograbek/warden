@@ -31,7 +31,7 @@ fn Session.update(mut s: Session, move msg: Msg, now: i64, input: InputStyle) ->
         .Edit(e) => s.edit(move e, now)
         .Agents(a) => s.answer_agent(move a)
         .Proof(p) => s.prove(move p)
-        .Gate(_) => []
+        .Gate(_) | .Quick(_) => []
     }
 }
 
@@ -117,7 +117,7 @@ priv fn Session.saved(mut s: Session, move item: vault.Item, now: i64) {
     s.say("Saved", "", .Done, now)
 }
 
-priv fn Session.lists(s: Session, id: str) -> bool {
+fn Session.lists(s: Session, id: str) -> bool {
     for row in s.rows() {
         if row is .Item(ix) && s.catalog.items[ix].id == id { return true }
     }
@@ -188,7 +188,7 @@ pub fn opens_in_browser(uri: str) -> bool {
     uri.starts_with("https://") || uri.starts_with("http://")
 }
 
-priv fn Session.leave(mut s: Session, move leave: Leave) -> Vec<Effect> {
+fn Session.leave(mut s: Session, move leave: Leave) -> Vec<Effect> {
     if s.editor is .Some(e) {
         if e.progress is .Working && leave != .Lock { return [] }
         if e.is_dirty() {
@@ -354,7 +354,7 @@ priv fn Session.toggle_favorite(mut s: Session) -> Vec<Effect> {
     [move effect]
 }
 
-priv fn Session.guard(mut s: Session, action: Guarded, now: i64) -> Vec<Effect> {
+fn Session.guard(mut s: Session, action: Guarded, now: i64) -> Vec<Effect> {
     let .Some(item) = s.selected_item() else { return [] }
     let proven = s.proven_item is .Some(id) && id == item.id
     if item.reprompt && !proven && action.needs_proof(item) {
@@ -387,7 +387,7 @@ priv fn Session.do_guarded(mut s: Session, action: Guarded, item: vault.Item, no
     }
 }
 
-priv fn Session.copy_part(mut s: Session, item: vault.Item, part: Part, now: i64) -> Vec<Effect> {
+fn Session.copy_part(mut s: Session, item: vault.Item, part: Part, now: i64) -> Vec<Effect> {
     let text = match part {
         .Slot(.Login(.Totp)) => if s.code_for(item.id) is .Some(code) { code.digits.clone() } else { "" }
         _ => part_text(item, part)

@@ -150,7 +150,7 @@ priv const AGENT_LEASE: str = "lease-1"
 priv layer Listening(asked: std.sync.Sink<leases.Request>, signed_in: bool): Agent {
     fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } {
         let _ = asked.send(request.clone())
-        let status = leases.AgentStatus { server: "https://vault.example.com", email: ACCOUNT_EMAIL.clone(), locks_at: .None, items: 1, unreadable: 0, waiting_leases: 1, active_leases: 0 }
+        let status = leases.AgentStatus { server: "https://vault.example.com", email: ACCOUNT_EMAIL.clone(), locks_at: .None, items: 1, unreadable: 0, waiting_leases: 1, active_leases: 0, is_outdated: false }
         match request {
             .Status => if signed_in { .Status { status } } else { fail leases.trouble(.NotSignedIn, "") }
             .Overview => .Overview { overview: leases.Overview { status, leases: [waiting_lease()], activity: [leases.Activity { at: 90, event: .Requested, agent: "claude", items: ["Shop"] }, leases.Activity { at: 95, event: .Unanswered, agent: "codex", items: ["Bank"] }] } }
@@ -189,6 +189,37 @@ test "unlocking unlocks the agent once, and what agents ask for reaches the scre
         let _ = client.perform(.Lock, 102)
         assert heard(asked) == [leases.Request.Lock]
         assert client.agents_changed(103).is_none()
+    }
+}
+
+/// An agent whose program was updated while it ran, with `live` leases.
+priv layer Outdated(asked: std.sync.Sink<leases.Request>, live: u64): Agent {
+    fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } {
+        let _ = asked.send(request.clone())
+        if request is .Status {
+            .Status { status: leases.AgentStatus { server: "https://vault.example.com", email: ACCOUNT_EMAIL.clone(), locks_at: .None, items: 1, unreadable: 0, waiting_leases: 0, active_leases: live, is_outdated: true } }
+        } else { .Done }
+    }
+    fn start() {}
+}
+
+test "an outdated agent is stopped at an unlock, but not while something it lent is in use" {
+    let asked = std.sync.Channel.unbounded<leases.Request>()
+    defer std.sync.Channel.release(move asked)
+    let sink = asked.sink()
+    defer std.sync.Sink.release(move sink)
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore } {
+        provide { Outdated(sink, 0) } {
+            let client = signed_in()?
+            let _ = client.agents_changed(100)
+            assert heard(asked) == [leases.Request.Stop]
+        }
+        provide { Outdated(sink, 1) } {
+            let client = signed_in()?
+            let _ = client.agents_changed(100)
+            let sent = heard(asked)
+            assert sent.len() == 1 && sent[0] is .Unlock { .. }
+        }
     }
 }
 

@@ -75,6 +75,11 @@ priv fn Client.hand_over(mut client: Client, now: i64) needs { Agent } {
     match (try Agent.ask(.Status)) {
         .Ok(.Status { status }) => {
             if !is_same_account(status, open.live.account) { return }
+            if status.is_outdated && status.waiting_leases + status.active_leases == 0 {
+                let _ = try Agent.ask(.Stop)
+                client.handover = .Due
+                return
+            }
             let left = if status.locks_at is .Some(until) { until.to_i64() - now } else { 0 }
             let _ = try Agent.ask(.Unlock { proof: .UserKey { base64: key.clone() }, seconds: std.num.max(left, AGENT_UNLOCK_SECONDS).to_u64() })
         }

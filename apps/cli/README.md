@@ -52,6 +52,6 @@ warden run -- npm start     # reads .env and asks for the master password
 - A run lease stops secrets from ending up in a transcript by accident. A hostile command can still send them elsewhere, or print them in a form that Warden does not know.
 - Any process of the same user can use an approved lease if it knows the id, and a process that can debug others can read the agent's memory.
 - The requester's name on an approval comes from the operating system and shows who asks. It proves nothing.
-- After an update, an agent that is already running stays on the old version until `warden stop`.
+- After an update of the app, unlocking it replaces the running agent, but not while a lease waits or is active. Without the app, the old agent stays until `warden stop`.
 - Wrong passwords and wrong keys share one limit, so another process that guesses can delay your approval by up to 5 minutes.
 - For SSH, the purpose is what ssh says. Warden does not verify the host key's signature.

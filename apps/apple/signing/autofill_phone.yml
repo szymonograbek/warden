@@ -1,0 +1,6 @@
+targets:
+  WardenPhone:
+    dependencies: [{ target: WardenPhoneAutoFill }]
+    entitlements:
+      path: ../../../build/apple/Phone.entitlements
+      properties: { com.apple.developer.authentication-services.autofill-credential-provider: true }

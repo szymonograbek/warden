@@ -1,0 +1,26 @@
+/// Warden for Mac and iPhone. `apple.mac` and `apple.phone` hold what Xcode links; the rest is shared.
+Package {
+    name: "apple"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["warden_*", "blood_ios_*"]
+        macos: Link {
+            c_sources: ["native/shared.m", "native/keychain.m", "native/identities.m", "native/mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "AuthenticationServices", "LocalAuthentication", "Security", "UserNotifications"]
+        }
+    }
+    deps: [
+        Dep { name: "autofill", caps: [.Fs] }
+        Dep { name: "client", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random], allow_ffi: true }
+        Dep { name: "connection", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "leases", caps: [.Clock, .Env, .Fs, .Net, .Process] }
+        Dep { name: "screens", allow_ffi: true }
+        Dep { name: "session", caps: [.Random] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "vault" }
+    ]
+}

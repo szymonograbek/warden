@@ -28,6 +28,8 @@ pub struct Skin {
     pub digit: ui.Color
     pub symbol: ui.Color
     pub scrim: ui.Color
+    /// What the home indicator covers at the bottom of the screen.
+    pub foot: f32
 }
 
 @derive(Copy, Eq)
@@ -45,7 +47,7 @@ pub fn skin_for(environment: Environment) -> Skin {
     let touch = environment.input == .Touch
     match environment.theme {
         .Light => Skin {
-            theme: .Light, touch
+            theme: .Light, touch, foot: environment.insets.bottom
             ground: rgb(0xFFFFFF), list: rgb(0xF8F9F9), sidebar: rgb(0xEEF1F0), group: rgb(0xFFFFFF), well: rgb(0xFFFFFF)
             border: rgb(0xDFE3E2), text: rgb(0x1B1F1E), muted: rgb(0x5A6260), faint: rgb(0x7B8381)
             hover: rgb(0x1B1F1E).with_alpha(0.05), chosen: rgb(0xD3E9E4)
@@ -54,7 +56,7 @@ pub fn skin_for(environment: Environment) -> Skin {
             digit: rgb(0x0B62B0), symbol: rgb(0xB3410E), scrim: rgb(0x0E1413).with_alpha(0.34)
         }
         .Dark => Skin {
-            theme: .Dark, touch
+            theme: .Dark, touch, foot: environment.insets.bottom
             ground: rgb(0x1E2121), list: rgb(0x191C1B), sidebar: rgb(0x141716), group: rgb(0x242827), well: rgb(0x171A19)
             border: rgb(0x363B3A), text: rgb(0xECEFEE), muted: rgb(0xA6AEAC), faint: rgb(0x8A9290)
             hover: rgb(0xFFFFFF).with_alpha(0.013), chosen: rgb(0x1F4A43)

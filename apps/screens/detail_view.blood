@@ -27,7 +27,7 @@ priv fn draw_nothing_chosen(mut v: ui.View<Msg>, s: Skin) {
 
 priv fn draw_item_page(mut v: ui.View<Msg>, item: vault.Item, m: Session, p: Page) {
     draw_actions(mut v, item, p)
-    v.scroll("page ${item.id}", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, right: 24.0, top: 4.0, bottom: 32.0 } }) { mut v =>
+    v.scroll("page ${item.id}", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, right: 24.0, top: 4.0, bottom: 32.0 + p.s.foot } }) { mut v =>
         v.col("content", ui.Box { max_w: PAGE_WIDTH, gap: 16.0 }) { mut v =>
             draw_header(mut v, item, m, p.s)
             draw_main_groups(mut v, item, m, p)
@@ -162,7 +162,6 @@ pub fn draw_secret(mut v: ui.View<Msg>, value: str, s: Skin, size: f32 = 14.0) {
 priv fn draw_code(mut v: ui.View<Msg>, item: vault.Item, m: Session, s: Skin) {
     let press = Press { radius: 0.0, gap: 10.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 8.0, bottom: 9.0 }, hover: s.hover, min_h: s.pt(58.0) }
     pressable(mut v, "code", "Copy one-time code", press, .Browse(.CopyCode)) { mut v =>
-        v.decorative()
         let current = m.code_for(item.id)
         v.col("text", ui.Box { gap: 1.0 }) { mut v =>
             words(mut v, "label", "one-time code", s.words(11.5, s.muted))
@@ -211,7 +210,6 @@ priv fn draw_sites(mut v: ui.View<Msg>, l: vault.Login, s: Skin) {
             let press = Press { radius: 0.0, gap: 6.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 8.0, bottom: 9.0 }, hover: s.hover, min_h: s.pt(46.0) }
             let msg: BrowseMsg = if opens { .OpenSite(sites[i].clone()) } else { .Copy(.Slot(.Site(i))) }
             pressable(mut v, "site $i", if opens { "Open ${sites[i]}" } else { "Copy website" }, press, .Browse(msg.clone())) { mut v =>
-                v.decorative()
                 v.col("text", ui.Box { gap: 2.0 }) { mut v =>
                     words(mut v, "label", "website", s.words(11.5, s.muted))
                     words(mut v, "uri", short_site(sites[i]), s.words(14.0, if opens { s.accent } else { s.text }))
@@ -275,7 +273,6 @@ priv fn draw_history(mut v: ui.View<Msg>, item: vault.Item, m: Session, p: Page)
     group_box(mut v, "history", s) { mut v =>
         let press = Press { radius: 0.0, gap: 8.0, h: px(s.pt(40.0)), pad: pad(14.0, 0.0), hover: s.hover }
         pressable(mut v, "toggle", if m.history_open { "Hide password history" } else { "Show password history" }, press, .Browse(.ToggleHistory)) { mut v =>
-            v.decorative()
             line(mut v, "title", "Password history", s.pt(18.0), s.words(13.0, s.text))
             words(mut v, "count", "$count", s.words(12.0, s.faint))
             symbol(mut v, "arrow", if m.history_open { "chevron.up" } else { "chevron.down" }, s.pt(16.0), s.pt(11.0), s.muted)

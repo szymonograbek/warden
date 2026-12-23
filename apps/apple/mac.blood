@@ -1,0 +1,209 @@
+/// Warden for Mac: one window for the vault, one small panel for Quick Access.
+namespace apple.mac
+
+pub shareable extern service NativeMac {
+    fn add_menu_item(menu: [u8], title: [u8], key: u32, mods: u32, needs: u32, command: u32) = "warden_add_menu_item"
+    fn set_menus(standing: u32) = "warden_set_menus"
+    fn next_command() -> u32 = "warden_next_command"
+    fn keep_frame(title: [u8]) = "warden_keep_frame"
+    fn is_visible(title: [u8]) -> bool = "warden_is_visible"
+    fn idle_seconds() -> i64 = "warden_idle_seconds"
+    fn set_waiting(count: u32) = "warden_set_waiting"
+    fn notify(id: [u8], title: [u8], text: [u8]) = "warden_notify"
+    fn withdraw(id: [u8]) = "warden_withdraw"
+    fn quit() = "warden_quit"
+}
+
+@derive(Copy, Eq)
+enum Window { Main, Quick }
+
+const TITLE: str = "Warden"
+const QUICK_TITLE: str = "Warden Quick Access"
+const SPACE_KEY: u32 = 49
+const TITLE_BAR: f32 = 28.0
+const QUICK_CORNER: f32 = 14.0
+const QUIT_WAIT_SECONDS: i64 = 5
+
+struct Desk {
+    app: apple.App
+    acts: Vec<apple.Act> = []
+    focus: Option<screens.FocusTarget> = .None
+    /// A window closed by the person stays hidden until it has been declared hidden for one turn.
+    reappearing: bool = false
+    quick_had_key: bool = false
+    quit_by: Option<i64> = .None
+    /// The agents' requests that the person has been told about.
+    announced: Vec<str> = []
+    share_screen: bool = false
+}
+
+@export("warden_main")
+pub fn warden_main() {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, apple.NativeSys, NativeMac } { run() }
+}
+
+fn seconds_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// Settings for tests, which a release build ignores.
+priv fn debug_setting(name: str) -> Option<str> needs { apple.NativeSys, std.sys.Env } {
+    if apple.NativeSys.is_debug() { std.sys.Env.var(name) } else { .None }
+}
+
+priv layer HttpNetwork: apple.Network needs { http.Client } {
+    fn send(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline } {
+        provide { connection.Https(address) } { session.Server.send(request, platform, access_token)? }
+    }
+}
+
+priv fn keep_vault(jobs: std.sync.Channel<apple.Job>, done: std.sync.Sink<apple.Done>, folder: str, certificate: Option<str>, agent_home: leases.Home) needs { apple.NativeSys, std.sys.Clock, std.sys.Dns, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.TlsRoots } {
+    let name = apple.device_name()
+    provide { http.DnsLookup, apple.Keychain, client.LocalAgent(agent_home) } {
+        match certificate {
+            .Some(file) => provide { connection.CertificateFile(file) } {
+                provide { http.ClientFetch(connection.fetch_config()) } { provide { HttpNetwork } { apple.keep_vault(jobs, done, folder, .Mac, name) } }
+            }
+            .None => provide { http.ClientFetch(connection.fetch_config()) } { provide { HttpNetwork } { apple.keep_vault(jobs, done, folder, .Mac, name) } }
+        }
+    }
+}
+
+priv fn environment() -> screens.Environment needs { apple.NativeSys, std.sys.Clock } {
+    let offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { std.sys.IoError { .. } => 0 }
+    screens.Environment { theme: apple.theme(), insets: ui.Insets { top: TITLE_BAR }, utc_offset_seconds: offset }
+}
+
+priv fn run() needs { std.sys.Host, std.tasks.Tasks, ui.WindowHost, apple.NativeSys, NativeMac } {
+    let folder = debug_setting("WARDEN_FOLDER") ?? apple.folder()
+    let certificate = debug_setting("WARDEN_CA_FILE")
+    let desk = Desk { app: apple.App.start(environment(), seconds_now()), share_screen: debug_setting("WARDEN_SHARE_SCREEN") is .Some(_) }
+    let agent_home = leases.Home.find() ?? leases.Home { directory: "" }
+    let (jobs, done, screen_end) = apple.connect()
+    scope {
+        let vault = fork { keep_vault(jobs, done, folder, certificate, agent_home) }
+        show(mut desk, screen_end)
+        apple.NativeSys.clear_copied()
+        apple.ScreenEnd.close(move screen_end)
+        NativeMac.quit()
+        std.tasks.Task.join_ok(move vault)
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Sink.release(move done)
+}
+
+priv fn Desk.main_spec(d: Desk) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size { w: 1120.0, h: 720.0 }
+            min: .Some(ui.app.Size { w: 380.0, h: 480.0 })
+            close: .Hide
+            visible: !d.reappearing
+        }
+        theme: d.app.model.environment.theme, screen_share_private: !d.share_screen, capacity: 4096
+    }
+}
+
+priv fn Desk.quick_spec(d: Desk) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: .FloatingPanel { size: ui.app.Size { w: screens.QUICK_WIDTH, h: screens.quick_height(d.app.model) } }
+        theme: d.app.model.environment.theme, screen_share_private: !d.share_screen, capacity: 2048
+    }
+}
+
+priv fn show(mut desk: Desk, end: apple.ScreenEnd) needs { std.sys.Clock, ui.WindowHost, apple.NativeSys, NativeMac } {
+    let runner = ui.app.Runner.open<Window, screens.Msg>()
+    defer runner.close()
+    runner.set_quit_policy(.Explicit)
+    let settled = false
+    while runner.next(
+        mut desk,
+        { d, mut sh =>
+            sh.window_with(.Main, TITLE, d.main_spec())
+            if d.app.model.quick is .Some(_) { sh.window_with(.Quick, QUICK_TITLE, d.quick_spec()) }
+            sh.every("tick", std.time.seconds(1), .Host(.Clock(0)))
+        },
+        { id, d, mut v => match id {
+            .Main => screens.draw(d.app.model, mut v)
+            .Quick => screens.draw_quick(d.app.model, mut v)
+        } },
+        { mut d, move msg, mut _cmds => d.hear(move msg) },
+    ) {
+        if !settled {
+            settled = true
+            NativeMac.keep_frame(TITLE)
+            add_menus()
+            let _ = runner.with_window(.Main) { mut w => let _ = w.register_hotkey(screens.QUICK_HOTKEY, SPACE_KEY, ui.Mods { cmd: true, shift: true }) }
+        }
+        desk.focus_wanted(mut runner)
+        let changed = desk.reappearing
+        desk.reappearing = false
+        for done in move end.answers() {
+            desk.act(desk.app.hear(move done))
+            changed = true
+        }
+        loop {
+            let code = NativeMac.next_command()
+            if code == 0 { break }
+            if command_for(code) is .Some(command) { desk.obey(command) }
+            changed = true
+        }
+        if desk.app.model.quick is .Some(_) { desk.follow_quick(mut runner) } else { desk.quick_had_key = false }
+        for act in std.mem.take(mut desk.acts) { desk.carry_out(act, end, mut runner) }
+        NativeMac.set_menus(desk.standing())
+        desk.announce_requests()
+        if changed || desk.reappearing || desk.focus is .Some(_) {
+            runner.invalidate_all()
+            runner.wake_now()
+        }
+        if desk.quit_by is .Some(by) && (desk.app.is_settled() || seconds_now() >= by) { runner.request_quit() }
+    }
+}
+
+fn Desk.act(mut d: Desk, move acts: Vec<apple.Act>) { for act in move acts { d.acts.push(move act) } }
+
+priv fn Desk.hear(mut d: Desk, move msg: screens.Msg) needs { std.sys.Clock, NativeMac } {
+    if msg is .Host(.Clock(_)) { d.act(d.app.tick(seconds_now(), NativeMac.idle_seconds())) } else { d.act(d.app.send(move msg)) }
+}
+
+/// The panel's content is opaque, so of the glass only the round corners show.
+priv fn Desk.follow_quick(mut d: Desk, mut runner: ui.app.Runner<Window, screens.Msg>) needs { ui.WindowHost } {
+    let has_key = false
+    let _ = runner.with_window(.Quick) { mut w =>
+        if !d.quick_had_key { let _ = w.set_glass(ui.GlassKnobs.glass(ui.GlassStyle.Regular, QUICK_CORNER)) }
+        has_key = w.panel_has_key_focus()
+    }
+    if has_key { d.quick_had_key = true } else if d.quick_had_key { d.act(d.app.send(.Quick(.Close))) }
+}
+
+priv fn Desk.carry_out(mut d: Desk, act: apple.Act, end: apple.ScreenEnd, mut runner: ui.app.Runner<Window, screens.Msg>) needs { ui.WindowHost, apple.NativeSys, NativeMac } {
+    match act {
+        .Ask(job) => end.ask(job.clone())
+        .Copy { text, clear_after_seconds } => apple.NativeSys.copy(text, clear_after_seconds is .Some(_), clear_after_seconds ?? 0)
+        .Paste(slot) => d.act(d.app.send(.Host(.Pasted { slot, text: apple.pasteboard() })))
+        .OpenSite(uri) => apple.NativeSys.open_site(uri)
+        .Focus(target) => d.focus = .Some(target)
+        .ShowApp => {
+            if NativeMac.is_visible(TITLE) { let _ = runner.with_window(.Main) { mut w => w.set_visible(true) } } else { d.reappearing = true }
+        }
+    }
+}
+
+/// Tells the person outside the window, without taking the keyboard from what they are doing.
+priv fn Desk.announce_requests(mut d: Desk) needs { NativeMac } {
+    let waiting = d.app.waiting_requests()
+    let ids = [request.id.clone() for request in waiting]
+    if ids == d.announced { return }
+    for request in waiting {
+        if !d.announced.contains(request.id) { NativeMac.notify(request.id, "${request.agent} wants to use your vault", "Open Agent access in Warden to approve or deny it.") }
+    }
+    for id in d.announced { if !ids.contains(id) { NativeMac.withdraw(id) } }
+    NativeMac.set_waiting(ids.len().to_u32())
+    d.announced = move ids
+}
+
+/// Runs a turn after the focus was asked for, once the field has been drawn.
+priv fn Desk.focus_wanted(mut d: Desk, mut runner: ui.app.Runner<Window, screens.Msg>) needs { ui.WindowHost } {
+    let .Some(target) = d.focus else { return }
+    let window: Window = if d.app.model.quick is .Some(_) { .Quick } else { .Main }
+    let sent = runner.send(mut d, window, .Host(.Clock(0))) { mut _d, move _msg, mut cmds => cmds.focus(target.id()) }
+    if sent { d.focus = .None }
+}

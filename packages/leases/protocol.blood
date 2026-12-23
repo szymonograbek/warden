@@ -119,6 +119,8 @@ pub struct AgentStatus {
     pub unreadable: u64
     pub waiting_leases: u64
     pub active_leases: u64
+    /// The program file was replaced after this agent started, such as by an update of the app.
+    pub is_outdated: bool
 }
 
 /// What the Warden app shows about agents. `leases` holds only those that wait or are active.

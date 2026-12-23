@@ -1,0 +1,63 @@
+namespace autofill
+
+/// What the system may show above the keyboard before Warden is asked. It holds no secrets.
+@derive(std.Json)
+pub struct Identities {
+    pub passwords: Vec<SiteIdentity>
+    pub codes: Vec<SiteIdentity>
+    pub passkeys: Vec<PasskeyIdentity>
+}
+
+@derive(std.Json)
+pub struct SiteIdentity {
+    pub item_id: str
+    pub site: str
+    pub username: str
+}
+
+/// The credential ID and the user handle are base64url.
+@derive(std.Json)
+pub struct PasskeyIdentity {
+    pub item_id: str
+    pub rp_id: str
+    pub username: str
+    pub credential_id: str
+    pub user_handle: str
+}
+
+/// The host that the system compares with a page. It also accepts every host below this one.
+priv fn suggested_host(saved: vault.Site) -> Option<str> {
+    let matching = saved.matching ?? .Domain
+    if saved.uri.is_empty() || matching == .Never || matching == .Regex { return .None }
+    let .Ok(url) = (try std.url.parse(address_of(saved.uri))) else { return .None }
+    if (url.scheme != "https" && url.scheme != "http") || url.host.is_empty() { return .None }
+    if matching == .Domain { .Some(site.registrable_domain(url.host) ?? url.host) } else { .Some(url.host) }
+}
+
+pub fn identities(items: [vault.Item]) -> Identities {
+    let all = Identities { passwords: [], codes: [], passkeys: [] }
+    for item in items {
+        if is_usable(item) && item.content is .Login(login) {
+            let username: str = if login.username.is_empty() { item.name.clone() } else { login.username.clone() }
+            let hosts: Vec<str> = []
+            for saved in login.sites { if suggested_host(saved) is .Some(host) && !hosts.contains(host) { hosts.push(host) } }
+            for host in hosts {
+                let identity = SiteIdentity { item_id: item.id.clone(), site: host.clone(), username: username.clone() }
+                if !login.password.is_empty() { all.passwords.push(identity.clone()) }
+                if !login.totp.is_empty() { all.codes.push(identity) }
+            }
+            for passkey in login.passkeys {
+                if !passkey.discoverable { continue }
+                let ids: (Vec<u8>, Vec<u8>) = try { (credential_id_of(passkey)?, from_any_base64(passkey.user_handle)?) } catch { PasskeyError.Unusable => continue }
+                all.passkeys.push(PasskeyIdentity {
+                    item_id: item.id.clone()
+                    rp_id: passkey.rp_id.clone()
+                    username: if passkey.user_name.is_empty() { username.clone() } else { passkey.user_name.clone() }
+                    credential_id: std.enc.base64_str(ids.0, .UrlNoPad)
+                    user_handle: std.enc.base64_str(ids.1, .UrlNoPad)
+                })
+            }
+        }
+    }
+    all
+}

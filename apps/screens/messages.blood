@@ -7,6 +7,7 @@ pub enum Msg {
     Edit(EditMsg)
     Agents(AgentMsg)
     Proof(ProofMsg)
+    Quick(QuickMsg)
 }
 
 pub enum HostMsg {
@@ -121,6 +122,19 @@ pub enum GeneratorMsg {
 }
 
 @derive(Eq)
+pub enum QuickMsg {
+    Toggle
+    Close
+    Search(str)
+    Step(i64)
+    Copy(u64)
+    CopyMain
+    CopyUsername
+    CopyCode
+    Open
+}
+
+@derive(Eq)
 pub enum AgentMsg {
     Approve(str)
     Deny(str)
@@ -157,10 +171,12 @@ pub enum Effect {
     Deny(str)
     Revoke(str)
     Focus(FocusTarget)
+    /// Bring the app's own window forward.
+    ShowApp
 }
 
 @derive(Copy, Eq)
-pub enum FocusTarget { Server, Password, TwoFactorCode, Search, ItemName, ProofPassword }
+pub enum FocusTarget { Server, Password, TwoFactorCode, Search, ItemName, ProofPassword, QuickSearch }
 
 @derive(Eq)
 pub enum Proof {

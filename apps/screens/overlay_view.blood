@@ -28,13 +28,12 @@ priv fn draw_kinds(mut v: ui.View<Msg>, s: Skin) {
     for r in 0..half {
         v.row("row $r", ui.Box { gap: 8.0 }) { mut v =>
             for kind in [KINDS[r * 2], KINDS[r * 2 + 1]] {
-                let press = Press { h: px(s.pt(48.0)), radius: 9.0, gap: 10.0, pad: pad(10.0, 0.0), fill: s.list, hover: s.chosen }
+                let press = Press { h: px(s.pt(48.0)), radius: 9.0, gap: 8.0, pad: pad(8.0, 0.0), fill: s.list, hover: s.chosen }
                 pressable(mut v, kind.singular(), kind.singular(), press, .Browse(.Create(kind))) { mut v =>
-                    v.decorative()
                     v.row("tile", ui.Box { w: px(30.0), h: px(30.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(kind.colour()), radius: 8.0, squircle: true }) }) { mut v =>
                         symbol(mut v, "icon", kind.icon(), 20.0, 14.0, rgb(0xFFFFFF))
                     }
-                    line(mut v, "name", kind.singular(), s.pt(18.0), s.words(13.5, s.text, ui.FACE_MEDIUM))
+                    line(mut v, "name", kind.singular(), s.pt(18.0), s.words(13.0, s.text, ui.FACE_MEDIUM))
                 }
             }
         }
@@ -65,7 +64,7 @@ priv fn draw_proof(mut v: ui.View<Msg>, p: ProofPrompt, biometrics: Biometrics, 
 }
 
 pub fn draw_toast(mut v: ui.View<Msg>, toast: Toast, s: Skin) {
-    v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, pad: pad(16.0, 24.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+    v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 16.0, right: 16.0, bottom: 24.0 + s.foot }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         v.decorative()
         let style = v.style(ui.Style {
             overlay: true, blocks_input: false, bg: .Some(if s.theme is .Dark { rgb(0x3A403F) } else { rgb(0x1F2524) }), radius: 11.0

@@ -1,0 +1,9 @@
+# Runs on this Mac and in the simulator without an Apple account. Only the simulator takes the
+# shared Keychain group, app group and AutoFill entitlements unsigned.
+include: [autofill_phone.yml]
+settings:
+  base:
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    "WARDEN_APP_GROUP[sdk=iphonesimulator*]": group.com.ograbek.warden
+    "WARDEN_KEYCHAIN_GROUP[sdk=iphonesimulator*]": com.ograbek.warden

@@ -1,0 +1,135 @@
+/// The small search panel that opens over any other app.
+namespace screens
+
+pub const QUICK_ROWS: u64 = 7
+
+/// The system-wide shortcut arrives as a key under this id.
+pub const QUICK_HOTKEY: u32 = 1
+
+pub struct Quick {
+    pub query: str = ""
+    pub chosen: u64 = 0
+}
+
+fn Model.quick_access(mut m: Model, move msg: QuickMsg) -> Vec<Effect> {
+    let held = std.mem.take(mut m.quick)
+    let .Some(quick) = move held else {
+        if !(msg is .Toggle) { return [] }
+        m.quick = .Some(Quick {})
+        return [.Focus(m.quick_focus())]
+    }
+    match move msg {
+        .Toggle | .Close => return if m.stage is .Locked(_) { [.Focus(.Password)] } else { [] }
+        .Search(text) => quick = Quick { query: move text }
+        .Step(by) => quick.chosen = m.quick_step(quick, by)
+        .Copy(ix) => {
+            let effects = m.quick_copy(quick, ix, main_part)
+            if !effects.is_empty() { return effects }
+        }
+        .CopyMain => {
+            let effects = m.quick_copy(quick, quick.chosen, main_part)
+            if !effects.is_empty() { return effects }
+        }
+        .CopyUsername => {
+            let effects = m.quick_copy(quick, quick.chosen, username_part)
+            if !effects.is_empty() { return effects }
+        }
+        .CopyCode => {
+            let effects = m.quick_copy(quick, quick.chosen, code_part)
+            if !effects.is_empty() { return effects }
+        }
+        .Open => return m.quick_open(quick)
+    }
+    m.quick = .Some(move quick)
+    []
+}
+
+fn Model.quick_focus(m: Model) -> FocusTarget {
+    match m.stage {
+        .Open(_) => .QuickSearch
+        .SignIn(_) => .Server
+        .Starting | .Locked(_) => .Password
+    }
+}
+
+pub fn Session.quick_items(s: Session, query: str) -> Vec<u64> {
+    let items: Vec<u64> = []
+    for row in s.catalog.rows(.All, query) {
+        if row is .Item(ix) { items.push(ix) }
+    }
+    items
+}
+
+priv fn Model.quick_step(m: Model, quick: Quick, by: i64) -> u64 {
+    let .Open(session) = m.stage else { return 0 }
+    let count = session.quick_items(quick.query).len()
+    if count == 0 { return 0 }
+    if by < 0 { return if quick.chosen == 0 { count - 1 } else { quick.chosen - 1 } }
+    if quick.chosen + 1 >= count { 0 } else { quick.chosen + 1 }
+}
+
+fn main_part(item: vault.Item) -> Option<Part> { .Some(.Slot(main_slot(kind_of(item.content)))) }
+
+fn username_part(item: vault.Item) -> Option<Part> {
+    if username_slot(kind_of(item.content)) is .Some(slot) { .Some(.Slot(slot)) } else { .None }
+}
+
+fn code_part(item: vault.Item) -> Option<Part> {
+    if item.content is .Login(login) && !login.totp.is_empty() { .Some(.Slot(.Login(.Totp))) } else { .None }
+}
+
+/// An item that asks for the master password first is shown in the app, which can ask.
+priv fn Model.quick_copy(mut m: Model, quick: Quick, at: u64, part_of: (vault.Item) -> Option<Part>) -> Vec<Effect> {
+    let stage = std.mem.replace(mut m.stage, Stage.Starting)
+    let effects: Vec<Effect> = []
+    match move stage {
+        .Open(session) => {
+            let items = session.quick_items(quick.query)
+            if at < items.len() {
+                let item = session.catalog.items[items[at]].clone()
+                if part_of(item) is .Some(part) {
+                    effects = if item.reprompt && is_secret_part(item, part) { session.show_and_copy(item.id, part, m.now) } else { session.copy_part(item, part, m.now) }
+                }
+            }
+            m.stage = .Open(move session)
+        }
+        other => m.stage = move other
+    }
+    effects
+}
+
+priv fn Session.show_and_copy(mut s: Session, id: str, part: Part, now: i64) -> Vec<Effect> {
+    let effects: Vec<Effect> = [.ShowApp]
+    for effect in s.show_anywhere(id, now) { effects.push(effect.clone()) }
+    if s.overlay is .None {
+        for effect in s.guard(.Copy(part), now) { effects.push(effect.clone()) }
+    }
+    effects
+}
+
+/// Shows an item whichever list the app was on.
+priv fn Session.show_anywhere(mut s: Session, id: str, now: i64) -> Vec<Effect> {
+    let effects = s.leave(.Select(id.clone()))
+    if s.overlay is .None && !s.lists(id) {
+        s.place = .All
+        s.query = ""
+    }
+    effects
+}
+
+priv fn Model.quick_open(mut m: Model, quick: Quick) -> Vec<Effect> {
+    let stage = std.mem.replace(mut m.stage, Stage.Starting)
+    let effects: Vec<Effect> = [.ShowApp]
+    match move stage {
+        .Open(session) => {
+            let items = session.quick_items(quick.query)
+            if quick.chosen < items.len() {
+                let id = session.catalog.items[items[quick.chosen]].id.clone()
+                for effect in session.show_anywhere(id, m.now) { effects.push(effect.clone()) }
+            }
+            m.stage = .Open(move session)
+        }
+        other => m.stage = move other
+    }
+    effects
+}

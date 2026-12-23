@@ -187,3 +187,15 @@ test "copy shortcuts still work while the search field has focus" {
     r.key(.Char { ch: 'c' }, ui.Mods { cmd: true, shift: true })
     assert r.probe.effects.len() == 2
 }
+
+test "the system-wide shortcut opens Quick Access over an open dialog and an open editor" {
+    let r = Rig.open(three())
+    r.send(.Browse(.PickType))
+    r.key(.Hotkey { id: QUICK_HOTKEY })
+    assert r.probe.model.quick is .Some(_)
+    let editing = Rig.open(three())
+    editing.send(.Browse(.Create(.Login)))
+    editing.input(.Focus { id: FocusTarget.ItemName.id() })
+    editing.key(.Hotkey { id: QUICK_HOTKEY })
+    assert editing.probe.model.quick is .Some(_)
+}

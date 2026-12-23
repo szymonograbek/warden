@@ -42,7 +42,7 @@ pub fn unlock(home: leases.Home, seconds: u64) needs { std.sys.Stdio, std.sys.Tt
 pub fn current_status(home: leases.Home) -> leases.AgentStatus needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { leases.Trouble } {
     if leases.is_agent_running(home) && leases.ask(home, .Status)? is .Status { status } { return status }
     let .Some(account) = saved_account(home)? else { fail leases.trouble(.NotSignedIn, NOT_SIGNED_IN) }
-    leases.AgentStatus { server: account.server, email: account.email, locks_at: .None, items: 0, unreadable: 0, waiting_leases: 0, active_leases: 0 }
+    leases.AgentStatus { server: account.server, email: account.email, locks_at: .None, items: 0, unreadable: 0, waiting_leases: 0, active_leases: 0, is_outdated: false }
 }
 
 pub fn unlocked_text(status: leases.AgentStatus, now: u64) -> str {
