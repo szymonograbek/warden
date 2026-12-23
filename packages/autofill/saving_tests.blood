@@ -1,0 +1,50 @@
+namespace autofill
+
+priv fn account(id: str, username: str, password: str) -> vault.Item {
+    let item = login(id, "https://shop.example.com")
+    if item.content is .Login(empty) {
+        let filled = empty.clone()
+        filled.username = username.clone()
+        filled.password = password.clone()
+        item.content = .Login(filled)
+    }
+    item
+}
+
+priv fn typed(username: str, password: str) -> Typed { Typed { username: username.clone(), password: password.clone(), old_password: .None } }
+
+test "a password that is already saved is not offered again" {
+    let saved = [account("1", "me@shop", "a")]
+    assert save_offer(saved, typed("Me@Shop ", "a")) == SaveOffer.AlreadySaved
+    assert save_offer(saved, typed("", "a")) == SaveOffer.AlreadySaved
+}
+
+test "a new password for a known account updates it and an unknown account is new" {
+    let saved = [account("1", "me@shop", "a"), account("2", "you@shop", "b")]
+    assert save_offer(saved, typed("you@shop", "c")) == SaveOffer.Update { item_id: "2" }
+    assert save_offer(saved, typed("they@shop", "a")) == SaveOffer.New
+    assert save_offer([], typed("me@shop", "a")) == SaveOffer.New
+}
+
+test "a change-password page without a username is matched by the old password" {
+    let saved = [account("1", "me@shop", "a"), account("2", "you@shop", "b")]
+    assert save_offer(saved, Typed { username: "", password: "c", old_password: .Some("b") }) == SaveOffer.Update { item_id: "2" }
+    assert save_offer(saved, typed("", "c")) == SaveOffer.New
+    assert save_offer([account("1", "me@shop", "a")], typed("", "c")) == SaveOffer.Update { item_id: "1" }
+}
+
+test "a frame from another site gets only logins that fit it and the page around it" {
+    let only_frame = login("1", "https://pay.example.com")
+    let both = only_frame.clone()
+    both.id = "2"
+    if both.content is .Login(one) {
+        let two = one.clone()
+        two.sites.push(vault.Site { uri: "https://shop.test", matching: .None })
+        both.content = .Login(two)
+    }
+    let frame = "https://pay.example.com/frame"
+    assert [item.id.clone() for item in logins_in_frame([only_frame.clone(), both], frame, "https://shop.test/")] == ["2"]
+    assert logins_in_frame([only_frame.clone()], frame, "https://shop.test/").is_empty()
+    assert logins_in_frame([only_frame.clone()], frame, "https://www.example.com/").len() == 1
+    assert logins_in_frame([only_frame.clone()], frame, "").is_empty()
+}

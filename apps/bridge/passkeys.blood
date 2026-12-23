@@ -14,12 +14,16 @@ priv fn hash_from(bytes: [u8]) -> [u8; 32] fails { Problem } {
     hash
 }
 
+priv fn check_origin(rp_id: str, origin: str) fails { Problem } {
+    if !webauthn.rp_id_allowed(rp_id, origin) { fail problem("wrong_site", "This site cannot use passkeys for $rp_id.") }
+}
+
 priv fn ceremony_of(json: std.json.Value, kind: webauthn.Ceremony, rp_id: str) -> Ceremony fails { Problem } {
     if optional_text(json, "client_data_hash") is .Some(encoded) {
         return Ceremony { client_data_hash: hash_from(from_base64url(encoded)?)?, client_data: .None }
     }
     let origin = needed_text(json, "origin")?
-    if !webauthn.rp_id_allowed(rp_id, origin) { fail problem("wrong_site", "This site cannot use passkeys for $rp_id.") }
+    check_origin(rp_id, origin)?
     let client_data = webauthn.ClientData { ceremony: kind, challenge: needed_bytes(json, "challenge")?, origin, cross_origin: false }.json()
     Ceremony { client_data_hash: std.crypto.sha256(client_data), client_data: .Some(client_data) }
 }
@@ -39,19 +43,22 @@ priv fn name_of(items: [vault.Item], id: str) -> str {
     ""
 }
 
-/// The passkeys a person can choose from.
+/// The passkeys a person can choose from. A host that shows them for a page passes its `origin` to have it checked.
 priv fn passkeys(state: State, json: std.json.Value) -> str fails { Problem } {
     let open = unlocked(state)?
+    let rp_id = needed_text(json, "rp_id")?
+    if optional_text(json, "origin") is .Some(origin) { check_origin(rp_id, origin)? }
     let writer = std.json.Writer.new()
     writer.begin_object()
     writer.key("passkeys")
     writer.begin_array()
-    for choice in autofill.passkeys_for(open.items, needed_text(json, "rp_id")?, allowed_ids(json)?) {
+    for choice in autofill.passkeys_for(open.items, rp_id, allowed_ids(json)?) {
         writer.begin_object()
         writer.field_str("id", choice.item_id)
         writer.field_str("credential_id", base64url(choice.credential_id))
         writer.field_str("name", name_of(open.items, choice.item_id))
         writer.field_str("username", choice.passkey.user_name)
+        writer.field_bool("asks_password", item_with_id(state, choice.item_id)?.reprompt)
         writer.end_object()
     }
     writer.end_array()
@@ -66,6 +73,7 @@ priv fn use_passkey(mut state: State, json: std.json.Value) -> str needs { std.s
     let choices = autofill.passkeys_for(unlocked(state)?.items, rp_id, [wanted])
     if choices.is_empty() { fail problem("no_item", "That passkey is no longer in the vault.") }
     let choice = choices[0].clone()
+    check_password_for(item_with_id(state, choice.item_id)?, state, json)?
     let answer = try { autofill.answer_with_passkey(choice.passkey, ceremony.client_data_hash, flag(json, "user_verified"))? } catch { _ => fail problem("unusable", "That passkey is damaged.") }
     let writer = std.json.Writer.new()
     writer.begin_object()
@@ -125,6 +133,7 @@ priv fn make_passkey(mut state: State, json: std.json.Value, now_ms: u64) -> str
         .Some(id) => item_with_id(state, id)?
         .None => new_login(creation.rp_name, "https://$rp_id", creation.user_name, "")
     }
+    check_password_for(item, state, json)?
     let login = login_of(item)?
     login.passkeys.push(made.passkey.clone())
     item.content = .Login(login)

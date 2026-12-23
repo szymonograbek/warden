@@ -1,0 +1,38 @@
+namespace autofill
+
+/// What a person submitted on a page. `old_password` is there when the page asked for the current one.
+@derive(Eq)
+pub struct Typed {
+    pub username: str
+    pub password: str
+    pub old_password: Option<str>
+}
+
+/// What to offer after a person submitted a form.
+@derive(Eq)
+pub enum SaveOffer {
+    AlreadySaved
+    New
+    Update { item_id: str }
+}
+
+priv fn same_username(saved: str, typed: str) -> bool { std.text.lower(saved.trim()) == std.text.lower(typed.trim()) }
+
+/// `candidates` are the logins that may be offered on the page.
+pub fn save_offer(candidates: [vault.Item], typed: Typed) -> SaveOffer {
+    let named: Vec<str> = []
+    let with_old_password: Vec<str> = []
+    for item in candidates {
+        if item.content is .Login(login) {
+            let is_named = same_username(login.username, typed.username)
+            let has_no_name = typed.username.trim().is_empty() || login.username.trim().is_empty()
+            if login.password == typed.password && (is_named || has_no_name) { return .AlreadySaved }
+            if is_named { named.push(item.id.clone()) }
+            if has_no_name && typed.old_password == Option<str>.Some(login.password.clone()) { with_old_password.push(item.id.clone()) }
+        }
+    }
+    if !named.is_empty() { return .Update { item_id: named[0].clone() } }
+    if !with_old_password.is_empty() { return .Update { item_id: with_old_password[0].clone() } }
+    if typed.username.trim().is_empty() && candidates.len == 1 { return .Update { item_id: candidates[0].id.clone() } }
+    .New
+}

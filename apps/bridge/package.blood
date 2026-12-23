@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "autofill", caps: [.Fs] }
         Dep { name: "bitwarden", caps: [.Random] }
+        Dep { name: "generator", caps: [.Random] }
         Dep { name: "otp" }
         Dep { name: "session", caps: [.Random] }
         Dep { name: "vault" }
