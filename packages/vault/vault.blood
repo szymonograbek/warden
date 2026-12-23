@@ -67,10 +67,10 @@ pub enum SiteMatch {
 @derive(Eq)
 pub struct Passkey {
     pub credential_id: str
-    pub private_key_pkcs8: Vec<u8>
+    pub private_key: str
     pub rp_id: str
     pub rp_name: str
-    pub user_handle: Vec<u8>
+    pub user_handle: str
     pub user_name: str
     pub user_display_name: str
     pub counter: u64
@@ -174,7 +174,7 @@ pub enum FieldValue {
     Text(str)
     Hidden(str)
     Checkbox(bool)
-    Linked(u32)
+    Linked { id: u32, text: str }
 }
 
 @derive(Eq)
