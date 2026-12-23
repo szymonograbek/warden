@@ -17,7 +17,7 @@ export async function showVault(vault: Vault): Promise<void> {
   await Promise.all([
     chrome.action.setIcon({ path: icons(isUnlocked ? 'unlocked' : 'locked') }),
     chrome.action.setTitle({ title: isUnlocked ? 'Warden' : 'Warden is locked' }),
-    chrome.action.setBadgeBackgroundColor({ color: '#3b1764' }),
+    chrome.action.setBadgeBackgroundColor({ color: '#0a4a41' }),
     chrome.action.setBadgeTextColor({ color: '#ffffff' }),
   ]);
   const tabs = await chrome.tabs.query({});

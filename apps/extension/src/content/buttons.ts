@@ -9,20 +9,20 @@ const STYLE = `
   :host { all: initial !important; position: fixed !important; inset: auto !important; z-index: 2147483647 !important; width: ${SIZE}px !important; height: ${SIZE}px !important; }
   :host([hidden]) { display: none !important; }
   button { all: unset; display: grid; place-items: center; width: ${SIZE}px; height: ${SIZE}px; border-radius: 6px; cursor: pointer; }
-  button:hover { background: rgb(147 51 234 / 0.14); }
+  button:hover { background: rgb(11 122 107 / 0.16); }
   svg { width: 16px; height: 16px; display: block; }
 `;
 
 function icon(): SVGSVGElement {
-  const make = <Name extends 'svg' | 'rect' | 'path'>(name: Name, attributes: Record<string, string>): SVGElementTagNameMap[Name] => {
+  const make = <Name extends 'svg' | 'path'>(name: Name, attributes: Record<string, string>): SVGElementTagNameMap[Name] => {
     const element = document.createElementNS('http://www.w3.org/2000/svg', name);
     for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
     return element;
   };
-  const svg = make('svg', { viewBox: '0 0 64 64', 'aria-hidden': 'true' });
+  const svg = make('svg', { viewBox: '212 196 600 640', 'aria-hidden': 'true' });
   svg.append(
-    make('rect', { width: '64', height: '64', rx: '16', fill: '#9333ea' }),
-    make('path', { d: 'M13 20 22.5 45 32 24 41.5 45 51 20', fill: 'none', stroke: '#fff', 'stroke-width': '7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+    make('path', { d: 'M440 380h144v320H440Z', fill: '#ffffff' }),
+    make('path', { d: 'M512 212c78 58 166 86 264 88 12 0 20 9 20 21v182c0 160-108 262-271 317-9 3-17 3-26 0-163-55-271-157-271-317V321c0-12 8-21 20-21 98-2 186-30 264-88ZM512 400a80 80 0 0 0-38 150.4l-22 104c-3 13 7 25 20 25h80c13 0 23-12 20-25l-22-104A80 80 0 0 0 512 400Z', fill: '#0b7a6b', 'fill-rule': 'evenodd' }),
   );
   return svg;
 }

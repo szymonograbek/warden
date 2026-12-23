@@ -21,6 +21,7 @@ Generic packages know nothing about Warden, so other projects can use them.
 | `packages/session` | sign-in, sync, changes and the encrypted account file | yes, for any Bitwarden server |
 | `packages/connection` | sends `session` requests over HTTPS | yes, for any Bitwarden server |
 | `apps/bridge` | the vault behind JSON commands, for the Chrome extension and the Apple AutoFill extensions | no |
+| `apps/extension` | the Chrome extension, thin TypeScript around `apps/bridge` | no |
 | `apps/client` | carries out what the screens ask for, on the account kept on this device | no |
 | `apps/cli` | `warden`: vault commands, background agent, MCP server | no |
 | `apps/screens` | the UI shared by Mac, iPhone and the Chrome popup | no |
