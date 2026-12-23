@@ -112,7 +112,6 @@ priv fn Client.unlock_agent(mut client: Client, key: str, now: i64) needs { Agen
     client.agent_until = now + UNLOCKED_SECONDS
 }
 
-/// Keeps the agent open as long as the app. An agent that was locked or given less time from a terminal is left alone.
 priv fn Client.extend_agent(mut client: Client, status: leases.AgentStatus, now: i64) needs { Agent } {
     let .Some(open) = client.open else { return }
     let .Some(locks_at) = status.locks_at else { return }
