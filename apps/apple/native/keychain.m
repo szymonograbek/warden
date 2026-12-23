@@ -65,7 +65,8 @@ static NSMutableDictionary *open_key_query(void) {
     return query;
 }
 
-/// Fails instead of letting the login keychain ask for its own password.
+/// The login keychain takes each build without an account for a new program and would ask for its own password.
+/// https://developer.apple.com/forums/thread/98484
 static OSStatus without_asking(OSStatus (^work)(void)) {
 #if TARGET_OS_OSX
 #pragma clang diagnostic push

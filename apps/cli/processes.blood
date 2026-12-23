@@ -15,6 +15,7 @@ pub struct ProcessInfo {
 pub struct Requester {
     pub chain: str
     pub name: str
+    pub is_chrome: bool = false
 }
 
 priv const STEPPING_STONES: [str; 12] = ["warden", "sh", "bash", "zsh", "fish", "dash", "env", "login", "ssh", "ssh-keygen", "git", "sudo"]
@@ -52,6 +53,24 @@ pub fn peer_process(connection: std.os.Fd) -> Option<i32> needs { std.sys.Unix, 
         if (try std.sys.Unix.peer(connection)) is .Ok(peer) { peer.pid() } else { .None }
     }
 }
+
+/// By its signature on a Mac, where any program can carry the name.
+pub fn is_started_by_chrome(pid: Option<i32>) -> bool needs { std.sys.Fs, std.sys.Process, DarwinProcesses } {
+    let .Some(started) = pid else { return false }
+    let .Some(info) = process_info(started) else { return false }
+    if !(std.os.target() is .MacOs) {
+        let .Some(browser) = process_info(info.parent) else { return false }
+        return browser.name == "chrome" || browser.name == "chromium"
+    }
+    let check = std.sys.command("/usr/bin/codesign")
+    check.args.push("--verify")
+    check.args.push("-R=$GOOGLE_CHROME")
+    check.args.push("${info.parent}")
+    let checked: Option<std.sys.BytesOutput> = try std.sys.run_bytes(check, 4096)
+    if checked is .Some(result) { result.status == .Code(0) } else { false }
+}
+
+priv const GOOGLE_CHROME: str = "anchor apple generic and identifier \"com.google.Chrome\" and certificate leaf[subject.OU] = \"EQHXZ8M8AV\""
 
 pub fn describe_process(pid: Option<i32>) -> Requester needs { std.sys.Fs, DarwinProcesses } {
     let .Some(first) = pid else { return Requester { chain: "an unknown process", name: "An unknown program" } }

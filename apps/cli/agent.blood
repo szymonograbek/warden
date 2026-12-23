@@ -26,6 +26,9 @@ priv struct Unlocked {
     live: session.Session
     open: session.OpenVault
     locks_at: u64
+    used_at: u64
+    /// Whether using the vault moves `locks_at`.
+    follows_use: bool
 }
 
 pub struct Question {
@@ -148,7 +151,7 @@ pub fn Agent.lock(mut agent: Agent, why: str) {
     }
     let kept: Vec<Question> = []
     for question in agent.queue {
-        if question.request is .SignIn { .. } | .Unlock { .. } | .UseAccount { .. } { kept.push(question.clone()) } else { agent.reply(question.connection, locked_reply()) }
+        if question.request.opens_vault() { kept.push(question.clone()) } else { agent.reply(question.connection, locked_reply()) }
     }
     agent.queue = kept
     agent.is_running_outdated = agent.running.is_some()
@@ -163,7 +166,7 @@ priv fn leases.Request.needs_work(request: leases.Request) -> bool {
         .EditItem { .. } | .TrashItem { .. } | .RestoreItem { .. } | .DeleteForever { .. } | .StoreValues { .. } => true
         .ApproveLease { proof, .. } => proof is .Password { .. }
         .Status | .Lock | .Stop | .ListItems { .. } | .ShowItem { .. } | .RequestLease { .. } | .ListLeases | .Overview => false
-        .AwaitLease { .. } | .DenyLease { .. } | .RevokeLease { .. } | .ReadFields { .. } => false
+        .AwaitLease { .. } | .DenyLease { .. } | .RevokeLease { .. } | .ReadFields { .. } | .OpenBrowser { .. } => false
     }
 }
 
@@ -176,6 +179,8 @@ priv fn leases.Request.password(request: leases.Request) -> Option<str> {
         _ => .None
     }
 }
+
+priv fn leases.Request.opens_vault(request: leases.Request) -> bool { request is .SignIn { .. } | .Unlock { .. } | .UseAccount { .. } }
 
 priv fn leases.Request.carries_proof(request: leases.Request) -> bool {
     request.password().is_some() || request is .Unlock { .. } | .UseAccount { .. } | .ApproveLease { .. }
@@ -241,6 +246,7 @@ priv fn Agent.answer(mut agent: Agent, question: Question, now: u64, new_id: str
             agent.record_lease(.Revoked, revoked, question.requester.chain, "")
             .Some(.Lease { lease: revoked })
         }
+        .OpenBrowser { link } => .Some(.UserKey { base64url: agent.open_browser(question.requester, link, now)? })
         .ReadFields { lease, fields, purpose, program } => .Some(.Values { values: agent.read_fields(question.requester, lease, fields, purpose, program, now)? })
         _ => .None
     }
@@ -253,13 +259,33 @@ priv fn Agent.status(agent: Agent) -> leases.AgentStatus fails { leases.Trouble 
     let waiting: u64 = 0
     let active: u64 = 0
     for lease in agent.leases.leases() { if lease.is_waiting() { waiting += 1 } else if lease.is_live() { active += 1 } }
-    let status = leases.AgentStatus { server: account.server.clone(), email: account.email.clone(), locks_at: .None, items: 0, unreadable: 0, waiting_leases: waiting, active_leases: active, is_outdated: agent.is_outdated }
+    let status = leases.AgentStatus { server: account.server.clone(), email: account.email.clone(), locks_at: .None, used_at: .None, items: 0, unreadable: 0, waiting_leases: waiting, active_leases: active, is_outdated: agent.is_outdated }
     if agent.unlocked is .Some(held) {
         status.locks_at = .Some(held.locks_at)
+        status.used_at = .Some(held.used_at)
         status.items = items_in(held.open.items, false).len()
         status.unreadable = held.open.unreadable.len()
     }
     status
+}
+
+priv fn Agent.mark_used(mut agent: Agent, now: u64) {
+    let .Some(held) = agent.unlocked.take() else { return }
+    held.used_at = now
+    if held.follows_use { held.locks_at = now + leases.UNLOCKED_SECONDS }
+    agent.unlocked = .Some(move held)
+}
+
+priv fn Agent.open_browser(mut agent: Agent, requester: Requester, link: str, now: u64) -> str fails { leases.Trouble } {
+    let _ = agent.items()?
+    let .Some(held) = agent.unlocked else { fail leases.trouble(.Locked, LOCKED) }
+    if !requester.is_chrome { fail leases.trouble(.Other, "Only Google Chrome may ask for this.") }
+    if !std.crypto.ct_eq(std.bytes.of_str(link), std.bytes.of_str(session.browser_link(held.live.user_key))) { fail leases.trouble(.Other, "This browser was not opened with this vault's master password before.") }
+    let key = held.live.user_key.to_encoded()
+    defer std.mem.volatile_zero_slice(mut key)
+    agent.mark_used(now)
+    agent.audit.push(AuditEntry { event: .Used, requester: requester.chain.clone(), detail: "opened in Google Chrome" })
+    std.enc.base64_str(key, .UrlNoPad)
 }
 
 priv fn Agent.items(agent: Agent) -> [vault.Item] from { agent } fails { leases.Trouble } {
@@ -320,6 +346,7 @@ priv fn Agent.read_fields(mut agent: Agent, requester: Requester, lease: str, fi
         let label = "${item.name}/${wanted.field}"
         if !used.contains(label) { used.push(label) }
     }
+    agent.mark_used(now)
     let detail = if purpose is .Read { "read into the caller" } else { "ran ${leases.on_one_line(program, 100)}" }
     agent.audit.push(AuditEntry { event: .Used, requester: requester.chain.clone(), agent: agent.agent_of(lease), items: used, lease: lease.clone(), detail: detail.clone() })
     values
@@ -470,6 +497,7 @@ priv fn Agent.finished(mut agent: Agent, question: Question, move result: JobRes
         .ProofIsWrong => fail agent.wrong_proof(question, now)
         .ProofIsRight => {
             agent.attempts = Attempts.new()
+            agent.mark_used(now)
             agent.after_proof(question, now)?
         }
         .Opened { live, open, item_id } => {
@@ -502,18 +530,16 @@ priv fn Agent.after_proof(mut agent: Agent, question: Question, now: u64) -> lea
 }
 
 priv fn Agent.opened(mut agent: Agent, question: Question, move live: session.Session, move open: session.OpenVault, item_id: str, now: u64) -> leases.Reply fails { leases.Trouble } {
-    let locks_at = match question.request {
-        .Unlock { seconds, .. } | .UseAccount { seconds, .. } => now + std.num.min(seconds, leases.UNLOCKED_SECONDS)
-        .SignIn { .. } => {
-            agent.lock("signed in again")
-            now + leases.UNLOCKED_SECONDS
-        }
-        _ => if agent.unlocked is .Some(held) { held.locks_at } else { now }
-    }
+    if question.request is .SignIn { .. } { agent.lock("signed in again") }
+    let limit = if question.request is .Unlock { seconds, .. } { seconds } else { Option<u64>.None }
+    let (locks_at, used_at, follows_use) = if question.request.opens_vault() {
+        (now + std.num.min(limit ?? leases.UNLOCKED_SECONDS, leases.UNLOCKED_SECONDS), now, limit.is_none())
+    } else if agent.unlocked is .Some(held) { (held.locks_at, held.used_at, held.follows_use) } else { (now, now, false) }
     let was_unlocked = agent.unlocked.is_some()
     let before = try agent.saved_item(item_id)
     agent.account = .Some(live.account.clone())
-    agent.unlocked = .Some(Unlocked { live: move live, open: move open, locks_at })
+    agent.unlocked = .Some(Unlocked { live: move live, open: move open, locks_at, used_at, follows_use })
+    if !(question.request is .Sync) { agent.mark_used(now) }
     match question.request {
         .SignIn { .. } => {
             agent.sync_at = now + SYNC_EVERY_SECONDS
@@ -593,6 +619,7 @@ priv fn Agent.sign_or_wait(mut agent: Agent, connection: u64, requester: Request
     let .Some(identity) = identity_for(items_in(items, false), wanted.key_blob) else { return .Some(.Failure) }
     let reason = signing_reason(wanted, agent.sessions_of(connection))
     if agent.leases.signing_lease(identity.item.id) is .Some(lease) {
+        agent.mark_used(now)
         agent.audit.push(AuditEntry { event: .Used, requester: requester.chain.clone(), agent: agent.agent_of(lease), items: [identity.item.name.clone()], lease: lease.clone(), detail: reason.clone() })
         return .Some(signed_reply(identity, wanted))
     }
@@ -616,7 +643,7 @@ priv fn Agent.settle(mut agent: Agent, now: u64) {
         if !is_answered && waiting.until > now {
             kept.push(waiting.clone())
         } else if waiting.signature is .Some(wanted) {
-            let reply = if found is .Ok(lease) { agent.approved_signature(lease, wanted) } else { ssh.AgentReply.Failure }
+            let reply = if found is .Ok(lease) { agent.approved_signature(lease, wanted, now) } else { ssh.AgentReply.Failure }
             agent.answers.push(Answer { connection: waiting.connection, reply: .Ssh(reply) })
         } else {
             agent.reply(waiting.connection, match found {
@@ -628,11 +655,12 @@ priv fn Agent.settle(mut agent: Agent, now: u64) {
     agent.waiting = kept
 }
 
-priv fn Agent.approved_signature(mut agent: Agent, lease: leases.Lease, wanted: ssh.SignRequest) -> ssh.AgentReply {
+priv fn Agent.approved_signature(mut agent: Agent, lease: leases.Lease, wanted: ssh.SignRequest, now: u64) -> ssh.AgentReply {
     if !(lease.state is .Active { .. }) { return .Failure }
     let .Ok(items) = (try agent.items()) else { return .Failure }
     let .Some(identity) = identity_for(items_in(items, false), wanted.key_blob) else { return .Failure }
     if (try agent.leases.mark_used(lease.id)).is_err() { return .Failure }
+    agent.mark_used(now)
     agent.record_lease(.Used, lease, lease.requester, lease.reason)
     signed_reply(identity, wanted)
 }

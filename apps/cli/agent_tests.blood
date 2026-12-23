@@ -16,7 +16,7 @@ priv fn unlocked_agent(items: [vault.Item]) -> Agent fails { session.UnlockError
     let open = live.open_vault()?
     open.items = items.to_vec()
     let agent = Agent.new(.Some(account), [])
-    agent.asked(PERSON, .Unlock { proof: .Password { text: "right" }, seconds: 3600 })
+    agent.asked(PERSON, .Unlock { proof: .Password { text: "right" }, seconds: .Some(3600) })
     let _ = agent.next_job(NOW, "")
     agent.finish(.Opened { live, open, item_id: "" }, NOW)
     agent.tick(NOW)
@@ -220,10 +220,55 @@ test "the overview shows who asks for what, and what happened, also from before 
 
 test "an agent takes the app's account only while it has none of its own" {
     let agent = Agent.new(.None, [])
-    agent.asked(PERSON, .UseAccount { account: SAVED_ACCOUNT, key: "a2V5", seconds: 60 })
+    agent.asked(PERSON, .UseAccount { account: SAVED_ACCOUNT, key: "a2V5" })
     assert agent.next_job(NOW, "") is .Some(.UseAccount { .. })
     let signed_in = unlocked_agent([])?
-    signed_in.asked(PERSON, .UseAccount { account: SAVED_ACCOUNT, key: "a2V5", seconds: 60 })
+    signed_in.asked(PERSON, .UseAccount { account: SAVED_ACCOUNT, key: "a2V5" })
     assert signed_in.next_job(NOW, "").is_none()
     assert signed_in.only_reply()? is .Failed { problem: .Other, .. }
+}
+
+priv fn Agent.asked_by_browser(mut agent: Agent, link: str, is_chrome: bool, now: u64) -> leases.Reply fails { NotFound } {
+    agent.ask(Question { connection: PROGRAM, requester: Requester { chain: "warden (8) < chrome (7)", name: "chrome", is_chrome }, request: .OpenBrowser { link: link.clone() } }, now, "")
+    agent.only_reply()?
+}
+
+test "only Chrome with this vault's link gets the key, and only while the vault is open" {
+    let agent = unlocked_agent([login_named("1", "GitHub")])?
+    let .Some(held) = agent.unlocked else { fail NotFound {} }
+    let key = held.live.user_key.to_encoded()
+    let link = session.browser_link(held.live.user_key)
+    assert agent.asked_by_browser(link, true, NOW)? == .UserKey { base64url: std.enc.base64_str(key, .UrlNoPad) }
+    assert agent.asked_by_browser(link, false, NOW)? is .Failed { .. }
+    assert agent.asked_by_browser("made up", true, NOW)? is .Failed { .. }
+    agent.lock("test")
+    assert agent.asked_by_browser(link, true, NOW)? is .Failed { problem: .Locked, .. }
+}
+
+test "reading a password or opening Chrome starts the two days again, looking at the status does not" {
+    let agent = unlocked_agent([login_named("1", "GitHub")])?
+    agent.asked(PERSON, .Unlock { proof: .UserKey { base64: agent.user_key() }, seconds: .None })
+    let _ = agent.next_job(NOW, "")
+    let .Some(held) = agent.unlocked else { fail NotFound {} }
+    let link = session.browser_link(held.live.user_key)
+    let reopened = JobResult.Opened { live: held.live.clone(), open: held.open.clone(), item_id: "" }
+    agent.finish(move reopened, NOW)
+    let _ = agent.take_answers()
+    let two_days = leases.UNLOCKED_SECONDS
+    agent.asked_at(PERSON, .Status, NOW + 50)
+    let .Status { status } = agent.only_reply()? else { fail NotFound {} }
+    assert status.locks_at == .Some(NOW + two_days) && status.used_at == .Some(NOW)
+    assert agent.asked_by_browser(link, true, NOW + two_days - 1)? is .UserKey { .. }
+    agent.tick(NOW + two_days + 100)
+    assert agent.unlocked.is_some()
+    agent.tick(NOW + two_days - 1 + two_days)
+    assert agent.unlocked.is_none()
+}
+
+test "a time chosen in the terminal ends the unlock even while the vault is used" {
+    let agent = unlocked_agent([login_named("1", "GitHub")])?
+    let .Some(held) = agent.unlocked else { fail NotFound {} }
+    assert agent.asked_by_browser(session.browser_link(held.live.user_key), true, NOW + 3_599)? is .UserKey { .. }
+    agent.tick(NOW + 3_600)
+    assert agent.unlocked.is_none()
 }

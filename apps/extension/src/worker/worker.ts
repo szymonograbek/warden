@@ -22,6 +22,8 @@ async function vaultChanged(): Promise<void> {
 }
 
 const restored: Promise<Vault> = Vault.restore(vaultChanged);
+/** What a page asks when the person acts. The rest comes from every page load and must not count as use. */
+const ASKED_BY_PERSON: string[] = ['open_menu', 'passkey_get', 'passkey_create'] satisfies (keyof ContentRequests)[];
 const saves = new PendingSaves();
 const popupFill = new PopupFill();
 
@@ -86,8 +88,10 @@ async function answer(message: { kind: string; input: unknown }, sender: chrome.
   const vault = await restored;
   const page = ownPage(sender);
   await lockWhenUnused(vault);
+  if (page || ASKED_BY_PERSON.includes(message.kind)) await vault.openWithApp();
   if (page) {
     await markUsed();
+    void vault.tellAppOfUse();
     const handlers: Record<string, (input: never, sender: chrome.runtime.MessageSender) => Promise<unknown>> = page === 'popup' ? popupHandlers(vault, popupFill) : overlayHandlers(vault);
     const handler = isKnown(handlers, message.kind) ? handlers[message.kind] : undefined;
     if (!handler) throw new BadMessage(`Warden's ${page} may not ask for ${message.kind}`);

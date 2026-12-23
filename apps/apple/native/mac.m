@@ -159,7 +159,6 @@ void warden_keep_frame(const uint8_t *title, size_t length) {
 
 static NSString *const SIDEBAR_WIDTH = @"SidebarWidth";
 
-/// 0 until the person has dragged the sidebar's edge.
 float warden_sidebar_width(void) { return [NSUserDefaults.standardUserDefaults floatForKey:SIDEBAR_WIDTH]; }
 
 void warden_keep_sidebar_width(float width) { [NSUserDefaults.standardUserDefaults setFloat:width forKey:SIDEBAR_WIDTH]; }

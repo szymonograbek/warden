@@ -37,10 +37,22 @@ Packages have no I/O, except `connection` and the socket client in `leases`. The
 
 One rule decides when the vault locks: two days without use, or the person locks it. Closing the app, a restart, a sleeping Mac and a locked screen don't. The system's own lock guards an open vault, so anyone who can use the unlocked device can open it.
 
-- `App.used_at` in `apps/apple` is when the person last did something. Every job carries it to the vault's thread.
-- `Client.stay_open` keeps the key and its deadline in a Keychain item that opens without asking while the device is unlocked, and gives the agent the same deadline. `Client.resume` opens the vault from it at the next start. Locking deletes it.
+- `App.used_at` in `apps/apple` is when the vault was last used. Every job carries it to the vault's thread, and news from the agent brings back what agents, ssh and Chrome used.
+- `Client.mark_used` keeps the key and its deadline in a Keychain item that opens without asking while the device is unlocked, and gives the agent the same deadline. `Client.resume` opens the vault from it at the next start. Locking deletes it.
 - A second Keychain item, behind Touch ID or Face ID, opens the vault after it has locked.
-- Chrome keeps no key on disk, so closing the browser also locks it there.
+- Chrome keeps no key on disk. It gets the key from the agent, as the next section says.
+
+## Chrome and the Mac app
+
+An open Mac app opens the Chrome extension, also after Chrome restarts.
+
+1. The app writes `NativeMessagingHosts/com.ograbek.warden.json` in Chrome's folder, so Chrome may start the app's `warden` for Warden's extension only.
+2. After the extension was opened once with the master password, it keeps `session.browser_link` on disk. The link is derived from the user key, one way.
+3. When the person opens a menu or the popup of a locked extension, it sends the link through `warden` to the agent. The agent answers with the user key when the vault is open, the link fits, and the process that started `warden` is Google Chrome by its code signature.
+
+Asking counts as use, and the extension also asks once an hour while it is used. A page load never asks, so browsing alone keeps nothing open. After the Lock button, or a time in the popup shorter than two days, the extension waits for the master password.
+
+Whoever can read Chrome's profile has the link, but still needs a real Chrome with an extension of Warden's identity to use it. On Linux only the browser's process name is checked.
 
 ## Apple apps
 
@@ -69,7 +81,7 @@ An item keeps the format it was stored in. New items on an account with a newer 
 The Mac app and the agent work as one:
 
 - `apps/client` talks to the agent through its `Agent` service. `LocalAgent` is the real one, and `NoAgent` is for the iPhone. A call gives up after two seconds, and a missing agent only means that there is nothing to show.
-- Unlocking the app starts the agent from `Warden.app/Contents/Helpers/warden` and unlocks it for two days, and using the app moves that deadline. An agent that a terminal gave less time is left alone. Locking the app locks the agent. Quitting the app leaves the agent as it is.
+- Unlocking the app starts the agent from `Warden.app/Contents/Helpers/warden` and unlocks it. Using the app moves the agent's deadline, and what the agent reads out moves the app's. An agent that a terminal gave less time is left alone. Locking the app locks the agent. Quitting the app leaves the agent as it is.
 - An agent notices when its program file was replaced and says so in its status. At the next unlock the app stops it and starts the new one, unless a lease waits or is active.
 - The app proves itself with the vault's user key, which it holds after Touch ID. Whoever has that key can already open the whole vault, so it is worth as much as the master password. The agent compares it in constant time, and wrong keys count as wrong passwords, so guessing either makes both wait.
 - When the agent has no account, the app gives it the saved account and the key, so `warden` needs no second sign-in. An agent that is signed in to another account gets no key.

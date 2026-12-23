@@ -104,11 +104,11 @@ fn Desk.obey(mut d: Desk, command: Command) needs { std.sys.Clock, apple.NativeS
         .CopyCode => d.app.send(if in_quick { .Quick(.CopyCode) } else { .Browse(.CopyCode) })
         .Agents => d.app.show_agents()
         .Quit => {
-            d.quit_by = .Some(seconds_now() + QUIT_WAIT_SECONDS)
+            d.quit_by = .Some(apple.seconds_now() + QUIT_WAIT_SECONDS)
             []
         }
         .ThemeChanged => d.app.send(.Host(.Changed(screens.Environment { theme: apple.theme(), ..d.app.model.environment })))
-        .BecameActive => d.app.became_active(seconds_now())
+        .BecameActive => d.app.became_active(apple.seconds_now())
     }
     d.act(move acts)
 }

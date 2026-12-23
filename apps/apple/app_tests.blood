@@ -99,3 +99,13 @@ test "Touch ID is offered at the start and in Quick Access, and not after lockin
     let _ = app.hear(answered(app, [.Opened(contents())], false, .TouchId))
     assert asked(app.send(.Browse(.Lock))) == [.Lock]
 }
+
+test "what agents and Chrome read starts the two days again" {
+    let app = open()
+    let last_day = NOW + leases.UNLOCKED_SECONDS.to_i64() - 1
+    let _ = app.tick(last_day)
+    let news = answered(app, [])
+    let _ = app.hear(Done { was_asked: false, used_at: last_day, ..news })
+    assert !asked(app.tick(last_day + 1)).contains(.Lock)
+    assert asked(app.tick(last_day + leases.UNLOCKED_SECONDS.to_i64())) == [.Lock]
+}

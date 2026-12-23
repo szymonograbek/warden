@@ -168,7 +168,7 @@ priv const AGENT_LEASE: str = "lease-1"
 priv layer Listening(asked: std.sync.Sink<leases.Request>, signed_in: bool): Agent {
     fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } {
         let _ = asked.send(request.clone())
-        let status = leases.AgentStatus { server: "https://vault.example.com", email: ACCOUNT_EMAIL.clone(), locks_at: .None, items: 1, unreadable: 0, waiting_leases: 1, active_leases: 0, is_outdated: false }
+        let status = leases.AgentStatus { server: "https://vault.example.com", email: ACCOUNT_EMAIL.clone(), locks_at: .None, used_at: .None, items: 1, unreadable: 0, waiting_leases: 1, active_leases: 0, is_outdated: false }
         match request {
             .Status => if signed_in { .Status { status } } else { fail leases.trouble(.NotSignedIn, "") }
             .Overview => .Overview { overview: leases.Overview { status, leases: [waiting_lease()], activity: [leases.Activity { at: 90, event: .Requested, agent: "claude", items: ["Shop"] }, leases.Activity { at: 95, event: .Unanswered, agent: "codex", items: ["Bank"] }] } }
@@ -199,7 +199,7 @@ test "unlocking unlocks the agent once, and what agents ask for reaches the scre
         let key = std.enc.base64_str(client.kept_key(), .Standard)
         assert heard(asked).is_empty()
         let .Some(.AgentsChanged(access)) = client.agents_changed(100) else { fail NotFound {} }
-        assert heard(asked) == [leases.Request.Unlock { proof: .UserKey { base64: key }, seconds: 172800 }]
+        assert heard(asked) == [leases.Request.Unlock { proof: .UserKey { base64: key }, seconds: .None }]
         assert access.requests.len() == 1 && access.leases.is_empty() && access.requests[0].reads_values && access.requests[0].asked_at == 90
         assert !access.requests[0].reason.contains("\n") && !access.requests[0].items[0].contains("\u{202e}")
         assert access.activity.len() == 2 && access.activity[0].agent == "codex" && access.activity[0].event == .Expired
@@ -215,7 +215,7 @@ priv layer Outdated(asked: std.sync.Sink<leases.Request>, live: u64): Agent {
     fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } {
         let _ = asked.send(request.clone())
         if request is .Status {
-            .Status { status: leases.AgentStatus { server: "https://vault.example.com", email: ACCOUNT_EMAIL.clone(), locks_at: .None, items: 1, unreadable: 0, waiting_leases: 0, active_leases: live, is_outdated: true } }
+            .Status { status: leases.AgentStatus { server: "https://vault.example.com", email: ACCOUNT_EMAIL.clone(), locks_at: .None, used_at: .None, items: 1, unreadable: 0, waiting_leases: 0, active_leases: live, is_outdated: true } }
         } else { .Done }
     }
     fn start() {}
@@ -293,8 +293,8 @@ test "a vault left open opens again without a password for two days after its la
     defer std.sync.Sink.release(move keep)
     provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, OpenKeys(kept, keep), NoAgent } {
         let client = signed_in()?
-        client.stay_open(100)
-        client.stay_open(50_000)
+        client.mark_used(100)
+        client.mark_used(50_000)
         let days_later = 50_000 + 172_800
         let again = Client.start("/warden", .Mac, "Mac")?
         let resumed = again.resume(days_later - 1)
@@ -313,21 +313,21 @@ test "locking, and a clock set far back, end what a restart could open" {
     defer std.sync.Sink.release(move keep)
     provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, OpenKeys(kept, keep), NoAgent } {
         let client = signed_in()?
-        client.stay_open(1_000_000)
+        client.mark_used(1_000_000)
         let earlier = Client.start("/warden", .Mac, "Mac")?
         assert earlier.resume(1_000_000 - 90_000).replies[0] is .NeedsUnlock(_)
-        client.stay_open(2_000_000)
+        client.mark_used(2_000_000)
         let _ = client.perform(.Lock, 2_000_001)
-        client.stay_open(2_000_002)
+        client.mark_used(2_000_002)
         let later = Client.start("/warden", .Mac, "Mac")?
         assert later.resume(2_000_003).replies[0] is .NeedsUnlock(_)
     }
 }
 
-priv layer Unlocked(asked: std.sync.Sink<leases.Request>, locks_at: u64): Agent {
+priv layer Unlocked(asked: std.sync.Sink<leases.Request>, locks_at: u64, used_at: Option<u64>): Agent {
     fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } {
         let _ = asked.send(request.clone())
-        let status = leases.AgentStatus { server: "https://vault.example.com", email: ACCOUNT_EMAIL.clone(), locks_at: .Some(locks_at), items: 1, unreadable: 0, waiting_leases: 0, active_leases: 0, is_outdated: false }
+        let status = leases.AgentStatus { server: "https://vault.example.com", email: ACCOUNT_EMAIL.clone(), locks_at: .Some(locks_at), used_at, items: 1, unreadable: 0, waiting_leases: 0, active_leases: 0, is_outdated: false }
         match request {
             .Status => .Status { status }
             .Overview => .Overview { overview: leases.Overview { status, leases: [], activity: [] } }
@@ -344,21 +344,49 @@ test "using the app keeps the agent unlocked, unless a terminal gave it less tim
     defer std.sync.Sink.release(move sink)
     provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore } {
         let client = provide { NoAgent } { signed_in()? }
-        provide { Unlocked(sink, 172_900) } {
+        provide { Unlocked(sink, 172_900, .None) } {
             let _ = client.agents_changed(100)
             let _ = heard(asked)
-            client.stay_open(200)
+            client.mark_used(200)
             let _ = client.agents_changed(200)
             assert heard(asked).is_empty()
-            client.stay_open(9_000)
+            client.mark_used(9_000)
             let _ = client.agents_changed(9_100)
             let sent = heard(asked)
-            assert sent.len() == 1 && sent[0] is .Unlock { seconds, .. } && seconds == 172_700
+            assert sent.len() == 1 && sent[0] is .Unlock { seconds: .None, .. }
         }
-        provide { Unlocked(sink, 10_000) } {
-            client.stay_open(20_000)
+        provide { Unlocked(sink, 10_000, .None) } {
+            client.mark_used(20_000)
             let _ = client.agents_changed(9_900)
             assert heard(asked).is_empty()
         }
+    }
+}
+
+test "what agents read counts as use, but a time ahead of the clock does not" {
+    let asked = std.sync.Channel.unbounded<leases.Request>()
+    defer std.sync.Channel.release(move asked)
+    let sink = asked.sink()
+    defer std.sync.Sink.release(move sink)
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore } {
+        let client = provide { NoAgent } { signed_in()? }
+        provide { Unlocked(sink, 900_000, .Some(5_000)) } {
+            let _ = client.agents_changed(4_999)
+            assert client.used_at < 5_000
+            let _ = client.agents_changed(5_001)
+            assert client.used_at == 5_000
+        }
+    }
+}
+
+test "Chrome's file for the app's helper is written once and only where Chrome is" {
+    provide { std.sys.MemFs } {
+        register_with_chrome("/chrome", "/Warden.app/Contents/Helpers/warden")?
+        assert !std.sys.Fs.exists("/chrome")?
+        std.sys.Fs.make_dir_all("/chrome")?
+        register_with_chrome("/chrome", "/Warden.app/Contents/Helpers/warden")?
+        register_with_chrome("/chrome", "/Warden.app/Contents/Helpers/warden")?
+        let text = std.sys.Fs.read_text("/chrome/NativeMessagingHosts/com.ograbek.warden.json")?
+        assert text.contains("/Warden.app/Contents/Helpers/warden") && text.contains(leases.EXTENSION_ORIGIN)
     }
 }

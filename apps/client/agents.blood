@@ -21,9 +21,26 @@ pub layer LocalAgent(home: leases.Home): Agent needs { std.sys.Fs, std.sys.Net, 
     }
 }
 
-priv fn start_bundled(home: leases.Home) needs { std.sys.Fs, std.sys.Net, std.sys.Process } fails { std.sys.IoError, NotFound, leases.Trouble } {
+pub fn bundled_program() -> str needs { std.sys.Process } fails { std.sys.IoError, NotFound } {
     let contents = std.path.parent(std.path.parent(std.sys.Process.self_path()?)?)?
-    let program = std.path.join(contents, "Helpers/warden")
+    std.path.join(contents, "Helpers/warden")
+}
+
+/// Lets Chrome start `program`, which is `warden`, so that Warden's extension opens while the app is open.
+/// `chrome_folder` is where Chrome keeps its profiles. Without one there is no Chrome to tell.
+pub fn register_with_chrome(chrome_folder: str, program: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(chrome_folder)? { return }
+    let folder = std.path.join(chrome_folder, "NativeMessagingHosts")
+    let file = std.path.join(folder, leases.BROWSER_HOST_FILE)
+    let wanted = leases.browser_host(program)
+    let current: Option<str> = try std.sys.Fs.read_text(file)
+    if current is .Some(text) && text == wanted { return }
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(wanted))?
+}
+
+priv fn start_bundled(home: leases.Home) needs { std.sys.Fs, std.sys.Net, std.sys.Process } fails { std.sys.IoError, NotFound, leases.Trouble } {
+    let program = bundled_program()?
     let is_running = provide { std.sys.Unix.Live } { leases.is_agent_running(home) }
     if !is_running && std.sys.Fs.exists(program)? { leases.launch_agent(home, program)? }
 }
@@ -41,11 +58,14 @@ priv fn is_same_account(status: leases.AgentStatus, saved: session.SavedAccount)
 
 /// What changed about agents since the last call, or nothing. Call it every second or two, and after each effect:
 /// the first call after an unlock also starts the agent and unlocks it.
-pub fn Client.agents_changed(mut client: Client, now: i64) -> Option<screens.HostMsg> needs { Agent } {
+pub fn Client.agents_changed(mut client: Client, now: i64) -> Option<screens.HostMsg> needs { Agent, KeyStore } {
     if client.open is .None { return .None }
     if client.handover != .Settled { client.hand_over(now) }
     let overview = client.overview()
-    if overview is .Some(current) { client.extend_agent(current.status, now) }
+    if overview is .Some(current) {
+        if current.status.used_at is .Some(at) && at.to_i64() > client.used_at && at.to_i64() <= now { client.mark_used(at.to_i64()) }
+        client.extend_agent(current.status, now)
+    }
     if overview == client.shown_overview { return .None }
     client.shown_overview = overview.clone()
     .Some(.AgentsChanged(if overview is .Some(current) { access_in(current) } else { screens.AgentAccess {} }))
@@ -74,12 +94,12 @@ priv fn Client.hand_over(mut client: Client, now: i64) needs { Agent } {
                 client.handover = .Due
                 return
             }
-            client.unlock_agent(key, now, now + UNLOCKED_SECONDS)
+            client.unlock_agent(key, now)
         }
         .Err(leases.Trouble { problem: .NotSignedIn, .. }) => {
             let account = open.live.account.clone()
             account.sync = EMPTY_SYNC.clone()
-            let _ = try Agent.ask(.UseAccount { account: account.to_text(), key: key.clone(), seconds: leases.UNLOCKED_SECONDS })
+            let _ = try Agent.ask(.UseAccount { account: account.to_text(), key: key.clone() })
             client.agent_until = now + UNLOCKED_SECONDS
         }
         .Err(leases.Trouble { problem: .NoAgent, .. }) => client.handover = .WaitingForAgent
@@ -87,9 +107,9 @@ priv fn Client.hand_over(mut client: Client, now: i64) needs { Agent } {
     }
 }
 
-priv fn Client.unlock_agent(mut client: Client, key: str, now: i64, until: i64) needs { Agent } {
-    let _ = try Agent.ask(.Unlock { proof: .UserKey { base64: key.clone() }, seconds: (until - now).to_u64() })
-    client.agent_until = until
+priv fn Client.unlock_agent(mut client: Client, key: str, now: i64) needs { Agent } {
+    let _ = try Agent.ask(.Unlock { proof: .UserKey { base64: key.clone() }, seconds: .None })
+    client.agent_until = now + UNLOCKED_SECONDS
 }
 
 /// Keeps the agent open as long as the app. An agent that was locked or given less time from a terminal is left alone.
@@ -100,7 +120,7 @@ priv fn Client.extend_agent(mut client: Client, status: leases.AgentStatus, now:
     if was_shortened || client.open_until < client.agent_until + DEADLINE_STEP_SECONDS { return }
     let key = encoded_key(open.live.user_key)
     defer std.text.zeroize(mut key)
-    client.unlock_agent(key, now, client.open_until)
+    client.unlock_agent(key, now)
 }
 
 priv const CLOCK_SLACK_SECONDS: i64 = 60
@@ -136,7 +156,7 @@ fn Client.approve(mut client: Client, request_id: str, proof: screens.Proof, now
 }
 
 /// The screens take a request away before the agent has answered, so what the agent holds is always sent back.
-fn Client.tell_agent(mut client: Client, request: leases.Request, now: i64) -> Answer needs { Agent } {
+fn Client.tell_agent(mut client: Client, request: leases.Request, now: i64) -> Answer needs { Agent, KeyStore } {
     let _ = try Agent.ask(request)
     client.shown_overview = .None
     match client.agents_changed(now) {
@@ -145,7 +165,7 @@ fn Client.tell_agent(mut client: Client, request: leases.Request, now: i64) -> A
     }
 }
 
-priv fn Client.with_agents(mut client: Client, move reply: screens.HostMsg, now: i64) -> Answer needs { Agent } {
+priv fn Client.with_agents(mut client: Client, move reply: screens.HostMsg, now: i64) -> Answer needs { Agent, KeyStore } {
     let replies: Vec<screens.HostMsg> = [move reply]
     client.shown_overview = .None
     if client.agents_changed(now) is .Some(changed) { replies.push(changed) }

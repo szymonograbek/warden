@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { Session } from './account.ts';
 import puppeteer, { type Browser, type Extension, type Frame, type Page, type WebWorker } from 'puppeteer-core';
@@ -16,17 +16,26 @@ export async function waitFor<Value>(what: string, look: () => Promise<Value | n
 export type Theme = 'light' | 'dark';
 export type OverlayName = 'menu' | 'save' | 'passkey';
 
+/** Lets this profile start `warden`, as the Mac app does for the person's own Chrome. */
+function registerWithChrome(profile: string, program: string, id: string): void {
+  mkdirSync(`${profile}/NativeMessagingHosts`, { recursive: true });
+  const host = { name: 'com.ograbek.warden', description: 'test', path: program, type: 'stdio', allowed_origins: [`chrome-extension://${id}/`] };
+  writeFileSync(`${profile}/NativeMessagingHosts/com.ograbek.warden.json`, JSON.stringify(host));
+}
+
 export class TestBrowser {
   readonly browser: Browser;
   readonly extension: Extension;
 
-  private constructor(browser: Browser, extension: Extension) {
+  readonly profile: string;
+
+  private constructor(browser: Browser, extension: Extension, profile: string) {
+    this.profile = profile;
     this.browser = browser;
     this.extension = extension;
   }
 
-  static async open(chrome: string, extensionPath: string): Promise<TestBrowser> {
-    const profile = mkdtempSync(`${tmpdir()}/warden-ext-`);
+  static async open(chrome: string, extensionPath: string, profile = mkdtempSync(`${tmpdir()}/warden-ext-`)): Promise<TestBrowser> {
     console.log(`Chrome's profile for this run is ${profile}`);
     const browser = await puppeteer.launch({
       executablePath: chrome,
@@ -36,7 +45,11 @@ export class TestBrowser {
       defaultViewport: null,
       args: ['--no-sandbox', '--ignore-certificate-errors', '--host-resolver-rules=MAP *.test 127.0.0.1, MAP *.example.com 127.0.0.1', '--window-size=1000,740'],
     });
-    return new TestBrowser(browser, await browser.installExtension(extensionPath));
+    return new TestBrowser(browser, await browser.installExtension(extensionPath), profile);
+  }
+
+  connectToWarden(program: string): void {
+    registerWithChrome(this.profile, program, this.extension.id);
   }
 
   close(): Promise<void> {

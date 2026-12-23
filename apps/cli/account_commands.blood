@@ -29,8 +29,8 @@ pub fn read_text_file(path: str) -> str needs { std.sys.Fs } fails { leases.Trou
     std.sys.Fs.read_text(path) catch { _ => fail leases.trouble(.Other, "$path cannot be read as text.") }
 }
 
-pub fn unlock(home: leases.Home, seconds: u64) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
-    if seconds > leases.UNLOCKED_SECONDS { fail leases.trouble(.Other, "Warden stays unlocked for 48h at most.") }
+pub fn unlock(home: leases.Home, seconds: Option<u64>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
+    if (seconds ?? 0) > leases.UNLOCKED_SECONDS { fail leases.trouble(.Other, "Warden stays unlocked for 48h at most.") }
     if !(std.sys.Fs.exists(home.account_file()) ?? false) { fail leases.trouble(.NotSignedIn, NOT_SIGNED_IN) }
     let password = type_master_password()?
     let request = leases.Request.Unlock { proof: .Password { text: password.clone() }, seconds }
@@ -42,7 +42,7 @@ pub fn unlock(home: leases.Home, seconds: u64) needs { std.sys.Stdio, std.sys.Tt
 pub fn current_status(home: leases.Home) -> leases.AgentStatus needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { leases.Trouble } {
     if leases.is_agent_running(home) && leases.ask(home, .Status)? is .Status { status } { return status }
     let .Some(account) = saved_account(home)? else { fail leases.trouble(.NotSignedIn, NOT_SIGNED_IN) }
-    leases.AgentStatus { server: account.server, email: account.email, locks_at: .None, items: 0, unreadable: 0, waiting_leases: 0, active_leases: 0, is_outdated: false }
+    leases.AgentStatus { server: account.server, email: account.email, locks_at: .None, used_at: .None, items: 0, unreadable: 0, waiting_leases: 0, active_leases: 0, is_outdated: false }
 }
 
 pub fn unlocked_text(status: leases.AgentStatus, now: u64) -> str {

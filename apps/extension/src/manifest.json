@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Warden",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr48aCqgGAj6XweHN1UFX/c249JT7J7oHBEFWC8JcdzOBNd0u1K5IM+oFFVlZ2oEc/ehxRXf/Zvjh7ZIoB7MqHowis0H1ZXkgYUQLnmXwt1ctDlxNE4E+vcWV8ZCRGlOgLUNp51l6TKCiTrj3sEXAsx+QBPFzj7ltnQ2/VK8EhMeR8QjRxdAKQclFr/YPvtyaIX5TtKKq2eXTxsrf+iyxcJNgJJxFscRGrb2DRYXSMxub5dH57c7lavYkv3bFuh9JJB3mlHXWWWtBPuD35VxDUh0wL7j5ZQZlkdwmlyEdNI5NBTIJV2viT9CZBsvr0YbdqwCIHR2lI7X1oQJ51aUE2wIDAQAB",
   "description": "Fills logins, one-time codes and passkeys from your own Vaultwarden vault.",
   "minimum_chrome_version": "127",
   "icons": { "16": "icons/unlocked-16.png", "32": "icons/unlocked-32.png", "48": "icons/unlocked-48.png", "128": "icons/unlocked-128.png" },
@@ -12,7 +13,7 @@
   },
   "commands": { "_execute_action": { "suggested_key": { "default": "Ctrl+Shift+X", "mac": "Command+Shift+X" } } },
   "background": { "service_worker": "worker.js", "type": "module" },
-  "permissions": ["alarms", "clipboardRead", "clipboardWrite", "offscreen", "storage", "unlimitedStorage"],
+  "permissions": ["alarms", "clipboardRead", "clipboardWrite", "nativeMessaging", "offscreen", "storage", "unlimitedStorage"],
   "host_permissions": ["https://*/*", "http://*/*"],
   "content_scripts": [
     { "matches": ["https://*/*", "http://*/*"], "js": ["page.js"], "run_at": "document_start", "all_frames": true, "world": "MAIN" },

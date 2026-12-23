@@ -24,6 +24,7 @@ priv fn run_command(mut state: State, request: str, now_ms: u64) -> str needs { 
         "unlock" => unlock(mut state, json)?
         "unlock_with_key" => unlock_with_key(mut state, json)?
         "key" => key(state)?
+        "browser_link" => "{\"link\":\"${session.browser_link(unlocked(state)?.user_key())}\"}"
         "lock" => {
             lock(mut state)
             done()

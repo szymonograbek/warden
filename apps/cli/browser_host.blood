@@ -1,0 +1,38 @@
+/// Chrome starts `warden` with the extension's address, writes one message and reads one reply.
+/// Each is JSON after its length in four bytes, in the byte order of the machine.
+namespace warden
+
+priv const LONGEST_BROWSER_MESSAGE: u64 = 4096
+
+pub fn is_started_by_browser(arguments: [str]) -> bool { arguments.len() > 0 && arguments[0].starts_with("chrome-extension://") }
+
+@derive(Eq, std.Json)
+priv struct BrowserQuestion {
+    link: str
+}
+
+pub fn answer_browser(home: leases.Home, origin: str) -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net } {
+    let .Some(question) = browser_question() else { return 1 }
+    if origin != leases.EXTENSION_ORIGIN { return 1 }
+    let reply = try leases.ask(home, .OpenBrowser { link: question.link })
+    let text = match reply {
+        .Ok(.UserKey { base64url }) => "{\"key\":\"$base64url\"}"
+        _ => "{}"
+    }
+    defer std.text.zeroize(mut text)
+    let message = std.bytes.Bytes.new()
+    defer message.zeroize()
+    message.push_u32_le(text.len().to_u32())
+    message.push_str(text)
+    if (try std.sys.Stdio.write_out(message)).is_ok() { 0 } else { 1 }
+}
+
+priv fn browser_question() -> Option<BrowserQuestion> needs { std.sys.Stdio } {
+    try {
+        let received = std.bytes.Bytes.new()
+        while received.len() < 4 || received.len() < 4 + std.bytes.load_u32_le(received, 0).to_u64() {
+            if received.len() > LONGEST_BROWSER_MESSAGE || std.sys.Stdio.read_in(mut received)? == 0 { return .None }
+        }
+        .Some(std.json.decode<BrowserQuestion>(std.text.from_utf8_slice(received.view_of()[4..])?)?)
+    } catch { _ => .None }
+}

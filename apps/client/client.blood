@@ -10,6 +10,7 @@ pub struct Client {
     priv refused_edit: Option<Edit>
     priv handover: Handover
     priv shown_overview: Option<leases.Overview>
+    pub used_at: i64
     priv open_until: i64
     priv agent_until: i64
 }
@@ -41,7 +42,7 @@ pub fn Client.start(folder: str, platform: session.Platform, device_name: str) -
     let saved = (try read_account(account_file)).ok()
     let id = if saved is .Some(account) { account.device_id.clone() } else { std.Uuid.v4()?.text() }
     let device = session.Device { platform, name: device_name.clone(), id }
-    Client { device, account_file, saved, open: .None, second_step: .Authenticator, refused_edit: .None, handover: .Settled, shown_overview: .None, open_until: 0, agent_until: 0 }
+    Client { device, account_file, saved, open: .None, second_step: .Authenticator, refused_edit: .None, handover: .Settled, shown_overview: .None, used_at: 0, open_until: 0, agent_until: 0 }
 }
 
 /// A missing or damaged file means the person signs in again.
@@ -79,7 +80,9 @@ priv fn Client.open_with(mut client: Client, saved: session.SavedAccount, kept: 
         session.UnlockError.WrongPassword | session.UnlockError.Unusable => return .None
     }
     let opened = client.opened(move live, .None, true)
-    if client.open is .None { .None } else { .Some(opened) }
+    if client.open is .None { return .None }
+    client.used_at = kept.until - UNLOCKED_SECONDS
+    .Some(opened)
 }
 
 priv const UNLOCKED_SECONDS: i64 = leases.UNLOCKED_SECONDS.to_i64()
@@ -87,9 +90,14 @@ priv const UNLOCKED_SECONDS: i64 = leases.UNLOCKED_SECONDS.to_i64()
 /// Deadlines move in steps, because each move writes to the Keychain and asks the agent to open the vault again.
 priv const DEADLINE_STEP_SECONDS: i64 = 60 * 60
 
-/// Call it after each effect. An open vault then stays open until two days after `used_at`, also across a restart.
-pub fn Client.stay_open(mut client: Client, used_at: i64) needs { KeyStore } {
-    let until = used_at + UNLOCKED_SECONDS
+/// An open vault stays open until two days after the time given here, also across a restart.
+pub fn Client.mark_used(mut client: Client, at: i64) needs { KeyStore } {
+    client.used_at = at
+    client.keep_open()
+}
+
+priv fn Client.keep_open(mut client: Client) needs { KeyStore } {
+    let until = client.used_at + UNLOCKED_SECONDS
     let .Some(open) = client.open else { return }
     if std.num.max(until, client.open_until) - std.num.min(until, client.open_until) < DEADLINE_STEP_SECONDS { return }
     let kept = OpenKey { key: open.live.user_key.to_encoded(), until }
@@ -105,6 +113,13 @@ pub fn Client.address_for(client: Client, effect: screens.Effect) -> str {
 
 /// `now` is in Unix seconds. Effects that belong to the window, such as copying, are answered with nothing.
 pub fn Client.perform(mut client: Client, effect: screens.Effect, now: i64) -> Answer needs { session.Server, KeyStore, Agent, std.sys.Fs, std.sys.Random } {
+    let performed = client.carry_out(effect, now)
+    if effect is .SignIn { .. } | .Unlock { .. } | .UnlockWithBiometrics { client.used_at = now }
+    client.keep_open()
+    performed
+}
+
+priv fn Client.carry_out(mut client: Client, effect: screens.Effect, now: i64) -> Answer needs { session.Server, KeyStore, Agent, std.sys.Fs, std.sys.Random } {
     match effect {
         .SignIn { account, password, two_factor_code } => client.sign_in(account, password, two_factor_code, now)
         .Unlock { password } => client.unlock(password)

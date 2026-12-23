@@ -60,8 +60,6 @@ priv fn draw_columns(mut v: ui.View<Msg>, m: Session, environment: Environment, 
 
 priv fn draw_edge(mut v: ui.View<Msg>, key: str, s: Skin) { v.rect(key, ui.Box { w: px(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(s.border) }) }) }
 
-/// One pane fills the window. Between two, both are drawn side by side in a row that reaches past the window's right
-/// edge by what is still to come, and the row's end holds the second one.
 priv fn draw_panes(mut v: ui.View<Msg>, m: Session, environment: Environment, p: Page) {
     let width = v.width()
     let at = v.spring("pane", m.shown_pane().position(), ui.motion.GLIDE)
@@ -97,8 +95,6 @@ priv fn Session.takes_shortcuts(m: Session) -> bool { m.editor is .None && m.ove
 
 pub fn sidebar_grip() -> ui.Id { id_of(["root", "sidebar-grip", "place", "hold"]) }
 
-/// Lies over the sidebar's edge, so it is easier to take hold of than the line itself. While it is dragged it covers
-/// the window, so nothing else answers to the pointer.
 priv fn draw_grip(mut v: ui.View<Msg>, sidebar: f32, is_dragged: bool, window: f32, s: Skin) {
     let left = sidebar - GRIP_REACH
     v.stack("sidebar-grip", ui.Box { h: .Fill }) { mut v =>

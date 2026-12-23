@@ -1,0 +1,10 @@
+namespace session
+
+/// What a browser extension shows the vault's agent to be let in. Only something that once held the user key can make
+/// it, and it doesn't give the key away, so the extension may keep it on disk.
+pub fn browser_link(user_key: bitwarden.SymmetricKey) -> str {
+    let encoded = user_key.to_encoded()
+    defer std.mem.volatile_zero_slice(mut encoded)
+    let link = std.crypto.hkdf_sha256_extract("warden browser link", encoded)
+    std.enc.base64_str(link, .UrlNoPad)
+}

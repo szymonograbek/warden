@@ -1,0 +1,21 @@
+namespace leases
+
+pub const EXTENSION_ORIGIN: str = "chrome-extension://ekcglcoenbjkdpfgpojgbejagnelkmba/"
+pub const BROWSER_HOST_FILE: str = "com.ograbek.warden.json"
+
+/// The file that lets Chrome start `program` for Warden's extension.
+/// https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging
+pub fn browser_host(program: str) -> str {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("name", "com.ograbek.warden")
+    writer.field_str("description", "Opens Warden's extension while the Warden app is open")
+    writer.field_str("path", program)
+    writer.field_str("type", "stdio")
+    writer.key("allowed_origins")
+    writer.begin_array()
+    writer.str(EXTENSION_ORIGIN)
+    writer.end_array()
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}

@@ -11,7 +11,6 @@ pub struct App {
     unanswered: u64 = 0
     priv sync_wanted: bool = false
     priv sync_due_at: i64 = 0
-    /// When the person last did anything here. Two unused days lock the vault.
     used_at: i64
     priv greeted: bool = false
 }
@@ -30,6 +29,8 @@ pub struct Done {
     pub biometrics: screens.Biometrics
     /// Whether this answers a job. News about agents comes unasked.
     pub was_asked: bool = true
+    /// The last use this thread knows of, which includes agents and Chrome.
+    pub used_at: i64 = 0
 }
 
 pub enum Act {
@@ -90,6 +91,7 @@ priv fn App.ask(mut app: App, effect: screens.Effect) -> Act {
 /// the screen shows, so it is dropped and asked for again once every change is stored.
 pub fn App.hear(mut app: App, move done: Done) -> Vec<Act> {
     if done.was_asked { app.unanswered -= 1 }
+    if done.used_at <= app.model.now { app.used_at = std.num.max(app.used_at, done.used_at) }
     let acts: Vec<Act> = []
     if app.model.environment.biometrics != done.biometrics {
         let environment = screens.Environment { biometrics: done.biometrics, ..app.model.environment }
@@ -129,7 +131,6 @@ priv fn App.sync(mut app: App) -> Act {
     app.ask(.Sync)
 }
 
-/// After the clock was set back, the two days count from the new time.
 pub fn App.tick(mut app: App, now: i64) -> Vec<Act> {
     let acts = app.send(.Host(.Clock(now)))
     app.used_at = std.num.min(app.used_at, now)
@@ -157,7 +158,6 @@ pub fn App.offer_biometrics(mut app: App) -> Vec<Act> {
     app.send(.Gate(.UseBiometrics))
 }
 
-/// The person came to the app, which counts as using it unless it was already due to lock.
 pub fn App.became_active(mut app: App, now: i64) -> Vec<Act> {
     if !app.was_abandoned(now) { app.used_at = now }
     app.sync_due_at = now

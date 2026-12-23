@@ -1,5 +1,8 @@
 import { Bridge, CommandFailed } from '../bridge.ts';
 import type { Commands } from '../commands.ts';
+import { keyFromApp } from './app.ts';
+
+const HOUR_MS = 60 * 60_000;
 
 const core = fetch(chrome.runtime.getURL('warden.wasm')).then(async (file) => WebAssembly.compile(await file.arrayBuffer()));
 
@@ -19,6 +22,7 @@ async function openBridge(): Promise<Bridge> {
 export class Vault {
   #bridge: Bridge;
   readonly #changed: () => Promise<void>;
+  #opening: Promise<void> | undefined;
 
   private constructor(bridge: Bridge, changed: () => Promise<void>) {
     this.#bridge = bridge;
@@ -33,7 +37,10 @@ export class Vault {
     try {
       await vault.#bridge.run({ do: 'load', account });
       const { key } = await chrome.storage.session.get<{ key?: string }>('key');
-      if (key) await vault.#bridge.run({ do: 'unlock_with_key', key });
+      if (key) {
+        await vault.#bridge.run({ do: 'unlock_with_key', key });
+        await vault.#keepLink();
+      }
     } catch (problem) {
       if (!(problem instanceof CommandFailed)) throw problem;
     }
@@ -59,13 +66,53 @@ export class Vault {
     await this.#opened();
   }
 
+  /** Opens a locked vault while the Warden app on this computer is open, unless the person wants to type the password. */
+  openWithApp(): Promise<void> {
+    this.#opening ??= this.#openWithApp().finally(() => {
+      this.#opening = undefined;
+    });
+    return this.#opening;
+  }
+
+  async #openWithApp(): Promise<void> {
+    if (await this.isUnlocked()) return;
+    const { link, asksForPassword } = await chrome.storage.local.get<{ link?: string; asksForPassword?: boolean }>(['link', 'asksForPassword']);
+    if (!link || asksForPassword) return;
+    const key = await keyFromApp(link);
+    if (!key) return;
+    try {
+      await this.run({ do: 'unlock_with_key', key });
+    } catch (problem) {
+      if (problem instanceof CommandFailed) return;
+      throw problem;
+    }
+    await chrome.storage.session.set({ toldAppAt: Date.now() });
+    await this.#opened();
+  }
+
+  /** Using Chrome keeps the app open too. Once an hour is enough for its two days. */
+  async tellAppOfUse(): Promise<void> {
+    const { toldAppAt = 0 } = await chrome.storage.session.get<{ toldAppAt?: number }>('toldAppAt');
+    const { link } = await chrome.storage.local.get<{ link?: string }>('link');
+    if (!link || !(await this.isUnlocked()) || Math.abs(Date.now() - toldAppAt) < HOUR_MS) return;
+    await chrome.storage.session.set({ toldAppAt: Date.now() });
+    await keyFromApp(link);
+  }
+
+  async #keepLink(): Promise<void> {
+    await chrome.storage.local.set({ link: (await this.run({ do: 'browser_link' })).link });
+  }
+
   async #opened(): Promise<void> {
     await chrome.storage.session.set({ key: (await this.run({ do: 'key' })).key });
+    await chrome.storage.local.set({ asksForPassword: false });
+    await this.#keepLink();
     await this.#changed();
   }
 
-  async lock(): Promise<void> {
+  async lock({ asksForPassword }: { asksForPassword: boolean }): Promise<void> {
     await this.run({ do: 'lock' });
+    await chrome.storage.local.set({ asksForPassword });
     const { copied } = await chrome.storage.session.get<{ copied?: string }>('copied');
     await chrome.storage.session.clear();
     if (copied) await chrome.storage.session.set({ copied });
@@ -75,8 +122,8 @@ export class Vault {
   async signOut(): Promise<void> {
     await this.run({ do: 'lock' });
     this.#bridge = await openBridge();
-    await chrome.storage.local.remove('account');
-    await this.lock();
+    await chrome.storage.local.remove(['account', 'link']);
+    await this.lock({ asksForPassword: true });
   }
 
   /** Keeps working with the copy it has when the server cannot be reached. */

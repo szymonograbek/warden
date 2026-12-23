@@ -41,11 +41,16 @@ pub fn warden_main() {
     provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, apple.NativeSys, NativeMac } { run() }
 }
 
-fn seconds_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
-
 /// Settings for tests, which a release build ignores.
 priv fn debug_setting(name: str) -> Option<str> needs { apple.NativeSys, std.sys.Env } {
     if apple.NativeSys.is_debug() { std.sys.Env.var(name) } else { .None }
+}
+
+/// A test build leaves the Chrome of the person at this Mac alone.
+priv fn chrome_folder() -> str needs { apple.NativeSys, std.sys.Env } fails { NotFound } {
+    if apple.NativeSys.is_debug() { return std.sys.Env.var("WARDEN_CHROME_FOLDER") ?? fail NotFound {} }
+    let .Some(home) = std.sys.Env.var("HOME") else { fail NotFound {} }
+    std.path.join(home, "Library/Application Support/Google/Chrome")
 }
 
 priv layer HttpNetwork: apple.Network needs { http.Client } {
@@ -76,8 +81,9 @@ priv fn environment() -> screens.Environment needs { apple.NativeSys, NativeMac,
 priv fn run() needs { std.sys.Host, std.tasks.Tasks, ui.WindowHost, apple.NativeSys, NativeMac } {
     let folder = debug_setting("WARDEN_FOLDER") ?? apple.folder()
     let certificate = debug_setting("WARDEN_CA_FILE")
-    let desk = Desk { app: apple.App.start(environment(), seconds_now()), share_screen: debug_setting("WARDEN_SHARE_SCREEN") is .Some(_) }
+    let desk = Desk { app: apple.App.start(environment(), apple.seconds_now()), share_screen: debug_setting("WARDEN_SHARE_SCREEN") is .Some(_) }
     let agent_home = leases.Home.find() ?? leases.Home { directory: "" }
+    let _: Option<()> = try { client.register_with_chrome(chrome_folder()?, client.bundled_program()?)? }
     let (jobs, done, screen_end) = apple.connect()
     scope {
         let vault = fork { keep_vault(jobs, done, folder, certificate, agent_home) }
@@ -156,14 +162,14 @@ priv fn show(mut desk: Desk, end: apple.ScreenEnd) needs { std.sys.Clock, ui.Win
             runner.invalidate_all()
             runner.wake_now()
         }
-        if desk.quit_by is .Some(by) && (desk.app.is_settled() || seconds_now() >= by) { runner.request_quit() }
+        if desk.quit_by is .Some(by) && (desk.app.is_settled() || apple.seconds_now() >= by) { runner.request_quit() }
     }
 }
 
 fn Desk.act(mut d: Desk, move acts: Vec<apple.Act>) { for act in move acts { d.acts.push(move act) } }
 
 priv fn Desk.hear(mut d: Desk, move msg: screens.Msg) needs { std.sys.Clock } {
-    if msg is .Host(.Clock(_)) { d.act(d.app.tick(seconds_now())) } else { d.act(d.app.send(move msg)) }
+    if msg is .Host(.Clock(_)) { d.act(d.app.tick(apple.seconds_now())) } else { d.act(d.app.send(move msg)) }
 }
 
 /// The panel's content is opaque, so of the glass only the round corners show.

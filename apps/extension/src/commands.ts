@@ -19,6 +19,7 @@ export type Commands = {
   unlock: [{ password: string }, Done];
   unlock_with_key: [{ key: string }, Done];
   key: [object, { key: string }];
+  browser_link: [object, { link: string }];
   lock: [object, Done];
   sync: [object, Done];
   logins: [Place, { logins: LoginSummary[] }];

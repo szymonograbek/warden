@@ -8,3 +8,9 @@ test "a message survives framing in any pieces, and an oversized one is refused 
     assert std.json.decode<Request>(std.text.from_utf8(received)?)? == Request.AwaitLease { lease: "1", seconds: 5 }
     assert (try framed_message(framed[..4], 5)) is .Err(FrameTooLong {})
 }
+
+test "the status of an agent from an earlier version still reads" {
+    let old = "{\"server\":\"https://vault.example.com\",\"email\":\"ada@example.com\",\"locks_at\":5,\"items\":1,\"unreadable\":0,\"waiting_leases\":0,\"active_leases\":0,\"is_outdated\":true}"
+    let status = std.json.decode<AgentStatus>(old)?
+    assert status.is_outdated && status.used_at.is_none()
+}

@@ -4,7 +4,7 @@ import { TestAccount } from './account.ts';
 import { TestBrowser, clickIn, placeOf, waitFor, type Theme } from './browser.ts';
 import { startSite } from './site.ts';
 
-const { CHROME = '', TEST_TLS = '', EVIDENCE = `${import.meta.dir}/../../../build/evidence`, ONLY = '', SERVER = '', LOG = 'run', EXTENSION = `${import.meta.dir}/../../../build/extension` } = process.env;
+const { WARDEN = '', CHROME = '', TEST_TLS = '', EVIDENCE = `${import.meta.dir}/../../../build/evidence`, ONLY = '', SERVER = '', LOG = 'run', EXTENSION = `${import.meta.dir}/../../../build/extension` } = process.env;
 const EMAIL = 'warden-test@example.com';
 const PASSWORD = 'correct horse battery staple 42';
 /** The account already holds a login with a one-time code for example.com. It is only read. */
@@ -30,7 +30,7 @@ await account.add({ name: 'Ext guarded', username: 'guarded@shop.example', passw
 const AWKWARD = ['Ext 🦊', 'Ext تسجيل الدخول إلى المتجر', `Ext ${'very long name '.repeat(12)}`, 'Ext 日本語のログイン', 'Ext five', 'Ext six', 'Ext seven', 'Ext eight'];
 for (const [index, name] of AWKWARD.entries()) await account.add({ name, username: index === 4 ? '' : `${'long.username.'.repeat(index * 2)}${index}@shop.example`, password: 'x', address: 'https://ext-many.test' });
 
-const tester = await TestBrowser.open(CHROME, EXTENSION);
+let tester = await TestBrowser.open(CHROME, EXTENSION);
 let failures = 0;
 let isSignedIn = true;
 
@@ -68,6 +68,13 @@ async function enterMasterPassword(popup: Page): Promise<void> {
   await popup.type('input[type=password]', PASSWORD);
   await popup.keyboard.press('Enter');
 }
+
+const enterPasswordInPopup = (): Promise<string | void> => visit('/login', async (page) => {
+  const popup = await tester.popup(page);
+  if (await popup.$('input[type=password]')) await enterMasterPassword(popup);
+  await popup.waitForSelector('[aria-label="Lock Warden"]');
+  await popup.close();
+});
 
 async function rowOf(menu: Frame, text: string): Promise<string> {
   const found = await menu.$$eval('.row', (rows, wanted) => rows.findIndex((row) => row.textContent.includes(wanted)), text);
@@ -540,6 +547,56 @@ await step('locks after two unused days, and using it starts them again', () => 
   await unusedFor(twoDays);
   await waitFor('the key to be gone', async () => !(await isUnlocked()));
 }));
+
+if (WARDEN) {
+  tester.connectToWarden(WARDEN);
+  const menuText = (): Promise<string | void> => visit('/login', async (page) => {
+    await page.click('input[name=email]');
+    const menu = await tester.overlay(page, 'menu');
+    await Bun.sleep(300);
+    return menu.$eval('main', (main) => main.textContent);
+  });
+  const restartChrome = async (): Promise<void> => {
+    await tester.close();
+    tester = await TestBrowser.open(CHROME, EXTENSION, tester.profile);
+  };
+  await step('after a restart of Chrome, an open Warden opens it without a password', async () => {
+    if (ONLY) await enterPasswordInPopup();
+    await restartChrome();
+    const text = await menuText();
+    check('the menu lists the login', Boolean(text?.includes('Ext shop')), text);
+    await visit('/login', async (page) => {
+      await pick(page, 'input[name=email]', 'Ext shop');
+      await waitFor('the fill', async () => (await values(page))[1] === 'first-secret');
+      await shoot(page, 'opened-by-the-app-light');
+    });
+  });
+  await step('a page load alone does not open it', async () => {
+    await restartChrome();
+    await visit('/login', () => Bun.sleep(1000));
+    const isOpen = await (await tester.worker()).evaluate(async () => 'key' in (await chrome.storage.session.get('key')));
+    check('it stays locked until the person acts', !isOpen);
+  });
+  await step('locked by hand, it waits for the password', async () => {
+    await visit('/login', async (page) => {
+      const popup = await tester.popup(page);
+      await popup.waitForSelector('[aria-label="Lock Warden"]');
+      await popup.click('[aria-label="Lock Warden"]');
+      await popup.waitForSelector('input[type=password]');
+      await popup.close();
+    });
+    await restartChrome();
+    const text = await menuText();
+    check('the menu asks to unlock', Boolean(text?.startsWith('Unlock Warden')), text);
+    await enterPasswordInPopup();
+  });
+  await step('once Warden is locked, a restarted Chrome asks for the password', async () => {
+    await Bun.$`${WARDEN} lock`.quiet();
+    await restartChrome();
+    const text = await menuText();
+    check('the menu asks to unlock', Boolean(text?.startsWith('Unlock Warden')), text);
+  });
+}
 
 await tester.close();
 site.close();

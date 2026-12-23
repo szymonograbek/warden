@@ -83,7 +83,7 @@ export const popupHandlers = (vault: Vault, fill: PopupFill): Handlers<PopupRequ
     return null;
   },
   lock: async () => {
-    await vault.lock();
+    await vault.lock({ asksForPassword: true });
     return null;
   },
   sign_out: async () => {

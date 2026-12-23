@@ -20,6 +20,7 @@ priv struct Wire {
     connection: u64
     socket: std.os.Fd
     kind: WireKind
+    peer: Option<i32>
     requester: Requester
     received: std.bytes.Bytes
     to_send: std.bytes.Bytes
@@ -153,11 +154,13 @@ priv fn accept_from(listener: std.os.Fd, kind: WireKind, mut wires: Vec<Wire>, m
             std.sys.Poll.register_fd(mut poller, socket.borrow(), std.sys.Token { raw: next_connection }, std.sys.Interest.of(.Readable))?
             wires.len_linear() < MAX_CONNECTIONS
         } catch { std.sys.IoError { .. } => false }
-        let requester = describe_process(peer_process(socket))
+        let peer = peer_process(socket)
+        let requester = describe_process(peer)
         wires.push_linear(Wire {
             connection: next_connection
             socket: move socket
             kind: kind.clone()
+            peer
             requester
             received: std.bytes.Bytes.new()
             to_send: std.bytes.Bytes.new()
@@ -206,7 +209,7 @@ priv fn Wire.write(mut wire: Wire) needs { std.sys.Net } {
     wire.sent = 0
 }
 
-priv fn answer_next(mut agent: Agent, mut wire: Wire, now: u64) needs { std.sys.Random } {
+priv fn answer_next(mut agent: Agent, mut wire: Wire, now: u64) needs { std.sys.Random, std.sys.Fs, std.sys.Process, DarwinProcesses } {
     while !wire.is_waiting_for_answer && !wire.is_finished {
         let is_asked = match wire.kind {
             .Client => ask_from_client(mut agent, mut wire, now)
@@ -219,7 +222,7 @@ priv fn answer_next(mut agent: Agent, mut wire: Wire, now: u64) needs { std.sys.
 
 priv fn new_lease_id() -> str needs { std.sys.Random } fails { std.os.Errno } { std.enc.hex_str(std.sys.Random.bytes(8)?) }
 
-priv fn ask_from_client(mut agent: Agent, mut wire: Wire, now: u64) -> bool needs { std.sys.Random } {
+priv fn ask_from_client(mut agent: Agent, mut wire: Wire, now: u64) -> bool needs { std.sys.Random, std.sys.Fs, std.sys.Process, DarwinProcesses } {
     let message = leases.framed_message(wire.received, leases.MAX_REQUEST_BYTES) catch { leases.FrameTooLong {} => {
         wire.is_finished = true
         return false
@@ -233,7 +236,9 @@ priv fn ask_from_client(mut agent: Agent, mut wire: Wire, now: u64) -> bool need
     let .Ok(request) = decoded else { return false }
     let .Ok(lease_id) = (try new_lease_id()) else { return false }
     wire.is_finished = false
-    agent.ask(Question { connection: wire.connection, requester: wire.requester.clone(), request }, now, lease_id)
+    let requester = wire.requester.clone()
+    requester.is_chrome = request is .OpenBrowser { .. } && is_started_by_chrome(wire.peer)
+    agent.ask(Question { connection: wire.connection, requester, request }, now, lease_id)
     true
 }
 

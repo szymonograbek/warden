@@ -4,7 +4,7 @@ pub const VERSION: str = "0.1.0"
 
 /// Use a Vaultwarden vault from the command line, and lend single items to agents.
 @derive(cli.Command)
-@cli.Command(after_help: "Start with `warden login SERVER EMAIL`. A background agent then keeps the vault unlocked for 2 days. The master password is always typed at the terminal.")
+@cli.Command(after_help: "Start with `warden login SERVER EMAIL`. A background agent then keeps the vault unlocked until it goes unused for 2 days. The master password is always typed at the terminal.")
 pub enum Words {
     /// Sign in to a Vaultwarden server and unlock the vault
     Login {
@@ -17,8 +17,8 @@ pub enum Words {
     }
     /// Unlock the vault, also without a connection
     Unlock {
-        @cli.Command(value_name: "DURATION", default: "48h", help: "Lock again after this time, at most 48h", long: "for")
-        for_: Duration,
+        @cli.Command(value_name: "DURATION", help: "Lock again after this time, at most 48h. Without it, after 48 hours without use", long: "for")
+        for_: Option<Duration>,
     }
     /// Lock the vault and end every lease
     Lock
@@ -239,7 +239,7 @@ priv fn print_ssh_setup(home: leases.Home) needs { std.sys.Stdio } fails { lease
 priv fn obey(home: leases.Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, pty.PtySys, std.os.Libc, SystemCalls, DarwinProcesses } fails { leases.Trouble } {
     match words {
         .Login { server, email, ca_file } => login(home, server, email, ca_file)?
-        .Unlock { for_ } => unlock(home, for_.seconds)?
+        .Unlock { for_ } => unlock(home, if for_ is .Some(limit) { .Some(limit.seconds) } else { .None })?
         .Lock => {
             let _ = leases.ask(home, .Lock)?
             say("Locked. Every lease has ended.")
@@ -315,6 +315,8 @@ priv fn obey_lease(home: leases.Home, action: LeaseWords) -> u8 needs { std.sys.
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, pty.PtySys, SystemCalls, DarwinProcesses } {
         if (try forbid_core_dumps()).is_err() { say("warden: this computer did not let Warden turn off core dumps.") }
+        let arguments = std.os.args()
+        if is_started_by_browser(arguments) { return if (try leases.Home.find()) is .Ok(home) { answer_browser(home, arguments[0]) } else { 1 } }
         cli.run_as<Words>("warden", VERSION) { words =>
             try { obey(leases.Home.find()?, words)? } catch { problem => {
                 say("warden: ${problem.message}")
