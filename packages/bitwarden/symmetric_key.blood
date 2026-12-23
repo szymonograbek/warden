@@ -1,0 +1,135 @@
+namespace bitwarden
+
+@derive(Copy, Eq)
+pub enum Aead {
+    Aes256Gcm
+    Xaes256Gcm
+    XChaCha20Poly1305
+}
+
+pub enum SymmetricKey {
+    /// An AES-256 key followed by an HMAC-SHA-256 key, 64 bytes.
+    CbcHmac(Vec<u8>)
+    Cose(CoseKey)
+}
+
+pub struct CoseKey {
+    pub algorithm: Aead
+    pub id: Vec<u8>
+    pub secret: Vec<u8>
+}
+
+priv const COSE_A256GCM: i64 = 3
+priv const COSE_XCHACHA20_POLY1305: i64 = -70000
+priv const COSE_XAES_256_GCM: i64 = -70010
+
+priv const KEY_TYPE: i64 = 1
+priv const KEY_ID: i64 = 2
+priv const KEY_ALGORITHM: i64 = 3
+priv const KEY_OPERATIONS: i64 = 4
+priv const KEY_SECRET: i64 = -1
+priv const SYMMETRIC: i64 = 4
+priv const DECRYPT_OPERATION: i64 = 4
+
+priv const PADDED_KEY: u64 = 65
+
+priv fn aead_from_cose(id: i64) -> Aead fails { Error } {
+    if id == COSE_A256GCM { return .Aes256Gcm }
+    if id == COSE_XCHACHA20_POLY1305 { return .XChaCha20Poly1305 }
+    if id == COSE_XAES_256_GCM { return .Xaes256Gcm }
+    fail .Unsupported
+}
+
+priv fn cose_from_aead(algorithm: Aead) -> i64 {
+    match algorithm {
+        .Aes256Gcm => COSE_A256GCM
+        .XChaCha20Poly1305 => COSE_XCHACHA20_POLY1305
+        .Xaes256Gcm => COSE_XAES_256_GCM
+    }
+}
+
+priv fn map_entry(map: cbor.Value, label: i64) -> Option<cbor.Value> {
+    if map is .Map(entries) {
+        for entry in entries {
+            if entry.key.as_i64() is .Some(found) && found == label { return .Some(entry.value.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn integer_at(map: cbor.Value, label: i64) -> Option<i64> {
+    if map_entry(map, label) is .Some(value) { value.as_i64() } else { .None }
+}
+
+priv fn bytes_at(map: cbor.Value, label: i64) -> Option<Vec<u8>> {
+    if map_entry(map, label) is .Some(.Bytes(bytes)) { .Some(bytes.clone()) } else { .None }
+}
+
+/// Removes Bitwarden's padding, whose every byte is the padding length.
+priv fn unpad(padded: [u8]) -> Vec<u8> fails { Error } {
+    if padded.len == 0 { fail .Unsupported }
+    let count = padded[padded.len - 1].to_u64()
+    if count == 0 || count > padded.len { fail .Unsupported }
+    padded[0..padded.len - count].to_vec()
+}
+
+priv fn pad_to(data: [u8], minimum: u64) -> Vec<u8> requires minimum <= 255 {
+    let count = if data.len < minimum { minimum - data.len } else { 1 }
+    let out = data.to_vec()
+    for _ in 0..count { out.push(count.to_u8()) }
+    out
+}
+
+priv fn key_from_cose(encoded: [u8]) -> SymmetricKey fails { Error } {
+    let map = try { cbor.decode(encoded)? } catch { _ => fail .Unsupported }
+    if !(integer_at(map, KEY_TYPE) is .Some(4)) { fail .Unsupported }
+    let .Some(algorithm) = integer_at(map, KEY_ALGORITHM) else { fail .Unsupported }
+    let .Some(id) = bytes_at(map, KEY_ID) else { fail .Unsupported }
+    let .Some(secret) = bytes_at(map, KEY_SECRET) else { fail .Unsupported }
+    if secret.len() != 32 { fail .Unsupported }
+    .Cose(CoseKey { algorithm: aead_from_cose(algorithm)?, id, secret })
+}
+
+priv fn encode_cose_key(key: CoseKey) -> Vec<u8> {
+    let encoder = cbor.Encoder.new()
+    encoder.map(5)
+    encoder.i64(KEY_TYPE)
+    encoder.i64(SYMMETRIC)
+    encoder.i64(KEY_ID)
+    encoder.bytes(key.id)
+    encoder.i64(KEY_ALGORITHM)
+    encoder.i64(cose_from_aead(key.algorithm))
+    encoder.i64(KEY_OPERATIONS)
+    encoder.array(1)
+    encoder.i64(DECRYPT_OPERATION)
+    encoder.i64(KEY_SECRET)
+    encoder.bytes(key.secret)
+    cbor.Encoder.finish(move encoder)
+}
+
+/// Reads the bytes Bitwarden wraps under a master key or another CBC-HMAC key.
+/// COSE keys are padded past 64 bytes, so the length tells the two kinds apart.
+pub fn SymmetricKey.from_encoded(encoded: [u8]) -> SymmetricKey fails { Error } {
+    if encoded.len == cipher.CBC_HMAC_KEY { return .CbcHmac(encoded.to_vec()) }
+    if encoded.len < cipher.CBC_HMAC_KEY { fail .Unsupported }
+    key_from_cose(unpad(encoded)?)?
+}
+
+pub fn SymmetricKey.to_encoded(key: SymmetricKey) -> Vec<u8> {
+    match key {
+        .CbcHmac(secret) => secret.clone()
+        .Cose(cose) => pad_to(encode_cose_key(cose), PADDED_KEY)
+    }
+}
+
+pub fn SymmetricKey.wipe(move key: SymmetricKey) {
+    let secret = match move key {
+        .CbcHmac(secret) => secret
+        .Cose(CoseKey { secret, .. }) => secret
+    }
+    std.mem.volatile_zero_slice(mut secret)
+}
+
+pub fn SymmetricKey.generate_cbc_hmac() -> SymmetricKey needs { std.sys.Random } fails { std.os.Errno } {
+    .CbcHmac(std.sys.Random.bytes(cipher.CBC_HMAC_KEY)?)
+}

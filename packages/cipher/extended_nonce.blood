@@ -25,13 +25,11 @@ priv fn xaes_subkey(key: [u8], nonce: [u8]) -> [u8; 32] {
     derived
 }
 
-pub fn xaes_256_gcm_seal(key: [u8], nonce: [u8], aad: [u8], plaintext: [u8]) -> Vec<u8> fails { std.crypto.AeadError }
-    requires key.len == 32 && nonce.len == EXTENDED_NONCE {
+pub fn xaes_256_gcm_seal(key: [u8], nonce: [u8], aad: [u8], plaintext: [u8]) -> Vec<u8>
+    requires key.len == 32 && nonce.len == EXTENDED_NONCE && plaintext.len <= std.crypto.AES_GCM_MAX_LEN {
     let subkey = xaes_subkey(key, nonce)
     defer std.mem.volatile_zero(mut subkey)
-    let out = std.bytes.Bytes.new()
-    std.crypto.aes_gcm_seal(subkey, nonce[12..24], aad, plaintext, mut out)?
-    std.bytes.Bytes.into_vec(move out)
+    aes_256_gcm_seal(subkey, nonce[12..24], aad, plaintext)
 }
 
 pub fn xaes_256_gcm_open(key: [u8], nonce: [u8], aad: [u8], sealed: [u8]) -> Vec<u8> fails { Rejected }
@@ -40,6 +38,13 @@ pub fn xaes_256_gcm_open(key: [u8], nonce: [u8], aad: [u8], sealed: [u8]) -> Vec
     let subkey = xaes_subkey(key, nonce)
     defer std.mem.volatile_zero(mut subkey)
     aes_256_gcm_open(subkey, nonce[12..24], aad, sealed)?
+}
+
+pub fn aes_256_gcm_seal(key: [u8], nonce: [u8], aad: [u8], plaintext: [u8]) -> Vec<u8>
+    requires key.len == 32 && nonce.len == 12 && plaintext.len <= std.crypto.AES_GCM_MAX_LEN {
+    let out = std.bytes.Bytes.new()
+    try { std.crypto.aes_gcm_seal(key, nonce, aad, plaintext, mut out)? } catch { _ => assert false }
+    std.bytes.Bytes.into_vec(move out)
 }
 
 pub fn aes_256_gcm_open(key: [u8], nonce: [u8], aad: [u8], sealed: [u8]) -> Vec<u8> fails { Rejected }
@@ -95,12 +100,12 @@ priv fn xchacha_inner_nonce(nonce: [u8]) -> [u8; 12] {
     inner
 }
 
-pub fn xchacha20_poly1305_seal(key: [u8], nonce: [u8], aad: [u8], plaintext: [u8]) -> Vec<u8> fails { std.crypto.AeadSealError }
-    requires key.len == 32 && nonce.len == EXTENDED_NONCE {
+pub fn xchacha20_poly1305_seal(key: [u8], nonce: [u8], aad: [u8], plaintext: [u8]) -> Vec<u8>
+    requires key.len == 32 && nonce.len == EXTENDED_NONCE && plaintext.len <= std.crypto.CHACHA20_POLY1305_MAX_LEN {
     let subkey = hchacha20(key, nonce)
     defer std.mem.volatile_zero(mut subkey)
     let out = std.bytes.Bytes.new()
-    std.crypto.chacha20_poly1305_seal(subkey, xchacha_inner_nonce(nonce), aad, plaintext, mut out)?
+    try { std.crypto.chacha20_poly1305_seal(subkey, xchacha_inner_nonce(nonce), aad, plaintext, mut out)? } catch { _ => assert false }
     std.bytes.Bytes.into_vec(move out)
 }
 

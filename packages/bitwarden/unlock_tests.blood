@@ -1,0 +1,53 @@
+namespace bitwarden
+
+priv const PASSWORD: str = "correct horse battery staple 42"
+priv const EMAIL: str = "warden-test@example.com"
+priv const WRAPPED_USER_KEY: str = "2.v3mwSkwvwQ2CbEHxeztvcg==|4H9fjkQ2HpMPRu8hgCBqGHc77qTlry50zqTCR9FqG5Je6wGo2D8cnHqOV9q4KG4uc+qOEOPeeqaY8hSxR0cVAL5H9LwUhLRGfc7SiLHS1lk=|wNsus1NcZ9LTNKdccHgEyDwH6YNe8ZiMapzWbHrPe94="
+priv const WRAPPED_PRIVATE_KEY: str = "7.g1gdowE6AAEReQMZARwEUBz3bTgHdWc63mCN5Y9iY5mhBVgYSzrkguvCoprvXBhO2orS0/dKGW4yGIWQWQTR6uJthSlOKwzkRU+dqIVQwK1l5DM6a2hW1Q9t5KihOoGYB2dOhf4JjsjW5/khq3dhZxswsS4Jniz8SZnvopaN8PoEXqhH8DWvbPrQVNclNl1CuP67986/+7p9ONMERUynRrVm3pmTMs3Td5Q+jOrGVK0JC6rWrtAsHYemfGx8pxOR1rwR1owdQjLT9iCcH7ZaWZI4Vw2BVfvGIFq1XIhrvp41A0Zftbbu5p461Q2RV8JL09XXmq7VStJCzSRsuuDvANbDp9L+HhpLqQmOlLKeQwREUIdvtPqljgH2IwQWCXcj8sLz8vuTWVyVyyjaD7xFZjEo+PxyWRo/CZtN7qIwqwq5ISvTnEjlfZ2MZE3fzOYENZr718gg8Y0O6NyvmTD/YtQ6p3o+SHwi0vclgJHySOiBAvuiIqRbZfMRHNQ2DjuiWylzBGpaMvqPDrJre1m144QdyDz2E80hY/NcjAKD9E1guNgo7/11KvRPxLaoxlRFqTueJrY6leoEf9YIwSD3EcsPRyV+hwq+AdgqWx5o4RdEp24geda8P6BGuu/n0pO4mvd1Lo3gWvDfdNJigg5QOCwgHaqJnuvp33zp2zD2PCMVePkHEyadgKM7C9Yil9NXlZEWX+YCkzAMmQeD2v70s0TjvHv9oDI0i8m8ygHgxZonSFDfVgh/JkwELEw6Dkq4gHi9Own3uDrne7NUFz+eD/J3BW6KvhmBRj9vs41dOk/LTe+wXonpkxvOiLg3SNxx5Zz6sLsoC2KhVzgTJEaOCpgf2PrZv9jgwmDgRwqVZxvppmQcxD4vMQ0keESNlQP3qdgmL1tSUtPH8Jk1yfUuYxHElLDKao19LTnMByynkZJ2cFu+768Sv9L5Pahy7opLACVKhetUehi4148M/AhoMiwfNU1H2+nyFhrRYi56Z1dY1PFz2/E79mVSo2xSPZ+XAAPRJvQBhJI86ztmQAxXH1nzMdrmNUn/eq7a2Psjwpq2GdL+DXLc2XnTmzZ3M1Sn/wfFGK2frj/1E0Bl0dSHM7goUPvT9atPTwlfBftfS6ZUXuIrhLrAvVzTKbRBylzP9h/rI8D9R2uXXasQ4vZI9zdl+4p109naJDRQ2q8FDu+4ihDCczUBRlK5p576Ih/+bBxeEQv6Q82KfJff6MBpx1rIQvADU4dHbta+0Yy0ND5dELK9Pa+c9MKz0ZEy3O8gGMwd08Gr3GOIoI4Eo3vxNSWyMEs4xsyIZDyYBLjQDJI76E8ORJhhBQ+iBnJJK0MKcxOsirNSHtM2HPQVtIwx5k5Obk/W4WuXRzGFIXhrpSI5MiJkT7rSmsQawSl+T5pUQbakhLBCOaBbEG2N1mce2tM9L4ult5v9ZenYIumRKtOvQNRlyiX4maoNZblHveEORBeUtttXwyd++pUzNccihxZLHmTO1B94ElFrPfIBfDdALybfoQzWOuXM1BnBSGkywMOPGsKd6EzjYvC5BbdtnwJlIUwjQ5Ypxl1glYYqzWexYHPZPVAoG0vcbkAfll74g7oE2Mu3RBa/+2ysXqEg4rstafxDZLEXbwSfCHrwsTsjjHxDx80w390MqPCLAOzoKw9dYl/Bt4YZtDlxtJiLv/wQuqCziEiqpDRza2+gqaK4Yy5ayySwxMV/ArBKx3pR"
+
+test "an account made by the web vault 2026.11.5 logs in and unlocks" {
+    let master = MasterKey.derive(PASSWORD, "Warden-Test@Example.com ", .Pbkdf2(600000))?
+    assert master.login_hash(PASSWORD) == "EqmkJC1IFutTplZf+5WYeF+/tZ38aCoPY4WJc527CRw="
+    let user_key = master.open_user_key(WRAPPED_USER_KEY)?
+    assert user_key is .Cose(CoseKey { algorithm: .Xaes256Gcm, .. })
+    assert user_key.open_private_key(WRAPPED_PRIVATE_KEY)?.modulus.len() == 256
+}
+
+test "a wrong master password is reported as the wrong key" {
+    let master = MasterKey.derive("wrong password", EMAIL, .Pbkdf2(5000))?
+    assert (try master.open_user_key(WRAPPED_USER_KEY)) is .Err(.WrongKey)
+}
+
+test "settings that are too weak or too expensive are refused" {
+    assert (try MasterKey.derive(PASSWORD, EMAIL, .Pbkdf2(1))).is_err()
+    assert (try MasterKey.derive(PASSWORD, EMAIL, .Argon2id { iterations: 3, memory_mib: 1_000_000, parallelism: 4 })).is_err()
+}
+
+priv fn every_kind_of_key() -> Vec<SymmetricKey> needs { std.sys.Random } fails { std.os.Errno } {
+    let keys: Vec<SymmetricKey> = [SymmetricKey.generate_cbc_hmac()?]
+    for algorithm in [Aead.Aes256Gcm, .Xaes256Gcm, .XChaCha20Poly1305] {
+        keys.push(.Cose(CoseKey { algorithm, id: std.sys.Random.bytes(16)?, secret: std.sys.Random.bytes(32)? }))
+    }
+    keys
+}
+
+test "text and keys sealed by any kind of key open again" {
+    provide { std.sys.Random.Live } {
+        for key in every_kind_of_key()? {
+            for text in ["", "zażółć gęślą jaźń", "exactly thirty-two bytes of text"] {
+                assert key.open_text(key.seal_text(text)?)? == text
+            }
+            for inner in every_kind_of_key()? {
+                let opened = key.unwrap_key(key.wrap_key(inner)?)?
+                assert opened.to_encoded() == inner.to_encoded()
+            }
+        }
+    }
+}
+
+test "a wrapped key cannot be read as text" {
+    provide { std.sys.Random.Live } {
+        let key = SymmetricKey.Cose(CoseKey { algorithm: .XChaCha20Poly1305, id: std.sys.Random.bytes(16)?, secret: std.sys.Random.bytes(32)? })
+        assert (try key.open_text(key.wrap_key(SymmetricKey.generate_cbc_hmac()?)?)) is .Err(.Unsupported)
+    }
+}

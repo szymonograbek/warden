@@ -1,0 +1,155 @@
+namespace bitwarden
+
+/// What an encrypted COSE message says it holds. Reading one kind where another is expected is refused.
+@derive(Eq)
+priv enum Holds {
+    PaddedText
+    PaddedCbor
+    LegacyKey
+    CoseKey
+    Pkcs8
+}
+
+priv const HEADER_ALGORITHM: i64 = 1
+priv const HEADER_CONTENT_TYPE: i64 = 3
+priv const HEADER_KEY_ID: i64 = 4
+priv const HEADER_NONCE: i64 = 5
+priv const HEADER_OBJECT_NAMESPACE: i64 = -80002
+priv const HEADER_CONTENT_NAMESPACE: i64 = -80001
+
+priv const DATA_ENVELOPE: i64 = 2
+priv const VAULT_ITEM: i64 = 1
+
+priv const CONTENT_COSE_KEY: i64 = 101
+priv const CONTENT_PKCS8: i64 = 284
+priv const TEXT_PADDED: str = "application/x.bitwarden.utf8-padded"
+priv const CBOR_PADDED: str = "application/x.bitwarden.cbor-padded"
+priv const LEGACY_KEY: str = "application/x.bitwarden.legacy-key"
+
+priv const TEXT_PADDING_BLOCK: u64 = 32
+priv const CBOR_PADDING: u64 = 64
+
+priv fn holds_from_header(header: cbor.Value) -> Holds fails { Error } {
+    match map_entry(header, HEADER_CONTENT_TYPE) {
+        .Some(.Text(name)) if name == TEXT_PADDED => .PaddedText
+        .Some(.Text(name)) if name == CBOR_PADDED => .PaddedCbor
+        .Some(.Text(name)) if name == LEGACY_KEY => .LegacyKey
+        .Some(.Unsigned(101)) => .CoseKey
+        .Some(.Unsigned(284)) => .Pkcs8
+        _ => fail .Unsupported
+    }
+}
+
+priv fn push_content_type(mut encoder: cbor.Encoder, holds: Holds) {
+    match holds {
+        .PaddedText => encoder.text(TEXT_PADDED)
+        .PaddedCbor => encoder.text(CBOR_PADDED)
+        .LegacyKey => encoder.text(LEGACY_KEY)
+        .CoseKey => encoder.i64(CONTENT_COSE_KEY)
+        .Pkcs8 => encoder.i64(CONTENT_PKCS8)
+    }
+}
+
+priv fn authenticated_header(protected: [u8]) -> Vec<u8> {
+    let encoder = cbor.Encoder.new()
+    encoder.array(3)
+    encoder.text("Encrypt0")
+    encoder.bytes(protected)
+    encoder.bytes("")
+    cbor.Encoder.finish(move encoder)
+}
+
+priv struct Opened {
+    holds: Holds
+    plaintext: Vec<u8>
+}
+
+priv fn refuse_other_namespace(header: cbor.Value) fails { Error } {
+    if integer_at(header, HEADER_OBJECT_NAMESPACE) is .Some(found) && found != DATA_ENVELOPE { fail .Unsupported }
+    if integer_at(header, HEADER_CONTENT_NAMESPACE) is .Some(found) && found != VAULT_ITEM { fail .Unsupported }
+}
+
+priv fn open_with(key: CoseKey, nonce: [u8], aad: [u8], ciphertext: [u8]) -> Vec<u8> fails { Error } {
+    try {
+        match key.algorithm {
+            .Aes256Gcm => cipher.aes_256_gcm_open(key.secret, nonce, aad, ciphertext)?
+            .Xaes256Gcm => cipher.xaes_256_gcm_open(key.secret, nonce, aad, ciphertext)?
+            .XChaCha20Poly1305 => cipher.xchacha20_poly1305_open(key.secret, nonce, aad, ciphertext)?
+        }
+    } catch { _ => fail .WrongKey }
+}
+
+priv fn cose_open(key: CoseKey, message: [u8]) -> Opened fails { Error } {
+    let decoded = try { cbor.decode(message)? } catch { _ => fail .Unsupported }
+    let parts = match decoded {
+        .Tag { tag: 16, value } => value.get()
+        _ => decoded.clone()
+    }
+    let .Array(items) = parts else { fail .Unsupported }
+    if items.len() != 3 { fail .Unsupported }
+    let .Bytes(protected) = items[0] else { fail .Unsupported }
+    let .Bytes(ciphertext) = items[2] else { fail .Unsupported }
+    let header = try { cbor.decode(protected)? } catch { _ => fail .Unsupported }
+    let .Some(algorithm) = integer_at(header, HEADER_ALGORITHM) else { fail .Unsupported }
+    if aead_from_cose(algorithm)? != key.algorithm { fail .WrongKey }
+    if !(bytes_at(header, HEADER_KEY_ID) is .Some(id) && id == key.id) { fail .WrongKey }
+    let holds = holds_from_header(header)?
+    if holds == .PaddedCbor { refuse_other_namespace(header)? }
+    let .Some(nonce) = bytes_at(items[1], HEADER_NONCE) else { fail .Unsupported }
+    let plaintext = open_with(key, nonce, authenticated_header(protected), ciphertext)?
+    match holds {
+        .PaddedText | .PaddedCbor => Opened { holds, plaintext: unpad(plaintext)? }
+        .LegacyKey | .CoseKey | .Pkcs8 => Opened { holds, plaintext }
+    }
+}
+
+priv fn padded_for(holds: Holds, plaintext: [u8]) -> Vec<u8> {
+    match holds {
+        .PaddedText => pad_to_block(plaintext)
+        .PaddedCbor => pad_to(plaintext, CBOR_PADDING)
+        .LegacyKey | .CoseKey | .Pkcs8 => plaintext.to_vec()
+    }
+}
+
+priv fn pad_to_block(plaintext: [u8]) -> Vec<u8> {
+    let count = TEXT_PADDING_BLOCK - plaintext.len % TEXT_PADDING_BLOCK
+    let out = plaintext.to_vec()
+    for _ in 0..count { out.push(count.to_u8()) }
+    out
+}
+
+priv fn cose_seal(key: CoseKey, holds: Holds, plaintext: [u8]) -> Vec<u8> needs { std.sys.Random } fails { std.os.Errno } {
+    let is_envelope = holds == .PaddedCbor
+    let header = cbor.Encoder.new()
+    header.map(if is_envelope { 5 } else { 3 })
+    header.i64(HEADER_ALGORITHM)
+    header.i64(cose_from_aead(key.algorithm))
+    header.i64(HEADER_CONTENT_TYPE)
+    push_content_type(mut header, holds)
+    header.i64(HEADER_KEY_ID)
+    header.bytes(key.id)
+    if is_envelope {
+        header.i64(HEADER_OBJECT_NAMESPACE)
+        header.i64(DATA_ENVELOPE)
+        header.i64(HEADER_CONTENT_NAMESPACE)
+        header.i64(VAULT_ITEM)
+    }
+    let protected = cbor.Encoder.finish(move header)
+    let aad = authenticated_header(protected)
+    let padded = padded_for(holds, plaintext)
+    let nonce = std.sys.Random.bytes(if key.algorithm == .Aes256Gcm { 12 } else { cipher.EXTENDED_NONCE })?
+    let ciphertext = match key.algorithm {
+        .Aes256Gcm => cipher.aes_256_gcm_seal(key.secret, nonce, aad, padded)
+        .Xaes256Gcm => cipher.xaes_256_gcm_seal(key.secret, nonce, aad, padded)
+        .XChaCha20Poly1305 => cipher.xchacha20_poly1305_seal(key.secret, nonce, aad, padded)
+    }
+    std.mem.volatile_zero_slice(mut padded)
+    let message = cbor.Encoder.new()
+    message.array(3)
+    message.bytes(protected)
+    message.map(1)
+    message.i64(HEADER_NONCE)
+    message.bytes(nonce)
+    message.bytes(ciphertext)
+    cbor.Encoder.finish(move message)
+}

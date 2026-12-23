@@ -16,8 +16,8 @@ test "xaes-256-gcm matches the C2SP vectors" {
     let key1: [u8; 32] = [1; 32]
     let key3: [u8; 32] = [3; 32]
     let nonce = "ABCDEFGHIJKLMNOPQRSTUVWX"
-    assert xaes_256_gcm_seal(key1, nonce, "", "XAES-256-GCM")? == hex("ce546ef63c9cc60765923609b33a9a1974e96e52daf2fcf7075e2271")
-    assert xaes_256_gcm_seal(key3, nonce, "c2sp.org/XAES-256-GCM", "XAES-256-GCM")? == hex("986ec1832593df5443a179437fd083bf3fdb41abd740a21f71eb769d")
+    assert xaes_256_gcm_seal(key1, nonce, "", "XAES-256-GCM") == hex("ce546ef63c9cc60765923609b33a9a1974e96e52daf2fcf7075e2271")
+    assert xaes_256_gcm_seal(key3, nonce, "c2sp.org/XAES-256-GCM", "XAES-256-GCM") == hex("986ec1832593df5443a179437fd083bf3fdb41abd740a21f71eb769d")
 }
 
 test "hchacha20 matches the draft vector" {
@@ -31,7 +31,7 @@ test "xchacha20-poly1305 matches the draft vector" {
     let nonce = counting(0x40, 24)
     let aad = hex("50515253c0c1c2c3c4c5c6c7")
     let text = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
-    let sealed = xchacha20_poly1305_seal(key, nonce, aad, text)?
+    let sealed = xchacha20_poly1305_seal(key, nonce, aad, text)
     assert sealed[0..16] == hex("bd6d179d3e83d43b9576579493c0e939")
     assert sealed[text.len()..sealed.len()] == hex("c0875924c1c7987947deafd8780acf49")
     assert xchacha20_poly1305_open(key, nonce, aad, sealed)? == bytes(text)
@@ -70,10 +70,10 @@ test "every opener refuses a changed bit" {
     sealed.ciphertext[3] = sealed.ciphertext[3] ^ 1
     assert (try cbc_hmac_open(key, iv, sealed.ciphertext, sealed.tag)).is_err()
     let nonce = counting(1, 24)
-    let gcm = xaes_256_gcm_seal(key[0..32], nonce, "", "attack at dawn")?
+    let gcm = xaes_256_gcm_seal(key[0..32], nonce, "", "attack at dawn")
     gcm[3] = gcm[3] ^ 1
     assert (try xaes_256_gcm_open(key[0..32], nonce, "", gcm)).is_err()
-    let chacha = xchacha20_poly1305_seal(key[0..32], nonce, "", "attack at dawn")?
+    let chacha = xchacha20_poly1305_seal(key[0..32], nonce, "", "attack at dawn")
     assert (try xchacha20_poly1305_open(key[0..32], nonce, "other", chacha)).is_err()
 }
 

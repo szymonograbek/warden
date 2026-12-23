@@ -1,0 +1,9 @@
+namespace bitwarden
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// The key does not open this data, or the data was changed. For the user key this means a wrong master password.
+    WrongKey
+    /// The data does not follow a format this package knows.
+    Unsupported
+}

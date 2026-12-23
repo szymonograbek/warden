@@ -1,0 +1,107 @@
+namespace bitwarden
+
+/// Bitwarden's text form of encrypted data, such as `2.iv|data|mac` or `7.message`.
+@derive(Eq)
+pub enum Encrypted {
+    CbcHmac { iv: Vec<u8>, ciphertext: Vec<u8>, tag: Vec<u8> }
+    Cose(Vec<u8>)
+}
+
+priv fn from_base64(text: str) -> Vec<u8> fails { Error } {
+    try { std.enc.base64_decode_vec(text, .Standard)? } catch { _ => fail .Unsupported }
+}
+
+priv fn to_base64(bytes: [u8]) -> str { std.enc.base64_str(bytes, .Standard) }
+
+pub fn Encrypted.parse(text: str) -> Encrypted fails { Error } {
+    if text.starts_with("7.") { return .Cose(from_base64(text[2..text.len()])?) }
+    if !text.starts_with("2.") { fail .Unsupported }
+    let body = text[2..text.len()].clone()
+    let parts = body.split("|")
+    if parts.len() != 3 { fail .Unsupported }
+    .CbcHmac { iv: from_base64(parts[0])?, ciphertext: from_base64(parts[1])?, tag: from_base64(parts[2])? }
+}
+
+pub fn Encrypted.to_text(encrypted: Encrypted) -> str {
+    match encrypted {
+        .CbcHmac { iv, ciphertext, tag } => "2.${to_base64(iv)}|${to_base64(ciphertext)}|${to_base64(tag)}"
+        .Cose(message) => "7.${to_base64(message)}"
+    }
+}
+
+priv fn open_cbc(secret: [u8], encrypted: Encrypted) -> Vec<u8> fails { Error } {
+    let .CbcHmac { iv, ciphertext, tag } = encrypted else { fail .WrongKey }
+    try { cipher.cbc_hmac_open(secret, iv, ciphertext, tag)? } catch { _ => fail .WrongKey }
+}
+
+priv fn seal_cbc(secret: [u8], plaintext: [u8]) -> Encrypted needs { std.sys.Random } fails { std.os.Errno } {
+    let iv = std.sys.Random.bytes(cipher.AES_BLOCK)?
+    let sealed = cipher.cbc_hmac_seal(secret, iv, plaintext)
+    .CbcHmac { iv, ciphertext: sealed.ciphertext.clone(), tag: sealed.tag.to_vec() }
+}
+
+priv fn open_cose(key: CoseKey, encrypted: Encrypted) -> Opened fails { Error } {
+    let .Cose(message) = encrypted else { fail .WrongKey }
+    cose_open(key, message)?
+}
+
+pub fn SymmetricKey.open_text(key: SymmetricKey, text: str) -> str fails { Error } {
+    let encrypted = Encrypted.parse(text)?
+    let plaintext = match key {
+        .CbcHmac(secret) => open_cbc(secret, encrypted)?
+        .Cose(cose) => {
+            let opened = open_cose(cose, encrypted)?
+            if opened.holds != .PaddedText { fail .Unsupported }
+            opened.plaintext.clone()
+        }
+    }
+    try { std.text.from_utf8_slice(plaintext)? } catch { _ => fail .Unsupported }
+}
+
+pub fn SymmetricKey.seal_text(key: SymmetricKey, text: str) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    match key {
+        .CbcHmac(secret) => seal_cbc(secret, text)?.to_text()
+        .Cose(cose) => Encrypted.Cose(cose_seal(cose, .PaddedText, text)?).to_text()
+    }
+}
+
+pub fn SymmetricKey.unwrap_key(key: SymmetricKey, wrapped: str) -> SymmetricKey fails { Error } {
+    let encrypted = Encrypted.parse(wrapped)?
+    match key {
+        .CbcHmac(secret) => SymmetricKey.from_encoded(open_cbc(secret, encrypted)?)?
+        .Cose(cose) => {
+            let opened = open_cose(cose, encrypted)?
+            match opened.holds {
+                .LegacyKey => SymmetricKey.from_encoded(opened.plaintext)?
+                .CoseKey => key_from_cose(opened.plaintext)?
+                .PaddedText | .PaddedCbor | .Pkcs8 => fail .Unsupported
+            }
+        }
+    }
+}
+
+pub fn SymmetricKey.wrap_key(key: SymmetricKey, inner: SymmetricKey) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    match key {
+        .CbcHmac(secret) => seal_cbc(secret, inner.to_encoded())?.to_text()
+        .Cose(cose) => {
+            let message = match inner {
+                .CbcHmac(secret) => cose_seal(cose, .LegacyKey, secret)?
+                .Cose(contained) => cose_seal(cose, .CoseKey, encode_cose_key(contained))?
+            }
+            Encrypted.Cose(message).to_text()
+        }
+    }
+}
+
+pub fn SymmetricKey.open_private_key(key: SymmetricKey, wrapped: str) -> cipher.RsaPrivateKey fails { Error } {
+    let encrypted = Encrypted.parse(wrapped)?
+    let der = match key {
+        .CbcHmac(secret) => open_cbc(secret, encrypted)?
+        .Cose(cose) => {
+            let opened = open_cose(cose, encrypted)?
+            if opened.holds != .Pkcs8 { fail .Unsupported }
+            opened.plaintext.clone()
+        }
+    }
+    try { cipher.RsaPrivateKey.from_pkcs8(der)? } catch { _ => fail .Unsupported }
+}

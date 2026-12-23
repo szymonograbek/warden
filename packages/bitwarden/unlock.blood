@@ -1,0 +1,60 @@
+namespace bitwarden
+
+@derive(Copy, Eq)
+pub enum Kdf {
+    Pbkdf2 { iterations: u32 }
+    Argon2id { iterations: u32, memory_mib: u32, parallelism: u32 }
+}
+
+priv const MIN_PBKDF2_ITERATIONS: u32 = 5000
+priv const MAX_PBKDF2_ITERATIONS: u32 = 2_000_000
+priv const MAX_ARGON2_ITERATIONS: u32 = 10
+priv const MIN_ARGON2_MEMORY: u32 = 15
+priv const MAX_ARGON2_MEMORY: u32 = 1024
+priv const MAX_ARGON2_LANES: u32 = 16
+
+/// A hostile server chooses these numbers, so weak settings and ones that exhaust memory are refused.
+priv fn Kdf.is_acceptable(kdf: Kdf) -> bool {
+    match kdf {
+        .Pbkdf2(iterations) => iterations >= MIN_PBKDF2_ITERATIONS && iterations <= MAX_PBKDF2_ITERATIONS
+        .Argon2id { iterations, memory_mib, parallelism } =>
+            iterations >= 1 && iterations <= MAX_ARGON2_ITERATIONS
+            && memory_mib >= MIN_ARGON2_MEMORY && memory_mib <= MAX_ARGON2_MEMORY
+            && parallelism >= 1 && parallelism <= MAX_ARGON2_LANES
+    }
+}
+
+pub struct MasterKey {
+    priv secret: Vec<u8>
+}
+
+/// `salt` is the account's email address unless the server names another one.
+pub fn MasterKey.derive(password: str, salt: str, kdf: Kdf) -> MasterKey fails { Error } {
+    if !kdf.is_acceptable() { fail .Unsupported }
+    let normalized = std.text.lower(salt.trim())
+    match kdf {
+        .Pbkdf2(iterations) => MasterKey { secret: cipher.pbkdf2_hmac_sha256(password, normalized, iterations).to_vec() }
+        .Argon2id { iterations, memory_mib, parallelism } => {
+            let hashed = std.crypto.sha256(normalized)
+            let secret = try {
+                std.crypto.argon2id(password, hashed, memory_mib * 1024, iterations, parallelism, 32)?
+            } catch { _ => fail .Unsupported }
+            MasterKey { secret }
+        }
+    }
+}
+
+/// What the server checks at login. It does not reveal the master key.
+pub fn MasterKey.login_hash(key: MasterKey, password: str) -> str {
+    to_base64(cipher.pbkdf2_hmac_sha256(key.secret, password, 1))
+}
+
+pub fn MasterKey.open_user_key(key: MasterKey, wrapped: str) -> SymmetricKey fails { Error } {
+    let stretched = try { std.crypto.hkdf_sha256_expand(key.secret, "enc", 32)? } catch { _ => fail .Unsupported }
+    let mac_half = try { std.crypto.hkdf_sha256_expand(key.secret, "mac", 32)? } catch { _ => fail .Unsupported }
+    stretched.append_copy(mac_half)
+    defer std.mem.volatile_zero_slice(mut stretched)
+    SymmetricKey.from_encoded(open_cbc(stretched, Encrypted.parse(wrapped)?)?)?
+}
+
+pub fn MasterKey.wipe(mut key: MasterKey) { std.mem.volatile_zero_slice(mut key.secret) }
