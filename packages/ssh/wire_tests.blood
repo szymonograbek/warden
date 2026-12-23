@@ -1,0 +1,63 @@
+namespace ssh
+
+test "strings, integers and big numbers read back as written" (seed: u64) {
+    let tape = std.tape.fresh_biased(seed)
+    for _ in 0..200 {
+        let text = std.draw.bytes_biased(mut tape, 40, b"\x00\x80\xff", 50)
+        let number = tape.uint_span(0, 0xffff_ffff).to_u32()
+        let writer = Writer.new()
+        writer.string(text)
+        writer.uint32(number)
+        writer.mpint(text)
+        let reader = Reader.new(Writer.into_vec(move writer))
+        assert reader.string()? == text
+        assert reader.uint32()? == number
+        assert reader.mpint()? == without_leading_zeros(text)
+        assert reader.is_empty()
+    }
+}
+
+fn without_leading_zeros(bytes: [u8]) -> Vec<u8> {
+    for i in 0..bytes.len() {
+        if bytes[i] != 0 { return bytes[i..].to_vec() }
+    }
+    []
+}
+
+test "big numbers use the encodings from RFC 4251" {
+    assert mpint_bytes([]) == [0, 0, 0, 0]
+    assert mpint_bytes([0]) == [0, 0, 0, 0]
+    assert mpint_bytes([0x80]) == [0, 0, 0, 2, 0, 0x80]
+    assert mpint_bytes([0x09, 0xa3, 0x78]) == [0, 0, 0, 3, 0x09, 0xa3, 0x78]
+}
+
+fn mpint_bytes(magnitude: [u8]) -> Vec<u8> {
+    let writer = Writer.new()
+    writer.mpint(magnitude)
+    Writer.into_vec(move writer)
+}
+
+test "negative and padded big numbers are refused" {
+    assert reads_mpint([0, 0, 0, 2, 0, 0x80])
+    assert !reads_mpint([0, 0, 0, 1, 0x80])
+    assert !reads_mpint([0, 0, 0, 1, 0])
+    assert !reads_mpint([0, 0, 0, 2, 0, 0x7f])
+}
+
+fn reads_mpint(bytes: [u8]) -> bool {
+    let reader = Reader.new(bytes)
+    (try reader.mpint()).is_ok()
+}
+
+test "a length beyond the input is refused" {
+    assert reads_string([0, 0, 0, 1, 7])
+    assert !reads_string([])
+    assert !reads_string([0, 0, 0])
+    assert !reads_string([0, 0, 0, 2, 7])
+    assert !reads_string([0xff, 0xff, 0xff, 0xff, 7])
+}
+
+fn reads_string(bytes: [u8]) -> bool {
+    let reader = Reader.new(bytes)
+    (try reader.string()).is_ok()
+}
