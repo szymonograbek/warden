@@ -157,9 +157,14 @@ void warden_keep_frame(const uint8_t *title, size_t length) {
     [window setFrameAutosaveName:@"Main"];
 }
 
-bool warden_is_visible(const uint8_t *title, size_t length) { return window_named(take_text(title, length)).isVisible; }
+static NSString *const SIDEBAR_WIDTH = @"SidebarWidth";
 
-int64_t warden_idle_seconds(void) { return (int64_t)CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType); }
+/// 0 until the person has dragged the sidebar's edge.
+float warden_sidebar_width(void) { return [NSUserDefaults.standardUserDefaults floatForKey:SIDEBAR_WIDTH]; }
+
+void warden_keep_sidebar_width(float width) { [NSUserDefaults.standardUserDefaults setFloat:width forKey:SIDEBAR_WIDTH]; }
+
+bool warden_is_visible(const uint8_t *title, size_t length) { return window_named(take_text(title, length)).isVisible; }
 
 void warden_quit(void) { exit(0); }
 

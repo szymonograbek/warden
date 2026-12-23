@@ -8,6 +8,8 @@ pub enum Msg {
     Agents(AgentMsg)
     Proof(ProofMsg)
     Quick(QuickMsg)
+    DragSidebar(f32)
+    DropSidebar(f32)
 }
 
 pub enum HostMsg {
@@ -173,6 +175,7 @@ pub enum Effect {
     Revoke(str)
     Focus(FocusTarget)
     ShowApp
+    KeepSidebarWidth(f32)
 }
 
 @derive(Copy, Eq)

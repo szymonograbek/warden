@@ -39,6 +39,7 @@ pub enum Act {
     OpenSite(str)
     Focus(screens.FocusTarget)
     ShowApp
+    KeepSidebarWidth(f32)
 }
 
 pub fn App.start(environment: screens.Environment, now: i64) -> App {
@@ -50,8 +51,8 @@ pub fn App.is_open(app: App) -> bool { app.model.stage is .Open(_) }
 pub fn App.is_settled(app: App) -> bool { app.unanswered == 0 }
 
 pub fn App.send(mut app: App, move msg: screens.Msg) -> Vec<Act> {
-    let acts: Vec<Act> = []
     if !(msg is .Host(_)) { app.used_at = app.model.now }
+    let acts: Vec<Act> = []
     let opens_panel = msg is .Quick(.Toggle) && app.model.quick is .None
     for effect in screens.update(mut app.model, move msg) { acts.push(app.act_for(effect)) }
     if opens_panel { append(mut acts, app.offer_biometrics()) }
@@ -65,6 +66,7 @@ fn App.act_for(mut app: App, effect: screens.Effect) -> Act {
         .OpenSite(uri) => .OpenSite(uri.clone())
         .Focus(target) => .Focus(target)
         .ShowApp => .ShowApp
+        .KeepSidebarWidth(width) => .KeepSidebarWidth(width)
         .Lock => {
             app.lock_count += 1
             app.sync_wanted = false
@@ -130,9 +132,9 @@ priv fn App.sync(mut app: App) -> Act {
 /// After the clock was set back, the two days count from the new time.
 pub fn App.tick(mut app: App, now: i64) -> Vec<Act> {
     let acts = app.send(.Host(.Clock(now)))
+    app.used_at = std.num.min(app.used_at, now)
     if app.model.stage is .Open(session) {
         append(mut acts, app.send(.Host(.Codes(client.codes(session.catalog.items, now)))))
-    app.used_at = std.num.min(app.used_at, now)
         if app.was_abandoned(now) {
             append(mut acts, app.lock())
         } else if app.unanswered == 0 && now >= app.sync_due_at { acts.push(app.sync()) }

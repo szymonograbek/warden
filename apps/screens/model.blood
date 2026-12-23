@@ -5,6 +5,7 @@ pub struct Model {
     pub now: i64 = 0
     pub stage: Stage = .Starting
     pub quick: Option<Quick> = .None
+    pub drags_sidebar: bool = false
 }
 
 @derive(Copy)
@@ -14,6 +15,7 @@ pub struct Environment {
     pub biometrics: Biometrics = .Unavailable
     pub insets: ui.Insets = ui.Insets {}
     pub utc_offset_seconds: i64 = 0
+    pub sidebar_width: f32 = 212.0
 }
 
 @derive(Copy, Eq)

@@ -1,9 +1,9 @@
 namespace screens
 
-pub fn draw_agents(mut v: ui.View<Msg>, m: Session, p: Page) {
+pub fn draw_agents(mut v: ui.View<Msg>, m: Session, p: Page, b: ui.Box) {
     let s = p.s
     let a = m.agents.clone()
-    v.col("agents", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(s.ground) }) }) { mut v =>
+    v.col("agents", ui.Box { style: v.style(ui.Style { bg: .Some(s.ground) }), ..b }) { mut v =>
         v.row("actions", ui.Box { h: px(if p.shape == .Wide { 24.0 } else { BAR_HEIGHT }), align: .Center, pad: pad(12.0, 0.0) }) { mut v =>
             if p.shape != .Wide { icon_button(mut v, "places", "Show sidebar", "sidebar.left", s, s.muted, .Browse(.ShowSidebar)) }
         }

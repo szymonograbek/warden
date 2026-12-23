@@ -199,3 +199,87 @@ test "the system-wide shortcut opens Quick Access over an open dialog and an ope
     editing.key(.Hotkey { id: QUICK_HOTKEY })
     assert editing.probe.model.quick is .Some(_)
 }
+
+fn Rig.width_of(r: Rig, pane: str) -> f32 {
+    let .Some(at) = r.scene.rect_of(id_of(["root", "body", pane.clone()])) else { return 0.0 }
+    at.w
+}
+
+fn Rig.drag_edge(mut r: Rig, by: f32) {
+    let .Some(grip) = r.scene.rect_of(sidebar_grip()) else {
+        assert false
+        return
+    }
+    let x = grip.x + 1.0
+    r.input(.Move { x, y: 300.0 })
+    r.input(.Down { x, y: 300.0 })
+    r.input(.Move { x: x + by / 2.0, y: 300.0 })
+    r.input(.Move { x: x + by, y: 300.0 })
+    r.input(.Up { x: x + by, y: 300.0 })
+}
+
+test "dragging the sidebar's edge resizes it between two limits and keeps the last width" {
+    let r = Rig.open(three(), 1400.0)
+    let before = r.width_of("sidebar")
+    r.drag_edge(60.0)
+    assert r.width_of("sidebar") == before + 60.0
+    assert r.probe.effects == [Effect.KeepSidebarWidth(before + 60.0)]
+    r.drag_edge(900.0)
+    assert r.width_of("sidebar") == SIDEBAR_MAX_WIDTH
+    r.drag_edge(-900.0)
+    assert r.width_of("sidebar") == SIDEBAR_MIN_WIDTH
+}
+
+test "a wide sidebar gives way in a smaller window, and the item keeps its room" {
+    let wide = three()
+    wide.environment.sidebar_width = SIDEBAR_MAX_WIDTH
+    let r = Rig.open(move wide, 960.0)
+    assert r.width_of("detail") >= DETAIL_MIN_WIDTH && r.width_of("sidebar") > SIDEBAR_MIN_WIDTH
+}
+
+fn Rig.x_of(r: Rig, pane: str) -> Option<f32> { if r.scene.rect_of(id_of(["root", "body", pane.clone()])) is .Some(at) { .Some(at.x) } else { .None } }
+
+const FRAME_NS: u64 = 16_666_667
+
+test "in a narrow window the sidebar slides in from the left and out again, with nothing between the panes" {
+    let r = Rig.open(three(), 380.0)
+    r.scene.prefer(.Full)
+    r.input(.Tick { now_ns: FRAME_NS })
+    r.send(.Browse(.ShowSidebar))
+    let last: f32 = -380.0
+    let moving: u64 = 0
+    for frame in 2..60 {
+        r.input(.Tick { now_ns: frame * FRAME_NS })
+        let .Some(sidebar) = r.x_of("sidebar") else { continue }
+        assert sidebar >= last && sidebar <= 0.0
+        if r.x_of("list") is .Some(list) {
+            assert std.f32.abs(list - sidebar - 380.0) < 0.01
+            moving += 1
+        }
+        last = sidebar
+    }
+    assert moving > 5 && r.x_of("sidebar") == .Some(0.0) && r.x_of("list") is .None
+    r.send(.Browse(.Show(.All)))
+    for frame in 60..120 { r.input(.Tick { now_ns: frame * FRAME_NS }) }
+    assert r.x_of("list") == .Some(0.0) && r.x_of("sidebar") is .None
+}
+
+test "without motion the sidebar is there at once" {
+    let r = Rig.open(three(), 380.0)
+    r.scene.prefer(.Reduced)
+    r.send(.Browse(.ShowSidebar))
+    assert r.x_of("sidebar") == .Some(0.0) && r.x_of("list") is .None
+}
+
+test "while the sidebar's edge is dragged nothing else answers to the pointer" {
+    let r = Rig.open(three(), 1400.0)
+    let .Some(row) = r.scene.rect_of(row_id(1)) else { fail NotFound {} }
+    let .Some(grip) = r.scene.rect_of(sidebar_grip()) else { fail NotFound {} }
+    let y = row.y + row.h / 2.0
+    r.input(.Down { x: grip.x + 1.0, y })
+    r.input(.Move { x: row.x + 100.0, y })
+    assert r.scene.hovered() == sidebar_grip()
+    r.input(.Up { x: row.x + 100.0, y })
+    r.input(.Move { x: row.x + 120.0, y })
+    assert r.scene.hovered() == row_id(1)
+}

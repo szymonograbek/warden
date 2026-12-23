@@ -186,7 +186,7 @@ priv fn Phone.carry_out(mut phone: Phone) -> Option<screens.FocusTarget> needs {
                 .Paste(slot) => phone.hand.act(phone.hand.app.send(.Host(.Pasted { slot, text: apple.pasteboard() })))
                 .OpenSite(uri) => apple.NativeSys.open_site(uri)
                 .Focus(target) => focus = .Some(target)
-                .ShowApp => {}
+                .ShowApp | .KeepSidebarWidth(_) => {}
             }
         }
         phone.surface.window.invalidate()

@@ -5,6 +5,8 @@ pub shareable extern service NativeMac {
     fn set_menus(standing: u32) = "warden_set_menus"
     fn next_command() -> u32 = "warden_next_command"
     fn keep_frame(title: [u8]) = "warden_keep_frame"
+    fn sidebar_width() -> f32 = "warden_sidebar_width"
+    fn keep_sidebar_width(width: f32) = "warden_keep_sidebar_width"
     fn is_visible(title: [u8]) -> bool = "warden_is_visible"
     fn set_waiting(count: u32) = "warden_set_waiting"
     fn notify(id: [u8], title: [u8], text: [u8]) = "warden_notify"
@@ -66,7 +68,9 @@ priv fn keep_vault(jobs: std.sync.Channel<apple.Job>, done: std.sync.Sink<apple.
 
 priv fn environment() -> screens.Environment needs { apple.NativeSys, NativeMac, std.sys.Clock } {
     let offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { std.sys.IoError { .. } => 0 }
-    screens.Environment { theme: apple.theme(), insets: ui.Insets { top: TITLE_BAR }, utc_offset_seconds: offset }
+    let first = screens.Environment { theme: apple.theme(), insets: ui.Insets { top: TITLE_BAR }, utc_offset_seconds: offset }
+    let kept = NativeMac.sidebar_width()
+    if kept > 0.0 { screens.Environment { sidebar_width: kept, ..first } } else { first }
 }
 
 priv fn run() needs { std.sys.Host, std.tasks.Tasks, ui.WindowHost, apple.NativeSys, NativeMac } {
@@ -145,6 +149,7 @@ priv fn show(mut desk: Desk, end: apple.ScreenEnd) needs { std.sys.Clock, ui.Win
         }
         if desk.app.model.quick is .Some(_) { desk.follow_quick(mut runner) } else { desk.quick_had_key = false }
         for act in std.mem.take(mut desk.acts) { desk.carry_out(act, end, mut runner) }
+        point_at(mut runner)
         NativeMac.set_menus(desk.standing())
         desk.announce_requests()
         if changed || desk.reappearing || desk.focus is .Some(_) {
@@ -178,10 +183,20 @@ priv fn Desk.carry_out(mut d: Desk, act: apple.Act, end: apple.ScreenEnd, mut ru
         .Paste(slot) => d.act(d.app.send(.Host(.Pasted { slot, text: apple.pasteboard() })))
         .OpenSite(uri) => apple.NativeSys.open_site(uri)
         .Focus(target) => d.focus = .Some(target)
+        .KeepSidebarWidth(width) => NativeMac.keep_sidebar_width(width)
         .ShowApp => {
             if NativeMac.is_visible(TITLE) { let _ = runner.with_window(.Main) { mut w => w.set_visible(true) } } else { d.reappearing = true }
         }
     }
+}
+
+priv fn point_at(mut runner: ui.app.Runner<Window, screens.Msg>) needs { ui.WindowHost } {
+    let .Some(slot) = runner.find_slot(.Main) else { return }
+    let .Some(window) = runner.take_slot(slot) else { return }
+    let scene = window.session.scene
+    let resizes = scene.hovered() == screens.sidebar_grip() || scene.pressed() == screens.sidebar_grip()
+    let _ = window.sh.set_cursor(if resizes { .ResizeEW } else { .Default })
+    runner.restore_slot(slot, move window)
 }
 
 /// Tells the person outside the window, without taking the keyboard from what they are doing.

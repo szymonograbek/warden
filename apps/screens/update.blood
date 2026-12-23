@@ -8,6 +8,16 @@ pub fn update(mut m: Model, move msg: Msg) -> Vec<Effect> {
         .Host(h) => m.hear(move h)
         .Gate(g) => m.gate(move g)
         .Quick(q) => m.quick_access(move q)
+        .DragSidebar(width) => {
+            m.environment.sidebar_width = width
+            m.drags_sidebar = true
+            []
+        }
+        .DropSidebar(width) => {
+            m.environment.sidebar_width = width
+            m.drags_sidebar = false
+            [.KeepSidebarWidth(width)]
+        }
         other => m.in_session(move other)
     }
 }

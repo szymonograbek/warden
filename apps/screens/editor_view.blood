@@ -3,7 +3,7 @@ namespace screens
 pub fn draw_editor(mut v: ui.View<Msg>, e: Editor, m: Session, p: Page) {
     let s = p.s
     let kind = kind_of(e.draft.content)
-    let width = std.num.min(m.detail_width(v.width(), p.shape) - 48.0, PAGE_WIDTH)
+    let width = std.num.min(p.detail_width(v.width()) - 48.0, PAGE_WIDTH)
     v.col("form", ui.Box { h: .Fill }) { mut v =>
         v.key(.Enter, ui.Mods { cmd: true }, .Edit(.Save))
         v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Edit(.Save))

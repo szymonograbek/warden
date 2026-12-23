@@ -1,13 +1,21 @@
 namespace screens
 
-const SIDEBAR_WIDTH: f32 = 212.0
 const LIST_WIDTH: f32 = 300.0
+const DETAIL_MIN_WIDTH: f32 = 380.0
+const SIDEBAR_MIN_WIDTH: f32 = 168.0
+const SIDEBAR_MAX_WIDTH: f32 = 360.0
+const GRIP_REACH: f32 = 4.0
+
+fn sidebar_width(wanted: f32, window: f32) -> f32 {
+    let room = window - LIST_WIDTH - DETAIL_MIN_WIDTH - 2.0
+    std.num.max(SIDEBAR_MIN_WIDTH, std.num.min(wanted, std.num.min(room, SIDEBAR_MAX_WIDTH)))
+}
 
 pub fn draw(m: Model, mut v: ui.View<Msg>) {
     let s = skin_for(m.environment)
     let edges = m.environment.insets
     if m.stage is .Open(_) { edges = ui.Insets {} }
-    v.stack("root", ui.Box { h: .Fill, pad: edges, style: v.style(ui.Style { bg: .Some(m.ground(v.width(), s)), color: .Some(s.text) }) }) { mut v =>
+    v.stack("root", ui.Box { h: .Fill, pad: edges, style: v.style(ui.Style { bg: .Some(s.list), color: .Some(s.text) }) }) { mut v =>
         v.key(.Hotkey { id: QUICK_HOTKEY }, ui.Mods {}, .Quick(.Toggle))
         match m.stage {
             .Starting => v.spacer("starting", .Fill, .Fill)
@@ -18,62 +26,119 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn Model.ground(m: Model, width: f32, s: Skin) -> ui.Color {
-    if m.stage is .Open(session) && shape_for(width) == .Narrow {
-        if session.pane == .Sidebar { return s.sidebar }
-        if session.pane == .Detail || session.place == .Agents { return s.ground }
-    }
-    s.list
-}
-
 priv fn draw_session(mut v: ui.View<Msg>, m: Session, model: Model, s: Skin) {
-    let insets = model.environment.insets
+    let environment = model.environment
     let shape = shape_for(v.width())
-    let height = v.height() - insets.top - insets.bottom
-    let page = Page { s, shape, now: model.now, utc_offset_seconds: model.environment.utc_offset_seconds }
-    if shape != .Narrow { draw_top_strip(mut v, m, insets.top, shape, s) }
-    v.row("body", ui.Box { h: .Fill, pad: ui.Insets { top: insets.top } }) { mut v =>
-        if m.editor is .None && m.overlay is .None { bind_shortcuts(mut v) }
-        if shape == .Wide || m.pane == .Sidebar {
-            draw_sidebar(mut v, m, s, model.now, ui.Box { h: .Fill, w: match shape {
-                .Wide => px(SIDEBAR_WIDTH)
-                .Medium => px(LIST_WIDTH)
-                .Narrow => .Fill
-            } })
-            if shape != .Narrow { v.rect("edge", ui.Box { w: px(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(s.border) }) }) }
-        }
-        if m.place == .Agents {
-            if shape != .Narrow || m.pane != .Sidebar { draw_agents(mut v, m, page) }
-            return
-        }
-        if shape == .Wide || (shape == .Medium && m.pane != .Sidebar) || m.pane == .List {
-            draw_list(mut v, m, s, model.environment.input, shape, height, ui.Box { h: .Fill, w: if shape == .Narrow { .Fill } else { px(LIST_WIDTH) } })
-            if shape != .Narrow { v.rect("list-edge", ui.Box { w: px(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(s.border) }) }) }
-        }
-        if shape != .Narrow || m.pane == .Detail { draw_detail(mut v, m, page) }
-    }
-    draw_overlay(mut v, m, model.environment.biometrics, s)
+    let page = Page { s, shape, now: model.now, utc_offset_seconds: environment.utc_offset_seconds, sidebar: sidebar_width(environment.sidebar_width, v.width()) }
+    if shape == .Narrow { draw_panes(mut v, m, environment, page) } else { draw_columns(mut v, m, environment, page) }
+    if shape == .Wide { draw_grip(mut v, page.sidebar, model.drags_sidebar, v.width(), s) }
+    draw_overlay(mut v, m, environment.biometrics, s)
     if m.toast is .Some(toast) { draw_toast(mut v, toast, s) }
 }
 
-priv fn draw_top_strip(mut v: ui.View<Msg>, m: Session, height: f32, shape: Shape, s: Skin) {
+priv fn draw_columns(mut v: ui.View<Msg>, m: Session, environment: Environment, p: Page) {
+    let top = environment.insets.top
+    let is_wide = p.shape == .Wide
+    let shows_sidebar = is_wide || m.pane == .Sidebar
+    draw_top_strip(mut v, m, top, p)
+    v.row("body", ui.Box { h: .Fill, pad: ui.Insets { top } }) { mut v =>
+        if m.takes_shortcuts() { bind_shortcuts(mut v) }
+        if shows_sidebar {
+            draw_sidebar(mut v, m, p.s, p.now, ui.Box { h: .Fill, w: px(if is_wide { p.sidebar } else { LIST_WIDTH }) })
+            draw_edge(mut v, "edge", p.s)
+        }
+        if m.place == .Agents { draw_agents(mut v, m, p, ui.Box { h: .Fill }) }
+        else {
+            if is_wide || !shows_sidebar {
+                draw_list(mut v, m, p.s, environment.input, p.shape, v.height() - top - environment.insets.bottom, ui.Box { h: .Fill, w: px(LIST_WIDTH) })
+                draw_edge(mut v, "list-edge", p.s)
+            }
+            draw_detail(mut v, m, p, ui.Box { h: .Fill })
+        }
+    }
+}
+
+priv fn draw_edge(mut v: ui.View<Msg>, key: str, s: Skin) { v.rect(key, ui.Box { w: px(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(s.border) }) }) }
+
+/// One pane fills the window. Between two, both are drawn side by side in a row that reaches past the window's right
+/// edge by what is still to come, and the row's end holds the second one.
+priv fn draw_panes(mut v: ui.View<Msg>, m: Session, environment: Environment, p: Page) {
+    let width = v.width()
+    let at = v.spring("pane", m.shown_pane().position(), ui.motion.GLIDE)
+    let last = std.f32.ceil(at)
+    let pane_box = ui.Box { w: px(width), h: .Fill, pad: ui.Insets { top: environment.insets.top } }
+    v.row("body", ui.Box { w: px(width * (1.0 + last - at)), h: .Fill, justify: .End }) { mut v =>
+        if m.takes_shortcuts() { bind_shortcuts(mut v) }
+        for pane in [Pane.Sidebar, .List, .Detail] {
+            let position = pane.position()
+            if position < std.f32.floor(at) || position > last { continue }
+            match pane {
+                .Sidebar => draw_sidebar(mut v, m, p.s, p.now, pane_box)
+                .List => if m.place == .Agents { draw_agents(mut v, m, p, pane_box) } else {
+                    draw_list(mut v, m, p.s, environment.input, p.shape, v.height() - environment.insets.top - environment.insets.bottom, pane_box)
+                }
+                .Detail => draw_detail(mut v, m, p, pane_box)
+            }
+        }
+    }
+}
+
+priv fn Pane.position(pane: Pane) -> f32 {
+    match pane {
+        .Sidebar => 0.0
+        .List => 1.0
+        .Detail => 2.0
+    }
+}
+
+priv fn Session.shown_pane(m: Session) -> Pane { if m.place == .Agents && m.pane == .Detail { .List } else { m.pane } }
+
+priv fn Session.takes_shortcuts(m: Session) -> bool { m.editor is .None && m.overlay is .None }
+
+pub fn sidebar_grip() -> ui.Id { id_of(["root", "sidebar-grip", "place", "hold"]) }
+
+/// Lies over the sidebar's edge, so it is easier to take hold of than the line itself. While it is dragged it covers
+/// the window, so nothing else answers to the pointer.
+priv fn draw_grip(mut v: ui.View<Msg>, sidebar: f32, is_dragged: bool, window: f32, s: Skin) {
+    let left = sidebar - GRIP_REACH
+    v.stack("sidebar-grip", ui.Box { h: .Fill }) { mut v =>
+        if is_dragged || v.is_hovered(sidebar_grip()) {
+            v.row("edge", ui.Box { h: .Fill, pad: ui.Insets { left: sidebar - 1.0 } }) { mut v =>
+                v.rect("line", ui.Box { w: px(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(s.accent) }) })
+            }
+        }
+        v.row("place", ui.Box { h: .Fill, pad: ui.Insets { left: if is_dragged { 0.0 } else { left } } }) { mut v =>
+            v.rect("hold", ui.Box { w: px(if is_dragged { window } else { GRIP_REACH * 2.0 + 1.0 }), h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+            v.on_drag { e =>
+                let width = sidebar_width(std.f32.floor(e.rect.x + GRIP_REACH + e.dx), window)
+                match e.kind {
+                    .Start | .Move => .Some(.DragSidebar(width))
+                    .End | .Cancel => .Some(.DropSidebar(width))
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_top_strip(mut v: ui.View<Msg>, m: Session, height: f32, p: Page) {
+    let s = p.s
     if height <= 0.0 { return }
     v.row("strip", ui.Box { h: px(height) }) { mut v =>
-        let aside = shape == .Wide || m.pane == .Sidebar
-        if aside { strip_part(mut v, "sidebar", px(if shape == .Wide { SIDEBAR_WIDTH } else { LIST_WIDTH }), s.sidebar, s) }
-        if m.place != .Agents && (shape == .Wide || !aside) { strip_part(mut v, "list", px(LIST_WIDTH), s.list, s) }
+        let aside = p.shape == .Wide || m.pane == .Sidebar
+        if aside { strip_part(mut v, "sidebar", px(if p.shape == .Wide { p.sidebar } else { LIST_WIDTH }), s.sidebar, s) }
+        if m.place != .Agents && (p.shape == .Wide || !aside) { strip_part(mut v, "list", px(LIST_WIDTH), s.list, s) }
         v.rect("rest", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(s.ground) }) })
     }
 }
 
 priv fn strip_part(mut v: ui.View<Msg>, key: str, w: ui.Sizing, colour: ui.Color, s: Skin) {
     v.rect(key, ui.Box { w, h: .Fill, style: v.style(ui.Style { bg: .Some(colour) }) })
-    v.rect("$key-edge", ui.Box { w: px(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(s.border) }) })
+    draw_edge(mut v, "$key-edge", s)
 }
 
-pub fn Session.detail_width(_m: Session, width: f32, shape: Shape) -> f32 {
-    match shape {
-        .Wide => width - SIDEBAR_WIDTH - LIST_WIDTH - 2.0
+pub fn Page.detail_width(p: Page, width: f32) -> f32 {
+    match p.shape {
+        .Wide => width - p.sidebar - LIST_WIDTH - 2.0
         .Medium => width - LIST_WIDTH - 1.0
         .Narrow => width
     }

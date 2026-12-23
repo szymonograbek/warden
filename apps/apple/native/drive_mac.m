@@ -17,10 +17,10 @@ static void press(NSString *characters, uint16_t code, NSEventModifierFlags mods
         [NSApp postEvent:[NSEvent keyEventWithType:type.unsignedIntegerValue location:NSZeroPoint modifierFlags:mods timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:front().windowNumber context:nil characters:characters charactersIgnoringModifiers:characters isARepeat:NO keyCode:code] atStart:NO];
 }
 
-static void click(CGFloat x, CGFloat y) {
+static void mouse(NSArray<NSNumber *> *types, CGFloat x, CGFloat y) {
     NSWindow *window = front();
     NSPoint at = NSMakePoint(x, window.contentView.bounds.size.height - y);
-    for (NSNumber *type in @[ @(NSEventTypeMouseMoved), @(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp) ])
+    for (NSNumber *type in types)
         [NSApp postEvent:[NSEvent mouseEventWithType:type.unsignedIntegerValue location:at modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1] atStart:NO];
 }
 
@@ -70,7 +70,24 @@ static void obey(NSString *line) {
     NSString *verb = space.location == NSNotFound ? line : [line substringToIndex:space.location];
     NSString *rest = space.location == NSNotFound ? @"" : [line substringFromIndex:space.location + 1];
     NSArray<NSString *> *parts = [rest componentsSeparatedByString:@" "];
-    if ([verb isEqualToString:@"click"]) click(parts[0].doubleValue, parts[1].doubleValue);
+    NSArray<NSNumber *> *moves = @{
+        @"click" : @[ @(NSEventTypeMouseMoved), @(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp) ],
+        @"move" : @[ @(NSEventTypeMouseMoved) ],
+        @"press" : @[ @(NSEventTypeMouseMoved), @(NSEventTypeLeftMouseDown) ],
+        @"drag" : @[ @(NSEventTypeLeftMouseDragged) ],
+        @"release" : @[ @(NSEventTypeLeftMouseUp) ],
+    }[verb];
+    if (moves) mouse(moves, parts[0].doubleValue, parts[1].doubleValue);
+    if ([verb isEqualToString:@"cursor"]) {
+        NSView *view = [front().contentView hitTest:NSMakePoint(300, 300)];
+        NSData *(^shown)(void) = ^{ return NSCursor.currentCursor.image.TIFFRepresentation; };
+        [NSCursor.resizeLeftRightCursor set];
+        NSData *resize = shown();
+        [NSCursor.arrowCursor set];
+        NSLog(@"control differs=%d", ![resize isEqual:shown()]);
+        [view cursorUpdate:[NSEvent enterExitEventWithType:NSEventTypeCursorUpdate location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:front().windowNumber context:nil eventNumber:0 trackingNumber:0 userData:NULL]];
+        NSLog(@"cursor resizes=%d", [resize isEqual:shown()]);
+    }
     if ([verb isEqualToString:@"key"]) {
         NSDictionary<NSString *, NSArray *> *named = @{ @"enter" : @[ @"\r", @36 ], @"escape" : @[ @"\x1b", @53 ], @"tab" : @[ @"\t", @48 ], @"down" : @[ @"\uF701", @125 ], @"up" : @[ @"\uF700", @126 ], @"c" : @[ @"c", @8 ], @"e" : @[ @"e", @14 ], @"f" : @[ @"f", @3 ], @"l" : @[ @"l", @37 ], @"o" : @[ @"o", @31 ], @"s" : @[ @"s", @1 ] };
         NSEventModifierFlags mods = 0;
@@ -88,7 +105,6 @@ static void obey(NSString *line) {
     if ([verb isEqualToString:@"badge"]) shoot_menu_bar_item(rest);
     if ([verb isEqualToString:@"size"]) { front().styleMask &= ~NSWindowStyleMaskResizable; [front() setContentSize:NSMakeSize(parts[0].doubleValue, parts[1].doubleValue)]; }
     if ([verb isEqualToString:@"theme"]) NSApp.appearance = [NSAppearance appearanceNamed:[rest isEqualToString:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-    if ([verb isEqualToString:@"away"]) [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceWillSleepNotification object:nil];
     if ([verb isEqualToString:@"close"]) [front() performClose:nil];
     if ([verb isEqualToString:@"reopen"]) [NSApp.delegate applicationShouldHandleReopen:NSApp hasVisibleWindows:NO];
 }

@@ -32,7 +32,7 @@ fn Session.update(mut s: Session, move msg: Msg, now: i64, input: InputStyle) ->
         .Edit(e) => s.edit(move e, now)
         .Agents(a) => s.answer_agent(move a)
         .Proof(p) => s.prove(move p)
-        .Gate(_) | .Quick(_) => []
+        .Gate(_) | .Quick(_) | .DragSidebar(_) | .DropSidebar(_) => []
     }
 }
 

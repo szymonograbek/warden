@@ -4,15 +4,15 @@ const PAGE_WIDTH: f32 = 680.0
 const HIDDEN: str = "••••••••••"
 
 @derive(Copy)
-pub struct Page { pub s: Skin, pub shape: Shape, pub now: i64, pub utc_offset_seconds: i64 }
+pub struct Page { pub s: Skin, pub shape: Shape, pub now: i64, pub utc_offset_seconds: i64, pub sidebar: f32 }
 
-pub fn draw_detail(mut v: ui.View<Msg>, m: Session, p: Page) {
-    v.col("detail", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(p.s.ground) }) }) { mut v =>
+pub fn draw_detail(mut v: ui.View<Msg>, m: Session, p: Page, b: ui.Box) {
+    v.col("detail", ui.Box { style: v.style(ui.Style { bg: .Some(p.s.ground) }), ..b }) { mut v =>
         match m.editor {
             .Some(editor) => draw_editor(mut v, editor, m, p)
             .None => match m.selected_item() {
                 .Some(item) => draw_item_page(mut v, item, m, p)
-                .None => if !m.rows().is_empty() { draw_nothing_chosen(mut v, p.s) }
+                .None => if p.shape != .Narrow && !m.rows().is_empty() { draw_nothing_chosen(mut v, p.s) }
             }
         }
     }

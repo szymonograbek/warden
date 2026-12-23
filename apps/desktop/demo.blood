@@ -106,7 +106,7 @@ priv fn Demo.perform(mut d: Demo, effect: screens.Effect) needs { std.sys.Random
         .Approve { proof, .. } => d.answer_proof(proof)
         .Deny(_) | .Revoke(_) => {}
         .Focus(target) => d.focus = .Some(target)
-        .ShowApp => {}
+        .ShowApp | .KeepSidebarWidth(_) => {}
     }
 }
 
