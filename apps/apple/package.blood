@@ -5,13 +5,13 @@ Package {
     ffi: Ffi {
         symbols: ["warden_*", "blood_ios_*"]
         macos: Link {
-            c_sources: ["native/shared.m", "native/keychain.m", "native/mac.m"]
+            c_sources: ["native/shared.m", "native/keychain.m", "native/identities.m", "native/mac.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]
-            frameworks: ["AppKit", "LocalAuthentication", "Security"]
+            frameworks: ["AppKit", "AuthenticationServices", "LocalAuthentication", "Security"]
         }
     }
     deps: [
-        Dep { name: "bridge", caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "autofill", caps: [.Fs] }
         Dep { name: "client", caps: [.Fs, .Random], allow_ffi: true }
         Dep { name: "connection", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

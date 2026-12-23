@@ -1,0 +1,4 @@
+namespace bridge
+
+/// Everything the operating system may suggest, for a host that keeps its own list.
+priv fn identities(state: State) -> str fails { Problem } { std.json.encode(autofill.identities(unlocked(state)?.items)) }

@@ -165,16 +165,6 @@ final class PhoneTests: WardenCase {
         if allow.waitForExistence(timeout: 3) { allow.tap() }
     }
 
-    func open() {
-        if app.state != .runningForeground { app.launch() }
-        if element("Unlock").waitForExistence(timeout: 3) {
-            tap("Master password")
-            type(Account.password)
-            tap("Unlock")
-        }
-        see("All items", within: 30)
-    }
-
     func swipeBack() {
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
         from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)))

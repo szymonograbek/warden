@@ -1,0 +1,2 @@
+# The same team with a paid Apple Developer Program membership.
+include: [team.yml, autofill_phone.yml, autofill_mac.yml]

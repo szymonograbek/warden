@@ -1,0 +1,31 @@
+namespace autofill
+
+test "a login is suggested on the domain it was saved for, once" {
+    let item = login("a", "https://accounts.example.com/login")
+    if item.content is .Login(details) {
+        let changed = details.clone()
+        changed.sites.push(vault.Site { uri: "example.com", matching: .None })
+        changed.sites.push(vault.Site { uri: "https://admin.other.org:8443", matching: .Some(.Host) })
+        changed.sites.push(vault.Site { uri: "https://never.org", matching: .Some(.Never) })
+        changed.sites.push(vault.Site { uri: "androidapp://org.app", matching: .None })
+        changed.username = ""
+        changed.password = "p"
+        changed.totp = "JBSWY3DPEHPK3PXP"
+        item.content = .Login(changed)
+    }
+    let found = identities([item])
+    assert [i.site.clone() for i in found.passwords] == ["example.com", "admin.other.org"]
+    assert found.passwords[0].username == "a"
+    assert found.codes.len() == 2
+}
+
+test "items in the trash suggest nothing, and a passkey names its site and person" {
+    let item = holding("a", created("example.com", 1)?.passkey)
+    let found = identities([item.clone()])
+    assert found.passkeys.len() == 1
+    assert found.passkeys[0].rp_id == "example.com"
+    assert found.passkeys[0].username == "me"
+    assert found.passkeys[0].user_handle == "AQID_w"
+    item.deleted_at = .Some(NOW)
+    assert identities([item]).passkeys.is_empty()
+}

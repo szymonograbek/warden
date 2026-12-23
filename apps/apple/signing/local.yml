@@ -1,5 +1,6 @@
 # Runs on this Mac and in the simulator without an Apple account. Only the simulator takes the
 # shared Keychain group, app group and AutoFill entitlements unsigned.
+include: [autofill_phone.yml]
 settings:
   base:
     CODE_SIGN_STYLE: Manual

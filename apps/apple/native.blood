@@ -11,6 +11,7 @@ pub shareable extern service NativeSys {
     fn clear_copied() = "warden_clear_copied"
     fn pasteboard(mut out: [u8]) -> u64 = "warden_pasteboard"
     fn open_site(uri: [u8]) = "warden_open_site"
+    fn save_identities(json: [u8]) = "warden_save_identities"
     fn key_keep(key: [u8]) -> i32 = "warden_key_keep"
     fn key_release(reason: [u8], mut out: [u8]) -> i32 = "warden_key_release"
     fn key_forget() = "warden_key_forget"

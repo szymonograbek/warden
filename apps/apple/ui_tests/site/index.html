@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warden test site</title>
+<style>
+  :root { color-scheme: light dark; font: 17px -apple-system, sans-serif }
+  body { margin: 20px } input, button { font: inherit; width: 100%; box-sizing: border-box; padding: 10px; margin: 4px 0 }
+  output { display: block; overflow-wrap: anywhere; padding: 6px 0 }
+</style>
+<form id="login" onsubmit="return false">
+  <input id="username" name="username" autocomplete="username" placeholder="Site username">
+  <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Site password">
+</form>
+<form id="second" onsubmit="return false"><input id="code" name="code" autocomplete="one-time-code" placeholder="Site code"></form>
+<button onclick="show()">Show what was filled</button>
+<button onclick="create()">Create a passkey</button>
+<button onclick="use()">Use a passkey</button>
+<output id="result">Ready</output>
+<script>
+  const result = document.getElementById("result")
+  const random = () => crypto.getRandomValues(new Uint8Array(32))
+  const say = (text) => { result.textContent = text }
+  const show = () => say(`Filled ${username.value} / ${password.value} / ${code.value}`)
+  const same = (a, b) => btoa(String.fromCharCode(...new Uint8Array(a))) === btoa(String.fromCharCode(...new Uint8Array(b)))
+
+  async function create() {
+    try {
+      const made = await navigator.credentials.create({ publicKey: {
+        rp: { id: location.hostname, name: "Warden test site" }, user: { id: new TextEncoder().encode("apple-test"), name: "apple@example.com", displayName: "Apple Test" },
+        challenge: random(), pubKeyCredParams: [{ type: "public-key", alg: -7 }], authenticatorSelection: { residentKey: "required", userVerification: "required" },
+      } })
+      localStorage.setItem("passkey", btoa(String.fromCharCode(...new Uint8Array(made.response.getPublicKey()))))
+      say("Passkey created")
+    } catch (error) { say(`Failed: ${error.name} ${error.message}`) }
+  }
+
+  function rawSignature(der) {
+    const bytes = new Uint8Array(der), raw = new Uint8Array(64)
+    let at = 2
+    for (const end of [32, 64]) {
+      const length = bytes[at + 1], number = bytes.slice(at + 2, at + 2 + length).slice(-32)
+      raw.set(number, end - number.length)
+      at += 2 + length
+    }
+    return raw
+  }
+
+  async function use() {
+    try {
+      const challenge = random()
+      const { response } = await navigator.credentials.get({ publicKey: { rpId: location.hostname, challenge, userVerification: "required" } })
+      const client = JSON.parse(new TextDecoder().decode(response.clientDataJSON))
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", response.clientDataJSON))
+      const data = new Uint8Array(response.authenticatorData)
+      const key = await crypto.subtle.importKey("spki", Uint8Array.from(atob(localStorage.getItem("passkey")), (c) => c.charCodeAt(0)), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"])
+      const isSigned = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, rawSignature(response.signature), new Uint8Array([...data, ...hash]))
+      const isAnswer = same(Uint8Array.from(atob(client.challenge.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)), challenge)
+      say(isSigned && isAnswer && data[32] & 4 ? `Signed in with a passkey as ${new TextDecoder().decode(response.userHandle)}` : `Wrong: signed ${isSigned}, answers ${isAnswer}, flags ${data[32]}`)
+    } catch (error) { say(`Failed: ${error.name} ${error.message}`) }
+  }
+</script>
+</html>

@@ -9,6 +9,9 @@ struct Account {
 class WardenCase: XCTestCase {
     let app = XCUIApplication()
 
+    /// Where a picture's element tree comes from.
+    var front: XCUIApplication { app }
+
     override func setUp() { continueAfterFailure = false }
 
     override func tearDown() {
@@ -17,7 +20,7 @@ class WardenCase: XCTestCase {
         }
     }
 
-    func shot(_ name: String) {
+    func shot(_ name: String, of place: XCUIApplication? = nil) {
         let picture = XCUIScreen.main.screenshot()
         let kept = XCTAttachment(screenshot: picture)
         kept.name = name
@@ -26,7 +29,7 @@ class WardenCase: XCTestCase {
         guard let folder = ProcessInfo.processInfo.environment["WARDEN_SHOTS"] else { return }
         let file = URL(fileURLWithPath: folder).appendingPathComponent(name)
         try? picture.pngRepresentation.write(to: file.appendingPathExtension("png"))
-        try? app.debugDescription.write(to: file.appendingPathExtension("txt"), atomically: true, encoding: .utf8)
+        try? (place ?? front).debugDescription.write(to: file.appendingPathExtension("txt"), atomically: true, encoding: .utf8)
     }
 
     /// The app draws its own controls, so they are all plain elements with a label.
@@ -60,5 +63,22 @@ class WardenCase: XCTestCase {
         let tip = app.buttons["Continue"]
         if app.keyboards.firstMatch.waitForExistence(timeout: 5), tip.exists { tip.tap() }
         app.typeText(text)
+    }
+
+    func showFace() {
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
+        if allow.waitForExistence(timeout: 2) { allow.tap() }
+        sleep(1)
+        Face.show(right: true)
+    }
+
+    func open() {
+        if app.state != .runningForeground { app.launch() }
+        if element("Unlock").waitForExistence(timeout: 3) {
+            tap("Master password")
+            type(Account.password)
+            tap("Unlock")
+        }
+        see("All items", within: 30)
     }
 }

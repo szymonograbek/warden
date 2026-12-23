@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds Warden for one place: ./build.sh mac | simulator | iphone [--release]
-# WARDEN_SIGNING picks a file in signing/: local (default) or team.
+# WARDEN_SIGNING picks a file in signing/: local (default), team or member.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(cd "$here/../.." && pwd)/build/apple
@@ -20,6 +20,7 @@ cd "$here/../.."
 blood pkg fetch >/dev/null
 ui=$(sed -n '/name: "ui"/,/}/s/.*hash: "blake3:\([^"]*\)".*/\1/p' package.lock | head -1)
 mkdir -p "$out/$sdk"
+blood build bridge --emit staticlib --target "$target" -o "$out/$sdk/libwardenbridge.a"
 ln -sfn "$HOME/.cache/blood/pkgs/$ui" "$out/ui"
 if [[ $place == mac ]]; then
     blood build "$entry" --emit cdylib --target "$target" -o "$out/$sdk/libwarden.dylib"

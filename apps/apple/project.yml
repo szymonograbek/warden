@@ -24,6 +24,50 @@ settings:
   configs:
     Debug: { GCC_PREPROCESSOR_DEFINITIONS: [DEBUG=1] }
 
+targetTemplates:
+  AutoFill:
+    sources:
+      - autofill
+      - native/shared.m
+      - native/keychain.m
+      - native/identities.m
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.ograbek.warden.autofill
+      PRODUCT_NAME: WardenAutoFill
+      SWIFT_VERSION: "5.0"
+      SWIFT_OBJC_BRIDGING_HEADER: autofill/Bridging.h
+      APPLICATION_EXTENSION_API_ONLY: YES
+      TARGETED_DEVICE_FAMILY: "1"
+      ASSETCATALOG_COMPILER_APPICON_NAME: ""
+      HEADER_SEARCH_PATHS: [$(SRCROOT)/native]
+      OTHER_LDFLAGS: [-lwardenbridge]
+    dependencies:
+      - { sdk: AuthenticationServices.framework }
+      - { sdk: LocalAuthentication.framework }
+      - { sdk: Security.framework }
+    info:
+      path: ../../build/apple/${target_name}-Info.plist
+      properties:
+        CFBundleDisplayName: Warden
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSFaceIDUsageDescription: Unlock your vault with Face ID.
+        NSLocalNetworkUsageDescription: Warden connects to the server you run at home.
+        WardenConfiguration: $(CONFIGURATION)
+        WardenAppGroup: $(WARDEN_APP_GROUP)
+        WardenKeychainGroup: $(WARDEN_KEYCHAIN_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: WardenProvider
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities: { ProvidesPasswords: true, ProvidesPasskeys: true, ProvidesOneTimeCodes: true }
+    entitlements:
+      path: ../../build/apple/${target_name}.entitlements
+      properties:
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+        com.apple.security.application-groups: [$(WARDEN_APP_GROUP)]
+        keychain-access-groups: [$(WARDEN_KEYCHAIN_GROUP)]
+
 targets:
   WardenMac:
     type: application
@@ -57,6 +101,7 @@ targets:
       - icon/AppIcon.icon
       - native/shared.m
       - native/keychain.m
+      - native/identities.m
       - native/https.m
       - native/phone.m
       - ../../build/apple/ui/mac/metal_mac.m
@@ -84,6 +129,7 @@ targets:
       TARGETED_DEVICE_FAMILY: "1"
       OTHER_LDFLAGS: [-lwarden]
     dependencies:
+      - { sdk: AuthenticationServices.framework }
       - { sdk: UIKit.framework }
       - { sdk: Metal.framework }
       - { sdk: QuartzCore.framework }
@@ -96,10 +142,25 @@ targets:
       - { sdk: Security.framework }
       - { sdk: LocalAuthentication.framework }
 
+  WardenPhoneAutoFill:
+    type: app-extension
+    platform: iOS
+    templates: [AutoFill]
+
+  WardenMacAutoFill:
+    type: app-extension
+    platform: macOS
+    templates: [AutoFill]
+    entitlements:
+      path: ../../build/apple/WardenMacAutoFill.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+
   WardenPhoneTests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [ui_tests]
+    sources: [{ path: ui_tests, excludes: [site] }]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.ograbek.warden.tests
       PRODUCT_NAME: WardenPhoneTests

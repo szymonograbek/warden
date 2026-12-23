@@ -59,6 +59,12 @@ pub fn keep_vault(jobs: std.sync.Channel<Job>, done: std.sync.Sink<Done>, folder
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed { .. } => break }
         let answer = provide { At(vault.address_for(job.effect)) } { vault.perform(job.effect, job.now) }
+        for reply in answer.replies {
+            match reply {
+                .Opened(contents) | .Synced(contents) => NativeSys.save_identities(std.json.encode(autofill.identities(contents.items)))
+                _ => {}
+            }
+        }
         report(done, job.lock_count, move answer)
     }
     vault.lock()

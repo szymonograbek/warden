@@ -1,0 +1,14 @@
+# Szymon Ograbek's free personal team. Apple gives AutoFill only to paid memberships: see member.yml.
+settings:
+  base:
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: F43U35GPD2
+    WARDEN_APP_GROUP: group.com.ograbek.warden
+    WARDEN_KEYCHAIN_GROUP: $(AppIdentifierPrefix)com.ograbek.warden
+targets:
+  WardenMac:
+    entitlements:
+      path: ../../../build/apple/Mac.entitlements
+      properties:
+        com.apple.security.application-groups: [$(WARDEN_APP_GROUP)]
+        keychain-access-groups: [$(WARDEN_KEYCHAIN_GROUP)]

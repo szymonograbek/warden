@@ -11,7 +11,7 @@ priv fn locked() -> State { State.new(session.Device { platform: .Chrome, name: 
 test "a locked vault answers nothing" {
     provide { std.sys.Random.Live } {
         let state = locked()
-        for command in ["logins", "search", "fill", "passkeys", "key", "save_login"] {
+        for command in ["logins", "search", "fill", "passkeys", "key", "save_login", "identities"] {
             let reply = ask(mut state, "{\"do\":\"$command\",\"address\":\"https://a.com\",\"text\":\"\",\"id\":\"1\",\"rp_id\":\"a.com\",\"username\":\"\",\"password\":\"\"}")?
             assert error_in(reply) == "locked"
         }

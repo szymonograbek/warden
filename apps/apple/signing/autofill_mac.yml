@@ -1,0 +1,6 @@
+targets:
+  WardenMac:
+    dependencies: [{ target: WardenMacAutoFill }]
+    entitlements:
+      path: ../../../build/apple/Mac.entitlements
+      properties: { com.apple.developer.authentication-services.autofill-credential-provider: true }
