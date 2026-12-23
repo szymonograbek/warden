@@ -76,6 +76,18 @@ pub fn OpenVault.read(move user_key: bitwarden.SymmetricKey, sync: str) -> OpenV
     OpenVault { items, folders, unreadable, keys, stored }
 }
 
+/// Takes the server's answer to `create_item` or `update_item` into this vault and returns the item as stored.
+pub fn OpenVault.accept(mut open: OpenVault, response: Response) -> vault.Item fails { Refusal } {
+    if response.refusal() is .Some(refusal) { fail move refusal }
+    let .Some(entry) = parsed(response.body) else { fail .Unreadable }
+    let .Some(id) = text_in(entry, "id") else { fail .Unreadable }
+    let item = try { open.keys.open_item(entry)? } catch { _ => fail .Unreadable }
+    open.stored.insert(id.clone(), move entry)
+    open.items = [kept.clone() for kept in open.items if kept.id != id]
+    open.items.push(item.clone())
+    item
+}
+
 /// Wipes the keys. The decrypted items are freed with the value.
 pub fn OpenVault.lock(move open: OpenVault) {
     let OpenVault { keys, .. } = move open

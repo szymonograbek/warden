@@ -1,0 +1,78 @@
+namespace generator
+
+@derive(Copy, Eq)
+pub struct Characters {
+    pub length: u64 = 20
+    pub uppercase: bool = true
+    pub digits: bool = true
+    pub symbols: bool = true
+}
+
+@derive(Copy, Eq)
+pub struct Words {
+    pub count: u64 = 4
+    pub capitals: bool = false
+    pub digit: bool = false
+}
+
+priv const LOWERCASE: str = "abcdefghijklmnopqrstuvwxyz"
+priv const UPPERCASE: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+priv const DIGITS: str = "0123456789"
+priv const SYMBOLS: str = "!@#$%^&*-_=+?.:/~()["
+
+/// Every value below `count` is equally likely.
+priv fn pick_below(count: u64) -> u64 needs { std.sys.Random } fails { std.os.Errno } {
+    let range: u64 = 65536
+    let fair = range - range % count
+    let drawn = fair
+    while drawn >= fair {
+        let bytes = std.sys.Random.bytes(2)?
+        drawn = bytes[0].to_u64() * 256 + bytes[1].to_u64()
+    }
+    drawn % count
+}
+
+priv fn holds_one_of(text: str, kind: str) -> bool {
+    for i in 0..kind.len() { if text.contains(kind[i..i + 1]) { return true } }
+    false
+}
+
+priv fn draw(pool: str, length: u64) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let text = ""
+    for _ in 0..length {
+        let at = pick_below(pool.len())?
+        text.push(pool[at..at + 1])
+    }
+    text
+}
+
+pub fn characters(options: Characters) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let kinds: Vec<str> = [LOWERCASE.clone()]
+    if options.uppercase { kinds.push(UPPERCASE.clone()) }
+    if options.digits { kinds.push(DIGITS.clone()) }
+    if options.symbols { kinds.push(SYMBOLS.clone()) }
+    let pool = std.text.join(kinds, "")
+    let text = draw(pool, options.length)?
+    while options.length >= kinds.len() && !(kinds.all({ kind => holds_one_of(text, kind) })) {
+        text = draw(pool, options.length)?
+    }
+    text
+}
+
+priv fn capitalized(word: str) -> str {
+    let first = word.byte(0)
+    if first < 'a' || first > 'z' { return word.clone() }
+    let at = (first - 'a').to_u64()
+    "${UPPERCASE[at..at + 1]}${word[1..word.len()]}"
+}
+
+pub fn words(options: Words) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let list = WORD_LIST.trim().lines()
+    let parts: Vec<str> = []
+    for _ in 0..options.count {
+        let word = list[pick_below(list.len())?].clone()
+        parts.push(if options.capitals { capitalized(word) } else { word })
+    }
+    if options.digit { parts.push("${pick_below(10)?}") }
+    std.text.join(parts, "-")
+}

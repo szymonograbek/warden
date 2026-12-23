@@ -65,3 +65,30 @@ test "the server's explanation reaches the person" {
     let page = Response { status: 502, body: "<html>Bad gateway</html>" }
     assert page.refusal() == Option<Refusal>.Some(.Unreadable)
 }
+
+priv fn note(name: str) -> vault.Item {
+    vault.Item {
+        id: "", folder_id: .None, organization_id: .None, name: name.clone(), notes: "", favorite: false, reprompt: false
+        content: .Note, fields: [], password_history: [], created_at: "", revised_at: "", archived_at: .None, deleted_at: .None
+    }
+}
+
+/// The item a server would answer with after storing `sent`.
+priv fn stored_answer(sent: Request) -> Response {
+    let .Json(body) = sent.body else { return Response { status: 400, body: "" } }
+    let dates = "\"creationDate\":\"2026-12-23T10:00:00Z\",\"revisionDate\":\"2026-12-23T10:00:00Z\""
+    Response { status: 200, body: "{\"id\":\"7\",$dates,${body[1..body.len()]}" }
+}
+
+test "a saved item is taken into the vault from the server's answer" {
+    provide { std.sys.Random.Live } {
+        let user_key = bitwarden.SymmetricKey.generate_cbc_hmac()?
+        let open = OpenVault.read(user_key, "{\"profile\":{},\"folders\":[],\"ciphers\":[]}")?
+        let created = open.accept(stored_answer(open.create_item(note("Shop"))?))?
+        assert created.id == "7" && created.name == "Shop"
+        created.name = "Market"
+        assert open.accept(stored_answer(open.update_item(created)?))?.name == "Market"
+        assert open.items == [created]
+        assert (try open.accept(Response { status: 200, body: "{}" })) is .Err(.Unreadable)
+    }
+}

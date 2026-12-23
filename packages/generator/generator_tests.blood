@@ -1,0 +1,36 @@
+namespace generator
+
+test "a password has the length and every kind of character asked for" {
+    provide { std.sys.Random.Live } {
+        for _ in 0..200 {
+            let full = characters(Characters { length: 8 })?
+            assert full.len() == 8
+            for kind in [LOWERCASE, UPPERCASE, DIGITS, SYMBOLS] { assert holds_one_of(full, kind) }
+            let plain = characters(Characters { length: 12, uppercase: false, digits: false, symbols: false })?
+            for kind in [UPPERCASE, DIGITS, SYMBOLS] { assert !holds_one_of(plain, kind) }
+        }
+        assert characters(Characters { length: 2 })?.len() == 2
+        assert characters(Characters { length: 0 })? == ""
+    }
+}
+
+test "no character is favoured" {
+    provide { std.sys.Random.Live } {
+        let text = draw(DIGITS, 20000)?
+        for i in 0..10 {
+            let count: u64 = 0
+            for b in std.bytes.of_str(text) { if b == DIGITS.byte(i) { count += 1 } }
+            assert count > 1750 && count < 2250
+        }
+    }
+}
+
+test "words come from the list, joined with hyphens" {
+    provide { std.sys.Random.Live } {
+        assert WORD_LIST.trim().lines().len() == 7776
+        let made = words(Words { count: 5, capitals: true, digit: true })?
+        let last = made.byte(made.len() - 1)
+        assert last >= '0' && last <= '9'
+        assert made.byte(0) >= 'A' && made.byte(0) <= 'Z'
+    }
+}
