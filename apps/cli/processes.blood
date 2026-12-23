@@ -64,13 +64,11 @@ pub fn is_started_by_trusted_browser(pid: Option<i32>) -> bool needs { std.sys.F
     }
     let check = std.sys.command("/usr/bin/codesign")
     check.args.push("--verify")
-    check.args.push("-R=$TRUSTED_BROWSERS")
+    check.args.push("-R=${leases.browser_signatures()}")
     check.args.push("${info.parent}")
     let checked: Option<std.sys.BytesOutput> = try std.sys.run_bytes(check, 4096)
     if checked is .Some(result) { result.status == .Code(0) } else { false }
 }
-
-priv const TRUSTED_BROWSERS: str = "anchor apple generic and ((identifier \"com.google.Chrome\" and certificate leaf[subject.OU] = EQHXZ8M8AV) or (identifier \"com.ardia.browser\" and certificate leaf[subject.OU] = U5L5T3NGVV))"
 
 pub fn describe_process(pid: Option<i32>) -> Requester needs { std.sys.Fs, DarwinProcesses } {
     let .Some(first) = pid else { return Requester { chain: "an unknown process", name: "An unknown program" } }

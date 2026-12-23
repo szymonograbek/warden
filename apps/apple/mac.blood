@@ -50,7 +50,7 @@ priv fn debug_setting(name: str) -> Option<str> needs { apple.NativeSys, std.sys
 priv fn browser_folders() -> Vec<str> needs { apple.NativeSys, std.sys.Env } {
     if apple.NativeSys.is_debug() { return if std.sys.Env.var("WARDEN_CHROME_FOLDER") is .Some(folder) { [folder] } else { [] } }
     let .Some(home) = std.sys.Env.var("HOME") else { return [] }
-    [std.path.join(home, "Library/Application Support/$folder") for folder in ["Google/Chrome", "com.ardia.browser/Chromium"]]
+    [std.path.join(home, "Library/Application Support/${browser.profiles}") for browser in leases.browsers()]
 }
 
 priv fn register_with_browsers() needs { apple.NativeSys, std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, NotFound } {

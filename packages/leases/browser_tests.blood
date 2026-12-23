@@ -1,0 +1,5 @@
+namespace leases
+
+test "the signature rule names each browser with the team that signs it" {
+    assert browser_signatures() == "anchor apple generic and ((identifier \"com.google.Chrome\" and certificate leaf[subject.OU] = \"EQHXZ8M8AV\") or (identifier \"com.ardia.browser\" and certificate leaf[subject.OU] = \"U5L5T3NGVV\"))"
+}

@@ -1,6 +1,28 @@
 namespace leases
 
 pub const EXTENSION_ORIGIN: str = "chrome-extension://ekcglcoenbjkdpfgpojgbejagnelkmba/"
+/// A browser that may open its extension with the vault's key.
+pub struct Browser {
+    pub bundle: str
+    pub team: str
+    /// In the person's `Library/Application Support`. Chromium looks for helpers next to its profiles.
+    pub profiles: str
+}
+
+pub fn browsers() -> Vec<Browser> {
+    [
+        Browser { bundle: "com.google.Chrome", team: "EQHXZ8M8AV", profiles: "Google/Chrome" }
+        Browser { bundle: "com.ardia.browser", team: "U5L5T3NGVV", profiles: "com.ardia.browser/Chromium" }
+    ]
+}
+
+/// The rule for `codesign` that only these browsers meet.
+/// https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/RequirementLang/RequirementLang.html
+pub fn browser_signatures() -> str {
+    let each = ["(identifier \"${browser.bundle}\" and certificate leaf[subject.OU] = \"${browser.team}\")" for browser in browsers()]
+    "anchor apple generic and (${std.text.join(each, " or ")})"
+}
+
 pub const BROWSER_HOST_FILE: str = "com.ograbek.warden.json"
 
 /// The file that lets Chrome start `program` for Warden's extension.

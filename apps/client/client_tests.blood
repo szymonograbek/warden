@@ -379,7 +379,7 @@ test "what agents read counts as use, but a time ahead of the clock does not" {
     }
 }
 
-test "Chrome's file for the app's helper is written once and only where Chrome is" {
+test "the browser's file for the app's helper is written only where the browser is" {
     provide { std.sys.MemFs } {
         register_with_browser("/chrome", "/Warden.app/Contents/Helpers/warden")?
         assert !std.sys.Fs.exists("/chrome")?
