@@ -1,0 +1,168 @@
+/// What the app does with each message, on both platforms. It holds no window and makes no calls:
+/// it answers with the acts its host carries out.
+namespace apple
+
+pub const SYNC_EVERY_SECONDS: i64 = 5 * 60
+
+/// The person has left the computer, or has left the iPhone app.
+pub const LOCK_WHEN_IDLE_SECONDS: i64 = 15 * 60
+pub const LOCK_WHEN_AWAY_SECONDS: i64 = 5 * 60
+
+pub struct App {
+    pub model: screens.Model
+    /// Locking raises this, so an answer to something asked before the lock is dropped.
+    lock_count: u64 = 0
+    unanswered: u64 = 0
+    priv sync_wanted: bool = false
+    priv sync_due_at: i64 = 0
+    priv left_at: Option<i64> = .None
+    priv greeted: bool = false
+}
+
+/// Something only the vault's thread can do.
+pub struct Job {
+    pub lock_count: u64
+    pub effect: screens.Effect
+    pub now: i64
+}
+
+/// The vault's thread also reports whether Touch ID or Face ID can unlock it from now on.
+pub struct Done {
+    pub lock_count: u64
+    pub answer: client.Answer
+    pub biometrics: screens.Biometrics
+}
+
+pub enum Act {
+    Ask(Job)
+    Copy { text: str, clear_after_seconds: Option<u32> }
+    Paste(screens.Slot)
+    OpenSite(str)
+    Focus(screens.FocusTarget)
+    ShowApp
+}
+
+pub fn App.start(environment: screens.Environment, now: i64) -> App {
+    App { model: screens.Model { environment, now }, unanswered: 1 }
+}
+
+pub fn App.is_open(app: App) -> bool { app.model.stage is .Open(_) }
+
+/// Nothing the person did is still on its way to the server.
+pub fn App.is_settled(app: App) -> bool { app.unanswered == 0 }
+
+pub fn App.send(mut app: App, move msg: screens.Msg) -> Vec<Act> {
+    let acts: Vec<Act> = []
+    let opens_panel = msg is .Quick(.Toggle) && app.model.quick is .None
+    for effect in screens.update(mut app.model, move msg) { acts.push(app.act_for(effect)) }
+    if opens_panel { append(mut acts, app.offer_biometrics()) }
+    acts
+}
+
+fn App.act_for(mut app: App, effect: screens.Effect) -> Act {
+    match effect {
+        .Copy { text, clear_after_seconds } => .Copy { text: text.clone(), clear_after_seconds }
+        .Paste(slot) => .Paste(slot)
+        .OpenSite(uri) => .OpenSite(uri.clone())
+        .Focus(target) => .Focus(target)
+        .ShowApp => .ShowApp
+        .Lock => {
+            app.lock_count += 1
+            app.sync_wanted = false
+            app.ask(.Lock)
+        }
+        .SignIn { .. } | .Unlock { .. } | .UnlockWithBiometrics | .Sync | .Save(_) | .SetFavorite { .. } | .Archive(_) | .Unarchive(_)
+        | .Trash(_) | .Restore(_) | .DeleteForever(_) | .Generate(_) | .CheckProof(_) | .Approve { .. } | .Deny(_) | .Revoke(_) => app.ask(effect)
+    }
+}
+
+priv fn append(mut acts: Vec<Act>, move more: Vec<Act>) {
+    for act in move more { acts.push(move act) }
+}
+
+priv fn App.ask(mut app: App, effect: screens.Effect) -> Act {
+    app.unanswered += 1
+    .Ask(Job { lock_count: app.lock_count, effect: effect.clone(), now: app.model.now })
+}
+
+/// Shows what the vault's thread answered. A sync read while more changes wait is older than what
+/// the screen shows, so it is dropped and asked for again once every change is stored.
+pub fn App.hear(mut app: App, move done: Done) -> Vec<Act> {
+    app.unanswered -= 1
+    let acts: Vec<Act> = []
+    if app.model.environment.biometrics != done.biometrics {
+        let environment = screens.Environment { biometrics: done.biometrics, ..app.model.environment }
+        append(mut acts, app.send(.Host(.Changed(environment))))
+    }
+    if done.lock_count != app.lock_count { return acts }
+    app.sync_wanted = app.sync_wanted || done.answer.sync_next
+    for reply in move done.answer.replies {
+        if reply is .Synced(_) && app.unanswered > 0 {
+            app.sync_wanted = true
+            continue
+        }
+        append(mut acts, app.send(.Host(move reply)))
+    }
+    if !app.greeted {
+        app.greeted = true
+        append(mut acts, app.offer_biometrics())
+    }
+    if app.sync_wanted && app.unanswered == 0 && app.is_open() { acts.push(app.sync()) }
+    acts
+}
+
+priv fn App.sync(mut app: App) -> Act {
+    app.sync_wanted = false
+    app.sync_due_at = app.model.now + SYNC_EVERY_SECONDS
+    let _ = screens.update(mut app.model, .Browse(.Sync))
+    app.ask(.Sync)
+}
+
+/// Runs once a second.
+pub fn App.tick(mut app: App, now: i64, idle_seconds: i64) -> Vec<Act> {
+    let acts = app.send(.Host(.Clock(now)))
+    if app.model.stage is .Open(session) {
+        append(mut acts, app.send(.Host(.Codes(client.codes(session.catalog.items, now)))))
+        if idle_seconds >= LOCK_WHEN_IDLE_SECONDS {
+            append(mut acts, app.lock())
+        } else if app.unanswered == 0 && now >= app.sync_due_at { acts.push(app.sync()) }
+    }
+    acts
+}
+
+/// Locks whatever is on the screen, an unsaved edit included.
+pub fn App.lock(mut app: App) -> Vec<Act> {
+    let account = if app.model.stage is .Open(session) { session.account.clone() } else { return [] }
+    let acts = [app.act_for(.Lock)]
+    append(mut acts, app.send(.Host(.NeedsUnlock(account))))
+    acts
+}
+
+/// Asks for Touch ID or Face ID without waiting for a click. Only for moments when the person has
+/// just come to a locked vault: asking again after they cancel would never end.
+pub fn App.offer_biometrics(mut app: App) -> Vec<Act> {
+    let .Locked(form) = app.model.stage else { return [] }
+    if app.model.environment.biometrics == .Unavailable || form.progress is .Working { return [] }
+    app.send(.Gate(.UseBiometrics))
+}
+
+pub fn App.left(mut app: App, now: i64) { app.left_at = .Some(now) }
+
+/// The clock can be set back while the person is away, so a time before the leaving also locks.
+pub fn App.returned(mut app: App, now: i64) -> Vec<Act> {
+    let left_at = std.mem.take(mut app.left_at)
+    let away: i64 = if left_at is .Some(at) { now - at } else { 0 }
+    if app.is_open() && away >= 0 && away < LOCK_WHEN_AWAY_SECONDS { return app.became_active() }
+    let acts = app.lock()
+    append(mut acts, app.offer_biometrics())
+    acts
+}
+
+pub fn App.became_active(mut app: App) -> Vec<Act> {
+    if !app.is_open() { return [] }
+    if app.unanswered > 0 {
+        app.sync_wanted = true
+        return []
+    }
+    [app.sync()]
+}

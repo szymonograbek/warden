@@ -1,0 +1,88 @@
+namespace apple
+
+const NOW: i64 = 1_797_948_000
+
+fn account() -> screens.Account { screens.Account { server: "https://vault.example", email: "a@vault.example" } }
+
+fn contents() -> screens.Contents { screens.Contents { account: account(), items: [], folders: [], synced_at: .None } }
+
+fn answered(app: App, move replies: Vec<screens.HostMsg>, sync_next: bool = false, biometrics: screens.Biometrics = .Unavailable) -> Done {
+    Done { lock_count: app.lock_count, answer: client.Answer { replies: move replies, sync_next }, biometrics }
+}
+
+fn asked(acts: Vec<Act>) -> Vec<screens.Effect> {
+    let effects: Vec<screens.Effect> = []
+    for act in acts { if act is .Ask(job) { effects.push(job.effect.clone()) } }
+    effects
+}
+
+fn open() -> App {
+    let app = App.start(screens.Environment {}, NOW)
+    let _ = app.hear(answered(app, [.NeedsUnlock(account())]))
+    let _ = app.send(.Host(.Clock(NOW)))
+    app.unanswered = 1
+    let first = app.hear(answered(app, [.Opened(contents())], true))
+    assert asked(first) == [.Sync]
+    let _ = app.hear(answered(app, [.Synced(contents())]))
+    app
+}
+
+test "unlocking syncs once and then every five minutes" {
+    let app = open()
+    assert asked(app.tick(NOW + 299, 0)).is_empty()
+    assert asked(app.tick(NOW + 300, 0)) == [.Sync]
+    assert asked(app.tick(NOW + 301, 0)).is_empty()
+}
+
+test "quick changes are all stored before one sync, and an older list never comes back" {
+    let app = open()
+    let a = app.act_for(.Trash("a"))
+    let b = app.act_for(.Trash("b"))
+    assert asked([move a, move b]).len() == 2
+    assert asked(app.hear(answered(app, [], true))).is_empty()
+    assert asked(app.hear(answered(app, [], true))) == [.Sync]
+    let _ = app.act_for(.Trash("c"))
+    let old = contents()
+    old.synced_at = .Some(1)
+    assert asked(app.hear(answered(app, [.Synced(move old)]))).is_empty()
+    assert app.model.stage is .Open(s) && s.sync.last_at is .None
+    assert asked(app.hear(answered(app, [], false))) == [.Sync]
+}
+
+test "locking closes an open editor and drops answers asked for before it" {
+    let app = open()
+    let _ = app.send(.Browse(.Create(.Login)))
+    let late = answered(app, [.Opened(contents())])
+    let _ = app.act_for(.Sync)
+    assert asked(app.lock()) == [.Lock]
+    assert app.model.stage is .Locked(_)
+    let _ = app.hear(move late)
+    assert app.model.stage is .Locked(_)
+}
+
+test "fifteen idle minutes lock the vault" {
+    let app = open()
+    assert asked(app.tick(NOW + 1, LOCK_WHEN_IDLE_SECONDS - 1)).is_empty()
+    assert asked(app.tick(NOW + 2, LOCK_WHEN_IDLE_SECONDS)) == [.Lock]
+}
+
+test "coming back within five minutes syncs, later or with the clock set back locks" {
+    let app = open()
+    app.left(NOW)
+    assert asked(app.returned(NOW + 299)) == [.Sync]
+    let late = open()
+    late.left(NOW)
+    assert asked(late.returned(NOW + 300)) == [.Lock]
+    let set_back = open()
+    set_back.left(NOW)
+    assert asked(set_back.returned(NOW - 60)) == [.Lock]
+}
+
+test "Touch ID is offered at the start and in Quick Access, and not after locking by hand" {
+    let app = App.start(screens.Environment {}, NOW)
+    assert asked(app.hear(answered(app, [.NeedsUnlock(account())], false, .TouchId))) == [.UnlockWithBiometrics]
+    assert asked(app.hear(answered(app, [.Refused("no")], false, .TouchId))).is_empty()
+    assert asked(app.send(.Quick(.Toggle))) == [.UnlockWithBiometrics]
+    let _ = app.hear(answered(app, [.Opened(contents())], false, .TouchId))
+    assert asked(app.send(.Browse(.Lock))) == [.Lock]
+}

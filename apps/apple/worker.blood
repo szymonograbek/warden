@@ -1,0 +1,70 @@
+/// The vault's own thread. Unlocking takes a second of arithmetic and the network can take a minute,
+/// so neither may run where the screen is drawn.
+namespace apple
+
+pub linear struct ScreenEnd {
+    priv jobs: std.sync.Sink<Job>
+    priv done: std.sync.Channel<Done>
+}
+
+/// The first two are for the vault's thread.
+pub fn connect() -> (std.sync.Channel<Job>, std.sync.Sink<Done>, ScreenEnd) {
+    let jobs = std.sync.Channel.unbounded<Job>()
+    let done = std.sync.Channel.unbounded<Done>()
+    let asking = jobs.sink()
+    let answering = done.sink()
+    (move jobs, move answering, ScreenEnd { jobs: move asking, done: move done })
+}
+
+pub fn ScreenEnd.ask(end: ScreenEnd, move job: Job) { let _ = end.jobs.send(move job) }
+
+pub fn ScreenEnd.answers(end: ScreenEnd) -> Vec<Done> {
+    let all: Vec<Done> = []
+    loop {
+        match end.done.try_recv() {
+            .Ok(done) => all.push(move done)
+            .Err(_) => return all
+        }
+    }
+}
+
+/// Ends the vault's thread once it has done what it was asked.
+pub fn ScreenEnd.close(move end: ScreenEnd) {
+    let ScreenEnd { jobs, done } = move end
+    std.sync.Sink.close(jobs)
+    std.sync.Sink.release(move jobs)
+    std.sync.Channel.release(move done)
+}
+
+/// How a request reaches the server at `address`.
+pub shareable service Network {
+    fn send(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline };
+}
+
+priv layer At(address: str): session.Server needs { Network } {
+    fn send(request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline } {
+        Network.send(address, request, platform, access_token)?
+    }
+}
+
+/// Runs until the screen's end closes.
+pub fn keep_vault(jobs: std.sync.Channel<Job>, done: std.sync.Sink<Done>, folder: str, platform: session.Platform, device_name: str) needs { Network, client.KeyStore, NativeSys, std.sys.Fs, std.sys.Random } {
+    let vault = try { client.Client.start(folder, platform, device_name)? } catch {
+        std.sys.IoError { .. } | std.os.Errno { .. } => {
+            report(done, 0, client.Answer { replies: [.NeedsSignIn, .Refused("Warden can't use its folder on this device.")], sync_next: false })
+            return
+        }
+    }
+    report(done, 0, client.Answer { replies: [vault.greeting()], sync_next: false })
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed { .. } => break }
+        let answer = provide { At(vault.address_for(job.effect)) } { vault.perform(job.effect, job.now) }
+        report(done, job.lock_count, move answer)
+    }
+    vault.lock()
+}
+
+priv fn report(done: std.sync.Sink<Done>, lock_count: u64, move answer: client.Answer) needs { NativeSys } {
+    let _ = done.send(Done { lock_count, answer: move answer, biometrics: usable_biometrics() })
+    NativeSys.wake()
+}

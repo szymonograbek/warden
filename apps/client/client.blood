@@ -58,6 +58,12 @@ pub fn Client.greeting(client: Client) -> screens.HostMsg {
     }
 }
 
+/// The server that `effect` talks to: the one being signed in to, or the saved account's.
+pub fn Client.address_for(client: Client, effect: screens.Effect) -> str {
+    if effect is .SignIn { account, .. } { return account.server.clone() }
+    if client.saved is .Some(saved) { saved.server.clone() } else { "" }
+}
+
 /// `now` is in Unix seconds. Effects that belong to the window, such as copying, are answered with nothing.
 pub fn Client.perform(mut client: Client, effect: screens.Effect, now: i64) -> Answer needs { session.Server, KeyStore, std.sys.Fs, std.sys.Random } {
     match effect {
@@ -79,7 +85,7 @@ pub fn Client.perform(mut client: Client, effect: screens.Effect, now: i64) -> A
         .Generate(recipe) => generate(recipe)
         .CheckProof(proof) => client.check_proof(proof)
         .Approve { proof, .. } => client.check_proof(proof)
-        .Deny(_) | .Revoke(_) | .Copy { .. } | .Paste(_) | .OpenSite(_) | .Focus(_) => nothing()
+        .Deny(_) | .Revoke(_) | .Copy { .. } | .Paste(_) | .OpenSite(_) | .Focus(_) | .ShowApp => nothing()
     }
 }
 

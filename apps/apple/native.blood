@@ -1,0 +1,64 @@
+/// The calls only the operating system answers. Each has a few lines of Objective-C in `native/`.
+namespace apple
+
+pub shareable extern service NativeSys {
+    fn wake() = "warden_wake"
+    fn folder(mut out: [u8]) -> u64 = "warden_folder"
+    fn device_name(mut out: [u8]) -> u64 = "warden_device_name"
+    fn is_debug() -> bool = "warden_is_debug"
+    fn is_dark() -> bool = "warden_is_dark"
+    fn copy(text: [u8], concealed: bool, clear_after_seconds: u32) = "warden_copy"
+    fn clear_copied() = "warden_clear_copied"
+    fn pasteboard(mut out: [u8]) -> u64 = "warden_pasteboard"
+    fn open_site(uri: [u8]) = "warden_open_site"
+    fn key_keep(key: [u8]) -> i32 = "warden_key_keep"
+    fn key_release(reason: [u8], mut out: [u8]) -> i32 = "warden_key_release"
+    fn key_forget() = "warden_key_forget"
+    fn biometrics() -> u32 = "warden_biometrics"
+}
+
+priv const MAX_PASTED_BYTES: u64 = 1024 * 1024
+
+/// Reads a text whose length the first call returns.
+priv fn read_text(read: (mut [u8]) -> u64) -> str {
+    let out: Vec<u8> = []
+    let length = std.num.min(read(mut out.items.slice_mut(0, 0)), MAX_PASTED_BYTES)
+    for _ in 0..length { out.push(0) }
+    if read(mut out.items.slice_mut(0, length)) != length { return "" }
+    std.text.from_utf8_lossy(out)
+}
+
+pub fn folder() -> str needs { NativeSys } { read_text({ mut out => NativeSys.folder(mut out) }) }
+
+pub fn device_name() -> str needs { NativeSys } { read_text({ mut out => NativeSys.device_name(mut out) }) }
+
+pub fn pasteboard() -> str needs { NativeSys } { read_text({ mut out => NativeSys.pasteboard(mut out) }) }
+
+pub fn theme() -> ui.tokens.Theme needs { NativeSys } { if NativeSys.is_dark() { .Dark } else { .Light } }
+
+/// Touch ID or Face ID, when the device has it and it guards this vault's key.
+pub fn usable_biometrics() -> screens.Biometrics needs { NativeSys } {
+    match NativeSys.biometrics() {
+        1 => .TouchId
+        2 => .FaceId
+        _ => .Unavailable
+    }
+}
+
+priv const KEY_BYTES: u64 = 65
+priv const KEY_REFUSED: i32 = -2
+
+/// The key in the Keychain, behind Touch ID or Face ID.
+pub layer Keychain: client.KeyStore needs { NativeSys } {
+    fn keep(key: [u8]) fails { client.KeyStoreError } { if NativeSys.key_keep(key) != 0 { fail .Unavailable } }
+    fn release(reason: str) -> Vec<u8> fails { client.KeyStoreError } {
+        let out: Vec<u8> = []
+        for _ in 0..KEY_BYTES { out.push(0) }
+        let length = NativeSys.key_release(reason, mut out.items.slice_mut(0, KEY_BYTES))
+        if length == KEY_REFUSED { fail .Refused }
+        if length <= 0 { fail .Unavailable }
+        while out.len() > length.to_u64() { let _ = out.pop() ?? 0 }
+        out
+    }
+    fn forget() { NativeSys.key_forget() }
+}
