@@ -1,0 +1,64 @@
+namespace connection
+
+/// A vault of a few thousand items with long notes stays well below this.
+priv const MAX_REPLY_BYTES: u64 = 64 * 1024 * 1024
+
+/// Self-hosted servers often sit on a home network or a VPN, so private addresses are allowed.
+/// Plain HTTP is not: anyone on the network could read the sign-in.
+pub fn fetch_config() -> http.ClientFetchConfig { http.ClientFetchConfig { allow_http: false, allow_private_ips: true } }
+
+priv fn http_method(method: session.Method) -> http.Method {
+    match method {
+        .Get => .Get
+        .Post => .Post
+        .Put => .Put
+        .Delete => .Delete
+    }
+}
+
+priv fn http_request(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>) -> http.ClientRequest fails { http.InvalidHeader } {
+    let made = http.ClientRequest.new(http_method(request.method), "$address${request.path}").with_max_response_bytes(MAX_REPLY_BYTES)
+    match request.body {
+        .Empty => {}
+        .Json(text) | .Form(text) => { made.body = .Text { data: text.clone() } }
+    }
+    for (name, value) in request.headers(platform, access_token) { made.headers.set(name, value)? }
+    made
+}
+
+/// Why the server could not be reached, in words for the person.
+priv fn explain(error: http.ClientError) -> str {
+    match error {
+        .Request { kind, .. } => match kind {
+            .Dns { host, .. } => "There is no server called $host."
+            .Connect { .. } => "The server did not answer."
+            .Tls { detail, .. } => "The server's certificate could not be verified: $detail"
+            .Timeout { .. } => "The server took too long to answer."
+            .Insecure => "The server's address must start with https://."
+            .InvalidUrl { .. } => "The server's address is not valid."
+            .Cancelled => "The request was cancelled."
+            .InvalidHeader { .. } | .Downgrade { .. } | .BadRedirect { .. } | .TooManyRedirects { .. } | .Transport { .. } | .BodyRead { .. } => "The connection to the server failed."
+        }
+        .Response { .. } => "The server sent a reply that could not be read."
+    }
+}
+
+/// Talks to the server at `address`, such as `https://vault.example.com`.
+pub layer Https(address: str): session.Server needs { http.Client } {
+    fn send(request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline } {
+        let made = try { http_request(address, request, platform, access_token)? } catch { _ => fail session.Offline { detail: "The request could not be written." } }
+        let reply = try { http.Client.execute(made)? } catch { error => fail session.Offline { detail: explain(error) } }
+        let body = try { std.text.from_utf8_slice(reply.body)? } catch { std.Malformed { .. } => fail session.Offline { detail: "The server sent a reply that could not be read." } }
+        session.Response { status: reply.status, body }
+    }
+}
+
+/// Trusts the certificates in one PEM file, for a server whose certificate the system does not know.
+pub layer CertificateFile(path: str): std.sys.TlsRoots needs { std.sys.Fs } {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        let text = std.sys.Fs.read(path)?
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_bytes(text)
+        .Pem { bytes }
+    }
+}

@@ -1,0 +1,85 @@
+namespace session
+
+@derive(Eq, Show)
+pub struct Offline {
+    pub detail: str
+}
+
+/// The Vaultwarden server of the account in use.
+pub service Server {
+    fn send(request: Request, platform: Platform, access_token: Option<str>) -> Response fails { Offline };
+}
+
+/// A signed-in device with its keys in memory.
+pub struct Session {
+    pub account: SavedAccount
+    pub device: Device
+    pub user_key: bitwarden.SymmetricKey
+    priv access_token: Option<str>
+}
+
+pub enum SignInOutcome {
+    Done(Session)
+    NeedsSecondStep(Vec<SecondStep>)
+}
+
+/// Signs in and reads the vault. When a second step is needed, ask for a code and call again with it.
+pub fn sign_in(address: str, email: str, password: str, device: Device, second_step: Option<SecondStepCode>) -> SignInOutcome needs { Server, std.sys.Random } fails { Offline, Refusal, UnlockError, std.os.Errno } {
+    let rules = read_password_rules(Server.send(password_rules_request(email), device.platform, .None)?, email)?
+    let master = try { bitwarden.MasterKey.derive(password, rules.salt, rules.kdf)? } catch { _ => fail UnlockError.Unusable }
+    defer bitwarden.MasterKey.wipe(mut master)
+    let request = sign_in_request(device, email, master.login_hash(password), second_step)
+    let signed_in = match read_sign_in(Server.send(request, device.platform, .None)?)? {
+        .NeedsSecondStep(steps) => return .NeedsSecondStep(steps)
+        .SignedIn(signed_in) => signed_in
+    }
+    let user_key = try { master.open_user_key(signed_in.wrapped_user_key)? } catch { _ => fail UnlockError.Unusable }
+    let access_token = signed_in.tokens.access.clone()
+    let sync = read_sync(Server.send(sync_request(), device.platform, .Some(access_token.clone()))?)?
+    let account = SavedAccount.new(address, email, device.id, rules, signed_in, user_key, sync)?
+    .Done(Session { account, device: device.clone(), user_key, access_token: .Some(access_token) })
+}
+
+/// Unlocks without a connection.
+pub fn Session.unlock(account: SavedAccount, device: Device, password: str) -> Session fails { UnlockError } {
+    Session { account: account.clone(), device: device.clone(), user_key: account.unlock(password)?, access_token: .None }
+}
+
+priv fn renew_access(mut session: Session) -> str needs { Server, std.sys.Random } fails { Offline, Refusal, UnlockError, std.os.Errno } {
+    let refresh_token = session.account.refresh_token(session.user_key)?
+    let reply = Server.send(refresh_request(session.device.platform, refresh_token), session.device.platform, .None)?
+    let tokens = read_refresh(reply)?
+    session.account.set_refresh_token(session.user_key, tokens.refresh)?
+    session.access_token = .Some(tokens.access.clone())
+    tokens.access
+}
+
+/// Sends a change, renewing the sign-in once when it has expired. `SignedOut` means the person must sign in again.
+pub fn Session.perform(mut session: Session, request: Request) -> Response needs { Server, std.sys.Random } fails { Offline, Refusal, UnlockError, std.os.Errno } {
+    let platform = session.device.platform
+    if session.access_token is .Some(token) {
+        let first = Server.send(request, platform, .Some(token.clone()))?
+        match first.refusal() {
+            .None => return first
+            .Some(.SignedOut) => {}
+            .Some(refusal) => fail move refusal
+        }
+    }
+    let renewed = renew_access(mut session)?
+    let reply = Server.send(request, platform, .Some(renewed))?
+    if reply.refusal() is .Some(refusal) { fail move refusal }
+    reply
+}
+
+pub fn Session.sync(mut session: Session) needs { Server, std.sys.Random } fails { Offline, Refusal, UnlockError, std.os.Errno } {
+    session.account.sync = read_sync(session.perform(sync_request())?)?
+}
+
+pub fn Session.open_vault(session: Session) -> OpenVault fails { Refusal } {
+    OpenVault.read(session.user_key.clone(), session.account.sync)?
+}
+
+pub fn Session.lock(move session: Session) {
+    let Session { user_key, .. } = move session
+    bitwarden.SymmetricKey.wipe(move user_key)
+}

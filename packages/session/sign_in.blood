@@ -1,0 +1,155 @@
+namespace session
+
+/// How the server turns this account's master password into a key.
+@derive(Eq)
+pub struct PasswordRules {
+    pub kdf: bitwarden.Kdf
+    pub salt: str
+}
+
+/// Asks how the account's password is hashed, which must be known before signing in.
+pub fn password_rules_request(email: str) -> Request {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("email", email)
+    writer.end_object()
+    request(.Post, "/identity/accounts/prelogin/password", .Json(std.json.Writer.finish(move writer)))
+}
+
+priv fn u32_in(json: std.json.Value, name: str) -> Option<u32> {
+    if number_in(json, name) is .Some(number) && number <= std.u32.MAX.to_u64() { .Some(number.to_u32()) } else { .None }
+}
+
+priv fn kdf_in(json: std.json.Value) -> Option<bitwarden.Kdf> {
+    let iterations = u32_in(json, "kdfIterations")?
+    match number_in(json, "kdf")? {
+        0 => .Some(.Pbkdf2 { iterations })
+        1 => .Some(.Argon2id { iterations, memory_mib: u32_in(json, "kdfMemory")?, parallelism: u32_in(json, "kdfParallelism")? })
+        _ => .None
+    }
+}
+
+pub fn read_password_rules(response: Response, email: str) -> PasswordRules fails { Refusal } {
+    if response.refusal() is .Some(refusal) { fail move refusal }
+    let .Some(json) = parsed(response.body) else { fail .Unreadable }
+    let .Some(kdf) = kdf_in(json) else { fail .Unreadable }
+    PasswordRules { kdf, salt: text_in(json, "salt") ?? email.clone() }
+}
+
+@derive(Eq)
+pub enum SecondStep {
+    Authenticator
+    /// The server sends a code to this partly hidden address.
+    Email { address: str }
+    YubiKey
+    /// One Warden cannot do yet, such as Duo or a security key.
+    Other { provider: u64 }
+}
+
+/// The code a person typed for the second step.
+pub struct SecondStepCode {
+    pub step: SecondStep
+    pub code: str
+    pub remember: bool
+}
+
+priv fn provider_number(step: SecondStep) -> u64 {
+    match step {
+        .Authenticator => 0
+        .Email { .. } => 1
+        .YubiKey => 3
+        .Other { provider } => provider
+    }
+}
+
+priv fn push_form(mut form: str, name: str, value: str) {
+    if !form.is_empty() { form.push("&") }
+    form.push(name)
+    form.push("=")
+    std.enc.push_percent(mut form, value, .Component)
+}
+
+pub fn sign_in_request(device: Device, email: str, login_hash: str, second_step: Option<SecondStepCode>) -> Request {
+    let form = ""
+    push_form(mut form, "scope", "api offline_access")
+    push_form(mut form, "client_id", client_id(device.platform))
+    push_form(mut form, "deviceType", device_type(device.platform))
+    push_form(mut form, "deviceIdentifier", device.id)
+    push_form(mut form, "deviceName", device.name)
+    push_form(mut form, "grant_type", "password")
+    push_form(mut form, "username", email)
+    push_form(mut form, "password", login_hash)
+    if second_step is .Some(entered) {
+        push_form(mut form, "twoFactorProvider", "${provider_number(entered.step)}")
+        push_form(mut form, "twoFactorToken", entered.code)
+        push_form(mut form, "twoFactorRemember", if entered.remember { "1" } else { "0" })
+    }
+    request(.Post, "/identity/connect/token", .Form(form))
+}
+
+@derive(Eq)
+pub struct Tokens {
+    pub access: str
+    pub refresh: str
+    pub lives_seconds: u64
+}
+
+@derive(Eq)
+pub struct SignedIn {
+    pub tokens: Tokens
+    pub wrapped_user_key: str
+}
+
+@derive(Eq)
+pub enum SignInReply {
+    SignedIn(SignedIn)
+    NeedsSecondStep(Vec<SecondStep>)
+}
+
+priv fn tokens_in(json: std.json.Value) -> Option<Tokens> {
+    .Some(Tokens { access: text_in(json, "access_token")?, refresh: text_in(json, "refresh_token")?, lives_seconds: number_in(json, "expires_in")? })
+}
+
+priv fn second_step_named(name: str, details: std.json.Value) -> SecondStep {
+    match name {
+        "0" => .Authenticator
+        "1" => .Email { address: text_in(details, "Email") ?? "" }
+        "3" => .YubiKey
+        _ => .Other { provider: std.num.parse_u64(name) ?? std.u64.MAX }
+    }
+}
+
+priv fn second_steps_in(json: std.json.Value) -> Vec<SecondStep> {
+    let steps: Vec<SecondStep> = []
+    if json.get_view("TwoFactorProviders2") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() { steps.push(second_step_named(keys[i], values[i])) }
+    }
+    steps
+}
+
+pub fn read_sign_in(response: Response) -> SignInReply fails { Refusal } {
+    let .Some(json) = parsed(response.body) else { fail .Unreadable }
+    let steps = second_steps_in(json)
+    if !steps.is_empty() { return .NeedsSecondStep(steps) }
+    if response.refusal() is .Some(refusal) { fail move refusal }
+    let .Some(tokens) = tokens_in(json) else { fail .Unreadable }
+    let .Some(wrapped_user_key) = text_in(json, "Key") else { fail .Unreadable }
+    .SignedIn(SignedIn { tokens, wrapped_user_key })
+}
+
+pub fn refresh_request(platform: Platform, refresh_token: str) -> Request {
+    let form = ""
+    push_form(mut form, "grant_type", "refresh_token")
+    push_form(mut form, "client_id", client_id(platform))
+    push_form(mut form, "refresh_token", refresh_token)
+    request(.Post, "/identity/connect/token", .Form(form))
+}
+
+/// A refused refresh means the person has to sign in again.
+pub fn read_refresh(response: Response) -> Tokens fails { Refusal } {
+    if response.status == 400 { fail .SignedOut }
+    if response.refusal() is .Some(refusal) { fail move refusal }
+    let .Some(json) = parsed(response.body) else { fail .Unreadable }
+    let .Some(tokens) = tokens_in(json) else { fail .Unreadable }
+    tokens
+}

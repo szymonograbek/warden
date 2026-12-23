@@ -1,0 +1,34 @@
+namespace session
+
+/// Adds an item. The server chooses its ID, so sync afterwards to read it.
+pub fn OpenVault.create_item(open: OpenVault, item: vault.Item) -> Request needs { std.sys.Random } fails { bitwarden.Error, std.os.Errno } {
+    let is_new_account = open.keys.user is .Cose(_)
+    let format: bitwarden.ItemFormat = if is_new_account && item.organization_id.is_none() { .Sealed } else { .Classic }
+    request(.Post, "/api/ciphers", .Json(open.keys.create_item_request(item, format)?))
+}
+
+/// Replaces an item that this vault was opened with.
+pub fn OpenVault.update_item(open: OpenVault, item: vault.Item) -> Request needs { std.sys.Random } fails { bitwarden.Error, std.os.Errno, NotFound } {
+    let stored = open.stored.get(item.id)?
+    request(.Put, "/api/ciphers/${item.id}", .Json(open.keys.update_item_request(item, stored)?))
+}
+
+pub fn move_to_trash(item_id: str) -> Request { request(.Put, "/api/ciphers/$item_id/delete", .Empty) }
+
+pub fn restore_from_trash(item_id: str) -> Request { request(.Put, "/api/ciphers/$item_id/restore", .Empty) }
+
+pub fn delete_forever(item_id: str) -> Request { request(.Delete, "/api/ciphers/$item_id", .Empty) }
+
+pub fn archive(item_id: str) -> Request { request(.Put, "/api/ciphers/$item_id/archive", .Empty) }
+
+pub fn unarchive(item_id: str) -> Request { request(.Put, "/api/ciphers/$item_id/unarchive", .Empty) }
+
+pub fn OpenVault.create_folder(open: OpenVault, name: str) -> Request needs { std.sys.Random } fails { std.os.Errno } {
+    request(.Post, "/api/folders", .Json(open.keys.folder_request(name)?))
+}
+
+pub fn OpenVault.rename_folder(open: OpenVault, folder: vault.Folder) -> Request needs { std.sys.Random } fails { std.os.Errno } {
+    request(.Put, "/api/folders/${folder.id}", .Json(open.keys.folder_request(folder.name)?))
+}
+
+pub fn delete_folder(folder_id: str) -> Request { request(.Delete, "/api/folders/$folder_id", .Empty) }

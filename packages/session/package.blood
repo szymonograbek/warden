@@ -1,0 +1,6 @@
+Package {
+    name: "session"
+    version: "0.1.0"
+    caps: [.Random]
+    deps: [Dep { name: "bitwarden", caps: [.Random] }, Dep { name: "cipher" }, Dep { name: "vault" }]
+}

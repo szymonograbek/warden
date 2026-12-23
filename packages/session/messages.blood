@@ -1,0 +1,126 @@
+namespace session
+
+@derive(Copy, Eq, Show)
+pub enum Method {
+    Get
+    Post
+    Put
+    Delete
+}
+
+@derive(Eq)
+pub enum Body {
+    Empty
+    Json(str)
+    Form(str)
+}
+
+/// One HTTP request for the caller to send. `path` starts with `/` and goes after the server's address.
+@derive(Eq)
+pub struct Request {
+    pub method: Method
+    pub path: str
+    pub body: Body
+}
+
+@derive(Eq)
+pub struct Response {
+    pub status: u16
+    pub body: str
+}
+
+@derive(Eq, Show)
+pub enum Refusal {
+    /// The access token has expired or was revoked. Refresh it and try again.
+    SignedOut
+    /// The item changed on the server since this copy was read. Sync and try again.
+    OutOfDate
+    /// The server's own explanation.
+    Refused { message: str }
+    /// The reply is not one a Bitwarden server gives.
+    Unreadable
+}
+
+/// Bitwarden servers hide newer kinds of items from clients that report an older version.
+priv const CLIENT_VERSION: str = "2026.11.5"
+
+@derive(Copy, Eq, Show)
+pub enum Platform {
+    Mac
+    Iphone
+    Chrome
+    CommandLine
+}
+
+pub struct Device {
+    pub platform: Platform
+    pub name: str
+    /// A UUID made on first use and kept. The server ties remembered sign-ins to it.
+    pub id: str
+}
+
+priv fn device_type(platform: Platform) -> str {
+    match platform {
+        .Iphone => "1"
+        .Chrome => "2"
+        .Mac => "7"
+        .CommandLine => "24"
+    }
+}
+
+priv fn client_id(platform: Platform) -> str {
+    match platform {
+        .Iphone => "mobile"
+        .Chrome => "browser"
+        .Mac => "desktop"
+        .CommandLine => "cli"
+    }
+}
+
+pub fn Request.headers(request: Request, platform: Platform, access_token: Option<str>) -> Vec<(str, str)> {
+    let headers = [
+        ("Accept", "application/json"),
+        ("Bitwarden-Client-Name", client_id(platform)),
+        ("Bitwarden-Client-Version", CLIENT_VERSION),
+        ("Device-Type", device_type(platform)),
+    ].to_vec()
+    match request.body {
+        .Empty => {}
+        .Json(_) => headers.push(("Content-Type", "application/json"))
+        .Form(_) => headers.push(("Content-Type", "application/x-www-form-urlencoded"))
+    }
+    if access_token is .Some(token) { headers.push(("Authorization", "Bearer $token")) }
+    headers
+}
+
+priv fn request(method: Method, path: str, move body: Body) -> Request { Request { method, path: path.clone(), body } }
+
+priv fn text_in(json: std.json.Value, name: str) -> Option<str> {
+    if json.get_view(name) is .Some(value) { value.as_str() } else { .None }
+}
+
+priv fn number_in(json: std.json.Value, name: str) -> Option<u64> {
+    if json.get_view(name) is .Some(value) { value.as_u64() } else { .None }
+}
+
+priv fn parsed(body: str) -> Option<std.json.Value> {
+    (try std.json.Value.parse(body)).ok()
+}
+
+priv fn message_in(body: str) -> Option<str> {
+    let .Some(json) = parsed(body) else { return .None }
+    if text_in(json, "message") is .Some(message) && !message.is_empty() { return .Some(message) }
+    for name in ["errorModel", "ErrorModel"] {
+        if json.get_view(name) is .Some(model) {
+            for label in ["message", "Message"] { if text_in(model, label) is .Some(message) { return .Some(message) } }
+        }
+    }
+    .None
+}
+
+pub fn Response.refusal(response: Response) -> Option<Refusal> {
+    if response.status >= 200 && response.status < 300 { return .None }
+    if response.status == 401 { return .Some(.SignedOut) }
+    let .Some(message) = message_in(response.body) else { return .Some(.Unreadable) }
+    if message.contains("out of date") { .Some(.OutOfDate) } else { .Some(.Refused { message }) }
+}

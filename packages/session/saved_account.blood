@@ -1,0 +1,99 @@
+namespace session
+
+/// What a device keeps on disk to unlock again without a connection. It holds no readable secret:
+/// the user key opens only with the master password, and the refresh token only with the user key.
+pub struct SavedAccount {
+    pub server: str
+    pub email: str
+    pub device_id: str
+    pub rules: PasswordRules
+    pub wrapped_user_key: str
+    priv sealed_refresh_token: str
+    pub sync: str
+}
+
+@derive(Eq, Show)
+pub enum UnlockError {
+    WrongPassword
+    /// The saved file is damaged or from a newer version. Sign in again.
+    Unusable
+}
+
+pub fn SavedAccount.new(server: str, email: str, device_id: str, rules: PasswordRules, signed_in: SignedIn, user_key: bitwarden.SymmetricKey, sync: str) -> SavedAccount needs { std.sys.Random } fails { std.os.Errno } {
+    SavedAccount {
+        server: server.clone()
+        email: email.clone()
+        device_id: device_id.clone()
+        rules: rules.clone()
+        wrapped_user_key: signed_in.wrapped_user_key.clone()
+        sealed_refresh_token: user_key.seal_text(signed_in.tokens.refresh)?
+        sync: sync.clone()
+    }
+}
+
+pub fn SavedAccount.unlock(account: SavedAccount, password: str) -> bitwarden.SymmetricKey fails { UnlockError } {
+    try {
+        let master = bitwarden.MasterKey.derive(password, account.rules.salt, account.rules.kdf)?
+        defer bitwarden.MasterKey.wipe(mut master)
+        master.open_user_key(account.wrapped_user_key)?
+    } catch {
+        bitwarden.Error.WrongKey => fail .WrongPassword
+        bitwarden.Error.Unsupported => fail .Unusable
+    }
+}
+
+pub fn SavedAccount.refresh_token(account: SavedAccount, user_key: bitwarden.SymmetricKey) -> str fails { UnlockError } {
+    try { user_key.open_text(account.sealed_refresh_token)? } catch { _ => fail .Unusable }
+}
+
+pub fn SavedAccount.set_refresh_token(mut account: SavedAccount, user_key: bitwarden.SymmetricKey, token: str) needs { std.sys.Random } fails { std.os.Errno } {
+    account.sealed_refresh_token = user_key.seal_text(token)?
+}
+
+priv const SAVED_VERSION: u64 = 1
+
+pub fn SavedAccount.to_text(account: SavedAccount) -> str {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_u64("version", SAVED_VERSION)
+    writer.field_str("server", account.server)
+    writer.field_str("email", account.email)
+    writer.field_str("deviceId", account.device_id)
+    writer.field_str("salt", account.rules.salt)
+    match account.rules.kdf {
+        .Pbkdf2 { iterations } => {
+            writer.field_u64("kdf", 0)
+            writer.field_u64("kdfIterations", iterations.to_u64())
+        }
+        .Argon2id { iterations, memory_mib, parallelism } => {
+            writer.field_u64("kdf", 1)
+            writer.field_u64("kdfIterations", iterations.to_u64())
+            writer.field_u64("kdfMemory", memory_mib.to_u64())
+            writer.field_u64("kdfParallelism", parallelism.to_u64())
+        }
+    }
+    writer.field_str("userKey", account.wrapped_user_key)
+    writer.field_str("refreshToken", account.sealed_refresh_token)
+    writer.field_str("sync", account.sync)
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}
+
+priv fn saved_account_in(json: std.json.Value) -> Option<SavedAccount> {
+    if number_in(json, "version")? != SAVED_VERSION { return .None }
+    .Some(SavedAccount {
+        server: text_in(json, "server")?
+        email: text_in(json, "email")?
+        device_id: text_in(json, "deviceId")?
+        rules: PasswordRules { kdf: kdf_in(json)?, salt: text_in(json, "salt")? }
+        wrapped_user_key: text_in(json, "userKey")?
+        sealed_refresh_token: text_in(json, "refreshToken")?
+        sync: text_in(json, "sync")?
+    })
+}
+
+pub fn SavedAccount.from_text(text: str) -> SavedAccount fails { UnlockError } {
+    let .Some(json) = parsed(text) else { fail .Unusable }
+    let .Some(account) = saved_account_in(json) else { fail .Unusable }
+    account
+}

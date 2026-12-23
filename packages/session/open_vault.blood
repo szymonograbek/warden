@@ -1,0 +1,85 @@
+namespace session
+
+/// An item this version cannot open. It stays on the server untouched.
+@derive(Eq)
+pub struct UnreadableItem {
+    pub id: str
+    pub reason: bitwarden.Error
+}
+
+/// The decrypted vault, read from the server's copy.
+pub struct OpenVault {
+    pub items: Vec<vault.Item>
+    pub folders: Vec<vault.Folder>
+    pub unreadable: Vec<UnreadableItem>
+    priv keys: bitwarden.Keys
+    priv stored: Map<str, std.json.Value>
+}
+
+pub fn sync_request() -> Request { request(.Get, "/api/sync?excludeDomains=true", .Empty) }
+
+/// The body to keep for unlocking without a connection. Every secret in it is encrypted.
+pub fn read_sync(response: Response) -> str fails { Refusal } {
+    if response.refusal() is .Some(refusal) { fail move refusal }
+    response.body.clone()
+}
+
+priv fn list_in(json: std.json.Value, name: str) -> Vec<std.json.Value> {
+    let found: Vec<std.json.Value> = []
+    if json.get_view(name) is .Some(list) {
+        for i in 0..list.len() { if list.at_view(i) is .Some(entry) { found.push(entry.to_owned()) } }
+    }
+    found
+}
+
+priv fn wrapped_private_key(profile: std.json.Value) -> Option<str> {
+    if text_in(profile, "privateKey") is .Some(wrapped) { return .Some(wrapped) }
+    let account_keys = profile.get_view("accountKeys")?
+    let pair = account_keys.get_view("publicKeyEncryptionKeyPair")?
+    text_in(pair, "wrappedPrivateKey")
+}
+
+/// Items of an organization whose key cannot be opened are reported as unreadable one by one.
+priv fn add_organizations(mut keys: bitwarden.Keys, profile: std.json.Value) {
+    let organizations = list_in(profile, "organizations")
+    if organizations.is_empty() { return }
+    let .Some(wrapped) = wrapped_private_key(profile) else { return }
+    let .Ok(private_key) = (try keys.user.open_private_key(wrapped)) else { return }
+    for organization in organizations {
+        if text_in(organization, "id") is .Some(id) && text_in(organization, "key") is .Some(key) {
+            try { keys.add_organization(id, key, private_key)? } catch { bitwarden.Error.WrongKey | bitwarden.Error.Unsupported => {} }
+        }
+    }
+    cipher.RsaPrivateKey.wipe(mut private_key)
+}
+
+pub fn OpenVault.read(move user_key: bitwarden.SymmetricKey, sync: str) -> OpenVault fails { Refusal } {
+    let .Some(json) = parsed(sync) else { fail .Unreadable }
+    let .Some(profile) = json.get_view("profile") else { fail .Unreadable }
+    let keys = bitwarden.Keys.new(move user_key)
+    add_organizations(mut keys, profile)
+    let folders: Vec<vault.Folder> = []
+    for folder in list_in(json, "folders") {
+        if (try keys.open_folder(folder)) is .Ok(opened) { folders.push(opened) }
+    }
+    let items: Vec<vault.Item> = []
+    let unreadable: Vec<UnreadableItem> = []
+    let stored: Map<str, std.json.Value> = Map.new()
+    for entry in list_in(json, "ciphers") {
+        let .Some(id) = text_in(entry, "id") else { fail .Unreadable }
+        match (try keys.open_item(entry)) {
+            .Ok(item) => items.push(item)
+            .Err(reason) => unreadable.push(UnreadableItem { id: id.clone(), reason })
+        }
+        stored.insert(id, entry.clone())
+    }
+    OpenVault { items, folders, unreadable, keys, stored }
+}
+
+/// Wipes the keys. The decrypted items are freed with the value.
+pub fn OpenVault.lock(move open: OpenVault) {
+    let OpenVault { keys, .. } = move open
+    bitwarden.Keys.wipe(move keys)
+}
+
+pub fn OpenVault.user_key(open: OpenVault) -> bitwarden.SymmetricKey { open.keys.user.clone() }
