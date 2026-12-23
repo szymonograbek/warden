@@ -345,7 +345,7 @@ test "removing a custom field or a website removes that one" {
 fn asking() -> Model {
     let m = three()
     let _ = update(mut m, .Host(.AgentsChanged(AgentAccess {
-        requests: [AgentRequest { id: "r1", agent: "Deploy bot", items: ["Alder"], reason: "Release", seconds: 900, reads_values: false, asked_at: NOW }]
+        requests: [AgentRequest { id: "r1", agent: "Deploy bot", items: ["Alder"], reason: "Release", seconds: 900, access: .UseItems, asked_at: NOW }]
         leases: [Lease { id: "l1", agent: "Deploy bot", items: ["Birch"], reads_values: false, expires_at: NOW + 60 }]
     })))
     m
@@ -361,6 +361,14 @@ test "approving an agent needs a proof, and a wrong one approves nothing" {
     assert session(m).agents.requests.len() == 1
     let _ = update(mut m, .Proof(.Submit))
     let _ = update(mut m, .Host(.ProofAccepted))
+    assert session(m).agents.requests.is_empty()
+}
+
+test "connecting a browser takes one click" {
+    let m = asking()
+    let browser = AgentRequest { id: "r2", agent: "Ardia", items: ["Whole vault"], reason: "", seconds: 600, access: .ConnectBrowser, asked_at: NOW }
+    let _ = update(mut m, .Host(.AgentsChanged(AgentAccess { requests: [browser] })))
+    assert update(mut m, .Agents(.Approve("r2"))) == [.ConnectBrowser("r2")]
     assert session(m).agents.requests.is_empty()
 }
 

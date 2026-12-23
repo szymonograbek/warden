@@ -141,6 +141,7 @@ priv fn Client.carry_out(mut client: Client, effect: screens.Effect, now: i64) -
         .Generate(recipe) => generate(recipe)
         .CheckProof(proof) => client.check_proof(proof)
         .Approve { request_id, proof } => client.approve(request_id, proof, now)
+        .ConnectBrowser(id) => client.connect_browser(id, now)
         .Deny(id) => client.tell_agent(.DenyLease { lease: id.clone() }, now)
         .Revoke(id) => client.tell_agent(.RevokeLease { lease: id.clone() }, now)
         .Copy { .. } | .Paste(_) | .OpenSite(_) | .Focus(_) | .ShowApp | .KeepSidebarWidth(_) => nothing()

@@ -1,7 +1,8 @@
 import type { LoginSummary, SecondStep } from '../commands.ts';
 import { Refused, ask, type PopupState, type Secret } from '../shared/messages.ts';
-import { button, field, form, h, icon, labels, monogram, type IconName } from './elements.ts';
+import { button, field, form, h, icon, labels, monogram, problemLine, type IconName } from './elements.ts';
 import { digestOf } from './digest.ts';
+import { whenVaultChanges } from './overlay-page.ts';
 
 const root = document.querySelector('main') ?? document.body;
 const isOwnWindow = (await chrome.windows.getCurrent()).type === 'popup';
@@ -37,6 +38,35 @@ const mark = (): HTMLElement => {
 
 function finished(): void {
   window.close();
+}
+
+const problemOf = (problem: string | undefined): HTMLElement => {
+  const line = problemLine();
+  line.textContent = problem ?? '';
+  return line;
+};
+
+let isWaitingForApp = false;
+
+async function connect(): Promise<void> {
+  isWaitingForApp = true;
+  await ask('connect', {});
+  await draw();
+}
+
+function showConnect(problem?: string): void {
+  const start = button('primary', 'Connect to the Warden app', () => void connect());
+  root.replaceChildren(
+    h('section', { class: 'welcome' }, mark(), h('h1', {}, 'Open your vault here'), h('p', { class: 'note' }, 'The Warden app on this computer can sign you in. You agree to it there once, with nothing to type.'), problemOf(problem), h('div', { class: 'choices' }, start, button('plain', 'Sign in with a password instead', showSignIn))),
+  );
+  start.focus();
+}
+
+function showConnecting(): void {
+  const stop = button('plain', 'Cancel', () => void ask('stop_connecting', {}));
+  root.replaceChildren(
+    h('section', { class: 'welcome' }, mark(), h('h1', {}, 'Waiting for the Warden app'), h('p', { class: 'note', role: 'status' }, 'Unlock the app if it asks, then choose Connect there. This window may close meanwhile.'), h('div', { class: 'choices' }, stop)),
+  );
 }
 
 function showSignIn(): void {
@@ -81,9 +111,9 @@ function showLocked(state: Extract<PopupState, { kind: 'locked' }>): void {
   };
   const signOut = button('plain', 'Sign out', async () => {
     await ask('sign_out', {});
-    showSignIn();
+    await draw();
   });
-  root.replaceChildren(h('section', { class: 'welcome' }, mark(), h('h1', {}, 'Unlock Warden'), h('p', { class: 'note' }, state.email), form([password.row], 'Unlock', send, signOut)));
+  root.replaceChildren(h('section', { class: 'welcome' }, mark(), h('h1', {}, 'Unlock Warden'), h('p', { class: 'note' }, state.email), form([password.row], 'Unlock', send, signOut), problemOf(state.problem), ...(state.hasApp ? [button('plain', 'Unlock with the Warden app', () => void connect())] : [])));
   password.input.focus();
 }
 
@@ -188,15 +218,23 @@ window.addEventListener('keydown', (event) => {
 
 async function draw(): Promise<void> {
   const state = await ask('popup_state', {});
+  if (isWaitingForApp && isOwnWindow && state.kind === 'unlocked') return finished();
+  isWaitingForApp = state.kind === 'connecting';
   switch (state.kind) {
     case 'signed_out':
-      return showSignIn();
+      return state.hasApp ? showConnect(state.problem) : showSignIn();
+    case 'connecting':
+      return showConnecting();
     case 'locked':
       return showLocked(state);
     case 'unlocked':
       return showVault(state);
   }
 }
+
+whenVaultChanges(() => {
+  if (isWaitingForApp) void draw();
+});
 
 draw().catch((problem: unknown) => {
   root.replaceChildren(h('p', { class: 'empty' }, problem instanceof Refused ? problem.message : 'Warden could not start. Reload the extension.'));

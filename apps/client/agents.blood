@@ -95,9 +95,7 @@ priv fn Client.hand_over(mut client: Client, now: i64) needs { Agent } {
             client.unlock_agent(key, now)
         }
         .Err(leases.Trouble { problem: .NotSignedIn, .. }) => {
-            let account = open.live.account.clone()
-            account.sync = EMPTY_SYNC.clone()
-            let _ = try Agent.ask(.UseAccount { account: account.to_text(), key: key.clone() })
+            let _ = try Agent.ask(.UseAccount { account: open.live.account.without_items().to_text(), key: key.clone() })
             client.agent_until = now + UNLOCKED_SECONDS
         }
         .Err(leases.Trouble { problem: .NoAgent, .. }) => client.handover = .WaitingForAgent
@@ -121,9 +119,6 @@ priv fn Client.extend_agent(mut client: Client, status: leases.AgentStatus, now:
 }
 
 priv const CLOCK_SLACK_SECONDS: i64 = 60
-
-/// The agent reads the vault from the server itself. A whole vault can be longer than the agent accepts.
-priv const EMPTY_SYNC: str = "{\"profile\":{},\"folders\":[],\"ciphers\":[]}"
 
 priv fn encoded_key(user_key: bitwarden.SymmetricKey) -> str {
     let encoded = user_key.to_encoded()
@@ -150,6 +145,14 @@ fn Client.approve(mut client: Client, request_id: str, proof: screens.Proof, now
             client.with_agents(move reply, now)
         }
     }
+}
+
+/// The click itself is the proof: only this app holds the key of the vault it shows.
+fn Client.connect_browser(mut client: Client, request_id: str, now: i64) -> Answer needs { Agent, KeyStore } {
+    let .Some(open) = client.open else { return nothing() }
+    let key = encoded_key(open.live.user_key)
+    defer std.text.zeroize(mut key)
+    client.tell_agent(.ApproveLease { lease: request_id.clone(), proof: .UserKey { base64: key.clone() } }, now)
 }
 
 /// The screens take a request away before the agent has answered, so what the agent holds is always sent back.
@@ -184,10 +187,9 @@ priv fn access_in(overview: leases.Overview) -> screens.AgentAccess {
         let id = lease.id.clone()
         let agent = leases.on_one_line(lease.agent, 60)
         let items = [leases.on_one_line(item.name, 200) for item in lease.items]
-        let reads_values = lease.access == .Read
         match lease.state {
-            .Waiting { .. } => access.requests.push(screens.AgentRequest { id, agent, items, reason: leases.on_one_line(lease.reason, 500), seconds: lease.seconds.to_i64(), reads_values, asked_at: lease.asked_at.to_i64() })
-            .Active { until } => access.leases.push(screens.Lease { id, agent, items, reads_values, expires_at: until.to_i64() })
+            .Waiting { .. } => access.requests.push(screens.AgentRequest { id, agent, items, reason: leases.on_one_line(lease.reason, 500), seconds: lease.seconds.to_i64(), access: requested_access(lease.access), asked_at: lease.asked_at.to_i64() })
+            .Active { until } => access.leases.push(screens.Lease { id, agent, items, reads_values: lease.access == .Read, expires_at: until.to_i64() })
             _ => {}
         }
     }
@@ -196,6 +198,14 @@ priv fn access_in(overview: leases.Overview) -> screens.AgentAccess {
         if shown_event(done.event) is .Some(event) { access.activity.push(screens.Activity { at: done.at.to_i64(), agent: leases.on_one_line(done.agent, 60), event, items: [leases.on_one_line(name, 200) for name in done.items] }) }
     }
     access
+}
+
+priv fn requested_access(access: leases.Access) -> screens.RequestedAccess {
+    match access {
+        .Read => .ReadValues
+        .Run | .SignOnce => .UseItems
+        .Connect => .ConnectBrowser
+    }
 }
 
 priv fn shown_event(event: leases.AuditEvent) -> Option<screens.AgentEvent> {

@@ -171,6 +171,7 @@ pub enum Effect {
     OpenSite(str)
     CheckProof(Proof)
     Approve { request_id: str, proof: Proof }
+    ConnectBrowser(str)
     Deny(str)
     Revoke(str)
     Focus(FocusTarget)

@@ -17,6 +17,8 @@ pub enum Request {
     UseAccount { account: str, key: str }
     /// Only for a trusted browser. `link` is what `session.browser_link` makes.
     OpenBrowser { link: str }
+    /// Only for a trusted browser without an account. The answer comes once a person has approved it.
+    ConnectBrowser
     Lock
     Stop
     Sync
@@ -113,6 +115,8 @@ pub enum Reply {
     Overview { overview: Overview }
     Values { values: Vec<FieldValue> }
     UserKey { base64url: str }
+    /// `account` is a saved account file without items, which the browser reads from the server itself.
+    Connected { account: str, base64url: str }
     Stored { item: ItemRef, field_names: Vec<str> }
     Failed { problem: Problem, message: str }
 }

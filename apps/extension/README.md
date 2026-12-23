@@ -18,7 +18,7 @@ bun run check                  # types
 
 1. Open `chrome://extensions` and turn on Developer mode.
 2. Choose "Load unpacked" and pick the `build/extension` folder at the root of the repository.
-3. Pin Warden, click it, and sign in with your server's address, email and master password.
+3. Pin Warden and click it. With the Mac app installed, choose "Connect to the Warden app" and then Connect in the app. Otherwise sign in with your server's address, email and master password.
 
 After a rebuild, press the reload button on Warden's card and reload the open pages. Chrome 127 or newer is needed. The server needs a certificate that Chrome trusts.
 
@@ -47,7 +47,7 @@ After a rebuild, press the reload button on Warden's card and reload the open pa
 | all `http` and `https` sites | fields can be on any page, and the vault can be on any server |
 | `storage`, `unlimitedStorage` | the encrypted vault can be larger than the usual 10 MB |
 | `alarms` | syncing every five minutes and locking when unused |
-| `nativeMessaging` | opening together with the Warden app |
+| `nativeMessaging` | signing in and opening together with the Warden app |
 | `clipboardWrite`, `clipboardRead`, `offscreen` | a copied secret is removed after a minute, only if it is still on the clipboard |
 
 ## Test
@@ -62,6 +62,6 @@ SERVER=https://localhost:PORT EVIDENCE=/folder/for/screenshots-and-log \
 bun run test
 ```
 
-With `WARDEN` set to the `warden` program and `WARDEN_HOME` to the folder of an unlocked agent on the same account, it also checks opening together with the app. That locks the agent at the end.
+With `WARDEN` set to the `warden` program and `WARDEN_HOME` to the folder of an unlocked agent on the same account, it also checks signing in and opening together with the app. That locks the agent at the end.
 
 `ONLY='passkey|split'` runs the steps whose names match, on a session kept in `build/test-session.json`. Vaultwarden allows about one sign-in a minute, so prefer it while working. The test removes the items it made and leaves its Chrome profiles in the temporary folder.

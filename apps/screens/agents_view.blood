@@ -14,7 +14,7 @@ pub fn draw_agents(mut v: ui.View<Msg>, m: Session, p: Page, b: ui.Box) {
                     words(mut v, "detail", "AI agents ask here before they use anything in your vault.", s.words(13.0, s.muted))
                 }
                 if a.requests.is_empty() { draw_quiet(mut v, "none", "No agent is waiting for an answer.", s) }
-                for request in a.requests { draw_request(mut v, request, p) }
+                for request in a.requests { if request.access == .ConnectBrowser { draw_connection(mut v, request, p) } else { draw_request(mut v, request, p) } }
                 titled_group(mut v, "leases", "Can use items now", s) { mut v =>
                     if a.leases.is_empty() { draw_row_text(mut v, "none", "No agent has access.", s) }
                     for i in 0..a.leases.len() {
@@ -45,24 +45,39 @@ priv fn draw_row_text(mut v: ui.View<Msg>, key: str, text: str, s: Skin) {
 
 priv fn draw_request(mut v: ui.View<Msg>, r: AgentRequest, p: Page) {
     let s = p.s
-    let style = v.style(ui.Style { bg: .Some(s.accent_wash), border_w: 1.0, border: .Some(s.accent.with_alpha(0.45)), radius: 12.0 })
-    v.col("request ${r.id}", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0), style }) { mut v =>
-        v.col("who", ui.Box { gap: 3.0 }) { mut v =>
-            words(mut v, "agent", "${r.agent} wants to use ${count_items(r.items.len())}", s.words(15.0, s.text, ui.FACE_SEMIBOLD))
-            words(mut v, "when", "Asked ${ago(r.asked_at, p.now)}", s.words(12.0, s.muted))
-        }
+    question_box(mut v, r, "${r.agent} wants to use ${count_items(r.items.len())}", "Approve", p) { mut v =>
         labelled(mut v, "items", if r.items.len() == 1 { "Item" } else { "Items" }, std.text.join(r.items, ", "), s)
         labelled(mut v, "reason", "Reason it gave", r.reason, s)
         labelled(mut v, "time", "For", duration(r.seconds), s)
-        if r.reads_values {
-            v.row("reads", ui.Box { gap: 6.0, align: .Start }) { mut v =>
-                symbol(mut v, "icon", "exclamationmark.triangle.fill", s.pt(16.0), s.pt(12.0), s.warn)
-                words(mut v, "text", "It will read the values themselves, so they may end up in its conversation.", s.words(12.5, s.warn))
-            }
+        if r.access == .ReadValues { draw_read_warning(mut v, s) }
+    }
+}
+
+priv fn draw_read_warning(mut v: ui.View<Msg>, s: Skin) {
+    v.row("reads", ui.Box { gap: 6.0, align: .Start }) { mut v =>
+        symbol(mut v, "icon", "exclamationmark.triangle.fill", s.pt(16.0), s.pt(12.0), s.warn)
+        words(mut v, "text", "It will read the values themselves, so they may end up in its conversation.", s.words(12.5, s.warn))
+    }
+}
+
+priv fn draw_connection(mut v: ui.View<Msg>, r: AgentRequest, p: Page) {
+    question_box(mut v, r, "${r.agent} wants to open your vault", "Connect", p) { mut v =>
+        words(mut v, "what", "Warden's extension there signs in to your account and fills your logins. Connect only if you just asked for this in ${r.agent}.", p.s.words(13.5, p.s.text))
+    }
+}
+
+priv fn question_box(mut v: ui.View<Msg>, r: AgentRequest, title: str, yes: str, p: Page, details: (mut ui.View<Msg>) -> ()) {
+    let s = p.s
+    let style = v.style(ui.Style { bg: .Some(s.accent_wash), border_w: 1.0, border: .Some(s.accent.with_alpha(0.45)), radius: 12.0 })
+    v.col("request ${r.id}", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0), style }) { mut v =>
+        v.col("who", ui.Box { gap: 3.0 }) { mut v =>
+            words(mut v, "agent", title, s.words(15.0, s.text, ui.FACE_SEMIBOLD))
+            words(mut v, "when", "Asked ${ago(r.asked_at, p.now)}", s.words(12.0, s.muted))
         }
+        details(mut v)
         v.row("answer", ui.Box { gap: 8.0, justify: .End }) { mut v =>
             button(mut v, "deny", "Deny", .Plain, s, .Agents(.Deny(r.id.clone())))
-            button(mut v, "approve", "Approve", .Primary, s, .Agents(.Approve(r.id.clone())))
+            button(mut v, "approve", yes, .Primary, s, .Agents(.Approve(r.id.clone())))
         }
     }
 }

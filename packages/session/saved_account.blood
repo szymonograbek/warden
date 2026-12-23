@@ -50,6 +50,15 @@ pub fn SavedAccount.set_refresh_token(mut account: SavedAccount, user_key: bitwa
     account.sealed_refresh_token = user_key.seal_text(token)?
 }
 
+/// The account for another program on this computer, which then reads the items from the server.
+pub fn SavedAccount.without_items(account: SavedAccount) -> SavedAccount {
+    let shared = account.clone()
+    shared.sync = EMPTY_SYNC.clone()
+    shared
+}
+
+priv const EMPTY_SYNC: str = "{\"profile\":{},\"folders\":[],\"ciphers\":[]}"
+
 priv const SAVED_VERSION: u64 = 1
 
 pub fn SavedAccount.to_text(account: SavedAccount) -> str {

@@ -4,6 +4,8 @@ priv const SYNC_EVERY_SECONDS: u64 = 10 * 60
 priv const MOST_ACTIVITIES: u64 = 50
 priv const LONGEST_WAIT_SECONDS_FOR_LEASE: u64 = 10 * 60
 
+priv const UNKNOWN_BROWSER: str = "Only a browser that Warden knows may ask for this."
+
 pub struct Agent {
     priv account: Option<session.SavedAccount>
     priv unlocked: Option<Unlocked>
@@ -41,7 +43,13 @@ priv struct Waiting {
     connection: u64
     lease: str
     until: u64
-    signature: Option<ssh.SignRequest>
+    wants: Wanted
+}
+
+priv enum Wanted {
+    Lease
+    Signature(ssh.SignRequest)
+    Connection
 }
 
 pub struct Answer {
@@ -110,8 +118,8 @@ pub fn Agent.disconnected(mut agent: Agent, connection: u64) {
     for waiting in agent.waiting {
         if waiting.connection != connection {
             kept.push(waiting.clone())
-        } else if waiting.signature.is_some() {
-            if (try agent.leases.revoke(waiting.lease)) is .Ok(lease) { agent.record_lease(.Revoked, lease, "", "ssh stopped waiting") }
+        } else if !(waiting.wants is .Lease) {
+            if (try agent.leases.revoke(waiting.lease)) is .Ok(lease) { agent.record_lease(.Revoked, lease, "", "the program stopped waiting") }
         }
     }
     agent.waiting = kept
@@ -147,7 +155,7 @@ pub fn Agent.lock(mut agent: Agent, why: str) {
     }
     for lease in agent.leases.end_all() { agent.record_lease(.Revoked, lease, "", "locked") }
     for waiting in std.mem.take(mut agent.waiting) {
-        agent.answers.push(Answer { connection: waiting.connection, reply: if waiting.signature.is_some() { .Ssh(.Failure) } else { .Client(locked_reply()) } })
+        agent.answers.push(Answer { connection: waiting.connection, reply: if waiting.wants is .Signature(_) { .Ssh(.Failure) } else { .Client(locked_reply()) } })
     }
     let kept: Vec<Question> = []
     for question in agent.queue {
@@ -166,7 +174,7 @@ priv fn leases.Request.needs_work(request: leases.Request) -> bool {
         .EditItem { .. } | .TrashItem { .. } | .RestoreItem { .. } | .DeleteForever { .. } | .StoreValues { .. } => true
         .ApproveLease { proof, .. } => proof is .Password { .. }
         .Status | .Lock | .Stop | .ListItems { .. } | .ShowItem { .. } | .RequestLease { .. } | .ListLeases | .Overview => false
-        .AwaitLease { .. } | .DenyLease { .. } | .RevokeLease { .. } | .ReadFields { .. } | .OpenBrowser { .. } => false
+        .AwaitLease { .. } | .DenyLease { .. } | .RevokeLease { .. } | .ReadFields { .. } | .OpenBrowser { .. } | .ConnectBrowser => false
     }
 }
 
@@ -231,7 +239,7 @@ priv fn Agent.answer(mut agent: Agent, question: Question, now: u64, new_id: str
         .AwaitLease { lease, seconds } => {
             let _ = agent.items()?
             let _ = agent.leases.get(lease) catch { refusal => fail refused_lease(refusal) }
-            agent.waiting.push(Waiting { connection: question.connection, lease: lease.clone(), until: now + std.num.min(seconds, LONGEST_WAIT_SECONDS_FOR_LEASE), signature: .None })
+            agent.waiting.push(Waiting { connection: question.connection, lease: lease.clone(), until: now + std.num.min(seconds, LONGEST_WAIT_SECONDS_FOR_LEASE), wants: .Lease })
             .None
         }
         .DenyLease { lease } => {
@@ -247,6 +255,14 @@ priv fn Agent.answer(mut agent: Agent, question: Question, now: u64, new_id: str
             .Some(.Lease { lease: revoked })
         }
         .OpenBrowser { link } => .Some(.UserKey { base64url: agent.open_browser(question.requester, link, now)? })
+        .ConnectBrowser => {
+            let _ = agent.items()?
+            if !question.requester.is_browser { fail leases.trouble(.Other, UNKNOWN_BROWSER) }
+            let request = LeaseRequest { items: [leases.ItemRef { id: "", name: "Whole vault" }], access: .Connect, reason: "Sign in to Warden's extension", requester: question.requester.clone(), seconds: APPROVAL_SECONDS }
+            let lease = agent.request_lease(request, new_id, now)?
+            agent.waiting.push(Waiting { connection: question.connection, lease: lease.id, until: now + APPROVAL_SECONDS, wants: .Connection })
+            .None
+        }
         .ReadFields { lease, fields, purpose, program } => .Some(.Values { values: agent.read_fields(question.requester, lease, fields, purpose, program, now)? })
         _ => .None
     }
@@ -279,7 +295,7 @@ priv fn Agent.mark_used(mut agent: Agent, now: u64) {
 priv fn Agent.open_browser(mut agent: Agent, requester: Requester, link: str, now: u64) -> str fails { leases.Trouble } {
     let _ = agent.items()?
     let .Some(held) = agent.unlocked else { fail leases.trouble(.Locked, LOCKED) }
-    if !requester.is_browser { fail leases.trouble(.Other, "Only a browser that Warden knows may ask for this.") }
+    if !requester.is_browser { fail leases.trouble(.Other, UNKNOWN_BROWSER) }
     if !std.crypto.ct_eq(std.bytes.of_str(link), std.bytes.of_str(session.browser_link(held.live.user_key))) { fail leases.trouble(.Other, "This browser was not opened with this vault's master password before.") }
     let key = held.live.user_key.to_encoded()
     defer std.mem.volatile_zero_slice(mut key)
@@ -625,7 +641,7 @@ priv fn Agent.sign_or_wait(mut agent: Agent, connection: u64, requester: Request
     }
     let request = LeaseRequest { items: [identity.item], access: .SignOnce, reason, requester: requester.clone(), seconds: SIGNATURE_SECONDS }
     let .Ok(lease) = (try agent.request_lease(request, new_id, now)) else { return .Some(.Failure) }
-    agent.waiting.push(Waiting { connection, lease: lease.id, until: now + SIGNATURE_SECONDS, signature: .Some(wanted.clone()) })
+    agent.waiting.push(Waiting { connection, lease: lease.id, until: now + SIGNATURE_SECONDS, wants: .Signature(wanted.clone()) })
     .None
 }
 
@@ -642,15 +658,17 @@ priv fn Agent.settle(mut agent: Agent, now: u64) {
         let is_answered = if found is .Ok(lease) { !lease.is_waiting() } else { true }
         if !is_answered && waiting.until > now {
             kept.push(waiting.clone())
-        } else if waiting.signature is .Some(wanted) {
-            let reply = if found is .Ok(lease) { agent.approved_signature(lease, wanted, now) } else { ssh.AgentReply.Failure }
-            agent.answers.push(Answer { connection: waiting.connection, reply: .Ssh(reply) })
-        } else {
-            agent.reply(waiting.connection, match found {
-                .Ok(lease) => .Lease { lease }
-                .Err(refusal) => .Failed { problem: .LeaseRefused, message: refusal.explain() }
-            })
+            continue
         }
+        let reply: AnswerReply = match found {
+            .Ok(lease) => match waiting.wants {
+                .Lease => .Client(.Lease { lease })
+                .Signature(wanted) => .Ssh(agent.approved_signature(lease, wanted, now))
+                .Connection => .Client(agent.approved_connection(lease, now))
+            }
+            .Err(refusal) => if waiting.wants is .Signature(_) { .Ssh(.Failure) } else { .Client(.Failed { problem: .LeaseRefused, message: refusal.explain() }) }
+        }
+        agent.answers.push(Answer { connection: waiting.connection, reply })
     }
     agent.waiting = kept
 }
@@ -663,6 +681,18 @@ priv fn Agent.approved_signature(mut agent: Agent, lease: leases.Lease, wanted: 
     agent.mark_used(now)
     agent.record_lease(.Used, lease, lease.requester, lease.reason)
     signed_reply(identity, wanted)
+}
+
+priv fn Agent.approved_connection(mut agent: Agent, lease: leases.Lease, now: u64) -> leases.Reply {
+    if !(lease.state is .Active { .. }) { return .Failed { problem: .LeaseRefused, message: "The request ${lease.state.describe()} in the Warden app." } }
+    let .Some(held) = agent.unlocked else { return locked_reply() }
+    let key = held.live.user_key.to_encoded()
+    defer std.mem.volatile_zero_slice(mut key)
+    let connected = leases.Reply.Connected { account: held.live.account.without_items().to_text(), base64url: std.enc.base64_str(key, .UrlNoPad) }
+    if (try agent.leases.mark_used(lease.id)).is_err() { return locked_reply() }
+    agent.mark_used(now)
+    agent.audit.push(AuditEntry { event: .Used, requester: lease.requester.clone(), lease: lease.id.clone(), detail: "signed in the browser's extension" })
+    connected
 }
 
 priv fn Agent.reply(mut agent: Agent, connection: u64, reply: leases.Reply) {

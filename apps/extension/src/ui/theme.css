@@ -71,6 +71,8 @@ form { display: grid; gap: 12px; }
 .welcome { display: grid; gap: 6px; margin: auto 0; padding: 28px 28px 32px; }
 .welcome form, .welcome > .actions { margin-top: 14px; }
 .welcome .primary { flex: 1; }
+.choices { display: grid; gap: 6px; margin-top: 14px; }
+.welcome form ~ .button { margin-top: 6px; }
 .mark { width: 44px; height: 44px; margin-bottom: 10px; }
 
 header { display: flex; align-items: center; gap: 6px; padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--line); }

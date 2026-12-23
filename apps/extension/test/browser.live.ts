@@ -560,6 +560,68 @@ if (WARDEN) {
     await tester.close();
     tester = await TestBrowser.open(CHROME, EXTENSION, tester.profile);
   };
+  const answerInWarden = async (words: string[]): Promise<void> => {
+    let hasTyped = false;
+    const answering = Bun.spawn([WARDEN, 'lease', ...words], {
+      terminal: {
+        data(terminal, shown) {
+          if (hasTyped || !new TextDecoder().decode(shown).includes('password')) return;
+          hasTyped = true;
+          terminal.write(`${PASSWORD}\r`);
+        },
+      },
+    });
+    check(`warden lease ${words[0]} works`, (await answering.exited) === 0);
+  };
+  const waitingRequest = (): Promise<string> => waitFor('the request in Warden', async () => {
+    const leases: { id: string; agent: string; state: { Waiting?: object } }[] = await Bun.$`${WARDEN} lease list --json`.json();
+    return leases.find((lease) => lease.state.Waiting)?.id;
+  });
+  await step('a new browser signs in with the app after one approval, with nothing typed in it', async () => {
+    const used = tester;
+    tester = await TestBrowser.open(CHROME, EXTENSION);
+    try {
+      tester.connectToWarden(WARDEN);
+      await visit('/login', async (page) => {
+        const popup = await tester.popup(page);
+        await popup.waitForSelector('.choices .primary');
+        await shoot(popup, 'connect-light');
+        await popup.click('.choices .primary');
+        const denied = await waitingRequest();
+        await shoot(popup, 'connect-waiting-light');
+        await answerInWarden(['deny', denied]);
+        await popup.waitForFunction(() => document.querySelector('.problem')?.textContent);
+        await shoot(popup, 'connect-denied-light');
+        await popup.click('.choices .primary');
+        const cancelled = await waitingRequest();
+        await popup.click('.choices .plain');
+        await popup.waitForSelector('.choices .primary');
+        await waitFor('the request to be withdrawn', async () => !(await Bun.$`${WARDEN} lease list --json`.json()).some((lease: { id: string; state: { Waiting?: object } }) => lease.id === cancelled && lease.state.Waiting));
+        await popup.click('.choices .primary');
+        const wanted = await waitingRequest();
+        await popup.close();
+        await answerInWarden(['approve', wanted]);
+      });
+      await waitFor('the extension to open', async () => (await tester.worker()).evaluate(async () => 'key' in (await chrome.storage.session.get('key'))));
+      await visit('/login', async (page) => {
+        await pick(page, 'input[name=email]', 'Ext shop');
+        await waitFor('the fill', async () => (await values(page))[1] === 'first-secret');
+      });
+      await visit('/login', async (page) => {
+        const popup = await tester.popup(page);
+        await popup.waitForSelector('[aria-label="Lock Warden"]');
+        await popup.click('[aria-label="Lock Warden"]');
+        await popup.waitForSelector('form ~ .button');
+        await shoot(popup, 'locked-with-app-light');
+        await popup.click('form ~ .button');
+        await answerInWarden(['approve', await waitingRequest()]);
+        await popup.waitForSelector('.entry');
+      });
+    } finally {
+      await tester.close();
+      tester = used;
+    }
+  });
   await step('after a restart of Chrome, an open Warden opens it without a password', async () => {
     if (ONLY) await enterPasswordInPopup();
     await restartChrome();

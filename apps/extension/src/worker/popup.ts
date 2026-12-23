@@ -1,5 +1,6 @@
 import { CommandFailed } from '../bridge.ts';
 import type { FillValues, PopupRequests, PopupState } from '../shared/messages.ts';
+import { isAppInstalled } from './app.ts';
 import { clearClipboardLater } from './clipboard.ts';
 import { siteName, type Frame } from './frames.ts';
 import { lockAfterMinutes, setLockAfter } from './locking.ts';
@@ -49,10 +50,13 @@ export class PopupFill {
 }
 
 async function popupState(vault: Vault): Promise<PopupState> {
+  if (vault.isConnecting) return { kind: 'connecting' };
   const status = await vault.run({ do: 'status' });
-  if (!status.signed_in) return { kind: 'signed_out' };
   const email = status.email ?? '';
-  if (!status.unlocked) return { kind: 'locked', server: status.server ?? '', email };
+  if (!status.unlocked) {
+    const app = { hasApp: await isAppInstalled(), ...(vault.connectionProblem ? { problem: vault.connectionProblem } : {}) };
+    return status.signed_in ? { kind: 'locked', email, ...app } : { kind: 'signed_out', ...app };
+  }
   const page = await pageInFront();
   const lockMinutes = await lockAfterMinutes();
   const unreadable = status.unreadable ?? 0;
@@ -80,6 +84,14 @@ export const popupHandlers = (vault: Vault, fill: PopupFill): Handlers<PopupRequ
     await vault.unlock(password);
     await reopenMenu();
     void vault.sync();
+    return null;
+  },
+  connect: async () => {
+    void vault.connectToApp().then((isOpen) => (isOpen ? reopenMenu() : undefined));
+    return null;
+  },
+  stop_connecting: async () => {
+    vault.stopConnecting();
     return null;
   },
   lock: async () => {

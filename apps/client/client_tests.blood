@@ -200,7 +200,7 @@ test "unlocking unlocks the agent once, and what agents ask for reaches the scre
         assert heard(asked).is_empty()
         let .Some(.AgentsChanged(access)) = client.agents_changed(100) else { fail NotFound {} }
         assert heard(asked) == [leases.Request.Unlock { proof: .UserKey { base64: key }, seconds: .None }]
-        assert access.requests.len() == 1 && access.leases.is_empty() && access.requests[0].reads_values && access.requests[0].asked_at == 90
+        assert access.requests.len() == 1 && access.leases.is_empty() && access.requests[0].access == .ReadValues && access.requests[0].asked_at == 90
         assert !access.requests[0].reason.contains("\n") && !access.requests[0].items[0].contains("\u{202e}")
         assert access.activity.len() == 2 && access.activity[0].agent == "codex" && access.activity[0].event == .Expired
         assert client.agents_changed(101).is_none() && heard(asked).is_empty()
@@ -259,6 +259,8 @@ test "an approval reaches the agent only after a proof, with the key that the pr
         let gone = client.perform(.Approve { request_id: "lease-0", proof: .Password(PASSWORD) }, 100)
         assert gone.replies[0] is .ProofRefused(_)
         let _ = heard(asked)
+        assert client.perform(.ConnectBrowser(AGENT_LEASE), 100).replies[0] is .AgentsChanged(_)
+        assert heard(asked) == [leases.Request.ApproveLease { lease: AGENT_LEASE, proof }]
         assert client.perform(.Deny(AGENT_LEASE), 100).replies[0] is .AgentsChanged(_)
         let _ = client.perform(.Revoke(AGENT_LEASE), 100)
         assert heard(asked) == [leases.Request.DenyLease { lease: AGENT_LEASE }, .RevokeLease { lease: AGENT_LEASE }]

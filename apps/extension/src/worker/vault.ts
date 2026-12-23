@@ -1,6 +1,6 @@
 import { Bridge, CommandFailed } from '../bridge.ts';
 import type { Commands } from '../commands.ts';
-import { keyFromApp } from './app.ts';
+import { accountFromApp, keyFromApp } from './app.ts';
 
 const HOUR_MS = 60 * 60_000;
 
@@ -23,6 +23,8 @@ export class Vault {
   #bridge: Bridge;
   readonly #changed: () => Promise<void>;
   #opening: Promise<void> | undefined;
+  #connecting: AbortController | undefined;
+  #connectionProblem: string | undefined;
 
   private constructor(bridge: Bridge, changed: () => Promise<void>) {
     this.#bridge = bridge;
@@ -32,10 +34,8 @@ export class Vault {
   static async restore(changed: () => Promise<void>): Promise<Vault> {
     await Promise.all([chrome.storage.local, chrome.storage.session].map((area) => area.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })));
     const vault = new Vault(await openBridge(), changed);
-    const { account } = await chrome.storage.local.get<{ account?: string }>('account');
-    if (!account) return vault;
     try {
-      await vault.#bridge.run({ do: 'load', account });
+      if (!(await vault.#loadSaved())) return vault;
       const { key } = await chrome.storage.session.get<{ key?: string }>('key');
       if (key) {
         await vault.#bridge.run({ do: 'unlock_with_key', key });
@@ -45,6 +45,12 @@ export class Vault {
       if (!(problem instanceof CommandFailed)) throw problem;
     }
     return vault;
+  }
+
+  async #loadSaved(): Promise<boolean> {
+    const { account } = await chrome.storage.local.get<{ account?: string }>('account');
+    if (account) await this.run({ do: 'load', account });
+    return account !== undefined;
   }
 
   run<Name extends keyof Commands>(command: { do: Name } & Commands[Name][0]): Promise<Commands[Name][1]> {
@@ -84,6 +90,52 @@ export class Vault {
       await this.run({ do: 'unlock_with_key', key });
     } catch (problem) {
       if (problem instanceof CommandFailed) return;
+      throw problem;
+    }
+    await chrome.storage.session.set({ toldAppAt: Date.now() });
+    await this.#opened();
+  }
+
+  get isConnecting(): boolean {
+    return this.#connecting !== undefined;
+  }
+
+  get connectionProblem(): string | undefined {
+    return this.#connectionProblem;
+  }
+
+  /** Signs in with the account of the Warden app on this computer. Answers whether that opened the vault. */
+  async connectToApp(): Promise<boolean> {
+    if (this.#connecting) return false;
+    const connecting = new AbortController();
+    this.#connecting = connecting;
+    this.#connectionProblem = undefined;
+    try {
+      await this.#takeAccount(await accountFromApp(connecting.signal));
+      return true;
+    } catch (problem) {
+      if (!connecting.signal.aborted) this.#connectionProblem = problem instanceof Error ? problem.message : 'Something went wrong.';
+      return false;
+    } finally {
+      this.#connecting = undefined;
+      await this.#changed();
+    }
+  }
+
+  stopConnecting(): void {
+    this.#connecting?.abort();
+  }
+
+  /** The app's account comes without items. Until they are read from the server, the saved account stays as it was. */
+  async #takeAccount({ account, key }: { account: string; key: string }): Promise<void> {
+    try {
+      await this.run({ do: 'load', account });
+      await this.run({ do: 'unlock_with_key', key });
+      await this.run({ do: 'sync' });
+    } catch (problem) {
+      await this.run({ do: 'lock' });
+      this.#bridge = await openBridge();
+      await this.#loadSaved();
       throw problem;
     }
     await chrome.storage.session.set({ toldAppAt: Date.now() });

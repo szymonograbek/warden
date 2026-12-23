@@ -44,13 +44,14 @@ One rule decides when the vault locks: two days without use, or the person locks
 
 ## The browser extension and the Mac app
 
-An open Mac app opens the extension, also after the browser restarts. The browser here is Google Chrome or Ardia: `leases.browsers` lists them.
+The Mac app signs the extension in, and then an open app opens it, also after the browser restarts. The browser here is Google Chrome or Ardia: `leases.browsers` lists them.
 
 1. The app writes `NativeMessagingHosts/com.ograbek.warden.json` in each browser's folder, so the browser may start the app's `warden` for Warden's extension only.
-2. After the extension was opened once with the master password, it keeps `session.browser_link` on disk. The link is derived from the user key, one way.
-3. When the person opens a menu or the popup of a locked extension, it sends the link through `warden` to the agent. The agent answers with the user key when the vault is open, the link fits, and the process that started `warden` is the browser by its code signature.
+2. "Connect to the Warden app" in the popup starts `warden`, which brings the app to the front and asks the agent. The agent checks that the browser started it, by its code signature, and holds the question like a lease until the person clicks Connect in the app. The answer is the saved account without items and the user key, once. Both programs then use one sign-in on the server, as the app and its agent already do. The extension reads the items from the server and keeps nothing when that fails.
+3. After the extension was opened once, it keeps `session.browser_link` on disk. The link is derived from the user key, one way.
+4. When the person opens a menu or the popup of a locked extension, it sends the link through `warden` to the agent. The agent answers with the user key when the vault is open, the link fits, and the process that started `warden` is the browser by its code signature.
 
-Asking counts as use, and the extension also asks once an hour while it is used. A page load never asks, so browsing alone keeps nothing open. After the Lock button, or a time in the popup shorter than two days, the extension waits for the master password.
+Asking counts as use, and the extension also asks once an hour while it is used. A page load never asks, so browsing alone keeps nothing open. After the Lock button, or a time in the popup shorter than two days, the extension waits for the master password or for a new approval in the app.
 
 Whoever can read the browser's profile has the link, but still needs the browser with an extension of Warden's identity to use it. On Linux only the process name is checked.
 

@@ -132,8 +132,8 @@ pub fn many_items(count: u64) -> Vec<vault.Item> {
 pub fn agents(now: i64) -> screens.AgentAccess {
     screens.AgentAccess {
         requests: [
-            screens.AgentRequest { id: "r1", agent: "Deploy helper", items: ["Studio server key", "Canvas & Co"], reason: "Publish the new portfolio pages and check that the shop link works.", seconds: 1800, reads_values: false, asked_at: now - 40 },
-            screens.AgentRequest { id: "r2", agent: "Research agent", items: ["Birchwood Library"], reason: "Renew three books that are due tomorrow.", seconds: 600, reads_values: true, asked_at: now - 300 },
+            screens.AgentRequest { id: "r1", agent: "Deploy helper", items: ["Studio server key", "Canvas & Co"], reason: "Publish the new portfolio pages and check that the shop link works.", seconds: 1800, access: .UseItems, asked_at: now - 40 },
+            screens.AgentRequest { id: "r2", agent: "Research agent", items: ["Birchwood Library"], reason: "Renew three books that are due tomorrow.", seconds: 600, access: .ReadValues, asked_at: now - 300 },
         ]
         leases: [screens.Lease { id: "l1", agent: "Mail sorter", items: ["Larch Mail"], reads_values: false, expires_at: now + 2520 }]
         activity: [

@@ -101,9 +101,14 @@ priv fn edit_shots() -> Vec<Shot> {
     ]
 }
 
+priv fn browser_request() -> screens.AgentRequest {
+    screens.AgentRequest { id: "r3", agent: "Ardia", items: ["Whole vault"], reason: "Sign in to Warden's extension", seconds: 600, access: .ConnectBrowser, asked_at: SAMPLE_NOW - 5 }
+}
+
 priv fn agent_shots() -> Vec<Shot> {
     [
         Shot { name: "60-agents", h: 1060.0, msgs: [.Browse(.Show(.Agents))] }
+        Shot { name: "62-connect-browser", msgs: [.Browse(.Show(.Agents)), .Host(.AgentsChanged(screens.AgentAccess { requests: [browser_request()] }))] }
         Shot { name: "61-approve", msgs: [.Browse(.Show(.Agents)), .Agents(.Approve("r1")), .Proof(.Password(typed("wrong"))), .Proof(.Submit)] }
     ]
 }

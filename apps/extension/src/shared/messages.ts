@@ -96,8 +96,9 @@ export type OverlayRequests = {
 };
 
 export type PopupState =
-  | { kind: 'signed_out' }
-  | { kind: 'locked'; server: string; email: string }
+  | { kind: 'signed_out'; hasApp: boolean; problem?: string }
+  | { kind: 'connecting' }
+  | { kind: 'locked'; email: string; hasApp: boolean; problem?: string }
   | { kind: 'unlocked'; email: string; site: string | null; logins: LoginSummary[]; lockMinutes: number; unreadable: number };
 
 export type Secret = 'username' | 'password' | 'code';
@@ -106,6 +107,8 @@ export type PopupRequests = {
   popup_state: [object, PopupState];
   sign_in: [{ server: string; email: string; password: string; code?: string; step?: string }, { secondSteps: SecondStep[] }];
   unlock: [{ password: string }, null];
+  connect: [object, null];
+  stop_connecting: [object, null];
   lock: [object, null];
   sign_out: [object, null];
   sync: [object, null];

@@ -407,6 +407,10 @@ fn Session.answer_agent(mut s: Session, move msg: AgentMsg) -> Vec<Effect> {
         .Approve(id) => {
             for request in s.agents.requests {
                 if request.id == id {
+                    if request.access == .ConnectBrowser {
+                        s.agents.requests = [r.clone() for r in s.agents.requests if r.id != id]
+                        return [.ConnectBrowser(move id)]
+                    }
                     s.overlay = .Proof(ProofPrompt { purpose: .Approve { request_id: request.id.clone(), agent: request.agent.clone() } })
                     return [.Focus(.ProofPassword)]
                 }

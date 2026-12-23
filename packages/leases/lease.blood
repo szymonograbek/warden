@@ -11,6 +11,8 @@ pub enum Access {
     Run
     Read
     SignOnce
+    /// A browser's extension signs in with the account and the key, once.
+    Connect
 }
 
 @derive(Copy, Eq, Show, std.Json)

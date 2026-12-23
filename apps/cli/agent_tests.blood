@@ -245,6 +245,46 @@ test "only a trusted browser with this vault's link gets the key, and only while
     assert agent.asked_by_browser(link, true, NOW)? is .Failed { problem: .Locked, .. }
 }
 
+priv fn Agent.asked_to_connect(mut agent: Agent, is_browser: bool, id: str) {
+    agent.ask(Question { connection: PROGRAM, requester: Requester { chain: "warden (8) < Ardia (7)", name: "Ardia", is_browser }, request: .ConnectBrowser }, NOW, id)
+}
+
+test "a trusted browser gets the account and the key once a person approves, and never before" {
+    let agent = unlocked_agent([login_named("1", "GitHub")])?
+    agent.asked_to_connect(false, "stranger")
+    assert agent.only_reply()? is .Failed { problem: .Other, .. }
+    agent.asked_to_connect(true, "first")
+    assert agent.take_answers().is_empty()
+    agent.asked(PERSON, .ApproveLease { lease: "first", proof: .UserKey { base64: agent.user_key() } })
+    let connected: Option<leases.Reply> = .None
+    for answer in agent.take_answers() { if answer.connection == PROGRAM && answer.reply is .Client(reply) { connected = .Some(reply.clone()) } }
+    let .Some(.Connected { account, base64url }) = connected else { fail NotFound {} }
+    let .Some(held) = agent.unlocked else { fail NotFound {} }
+    assert base64url == std.enc.base64_str(held.live.user_key.to_encoded(), .UrlNoPad)
+    assert account == held.live.account.without_items().to_text() && !account.contains("GitHub")
+    agent.asked(PERSON, .ListLeases)
+    assert agent.only_reply()? is .Leases { leases: all } && all.len() == 1 && all[0].state is .Used
+}
+
+test "a denied, unanswered or abandoned connection gives a browser nothing" {
+    let agent = unlocked_agent([login_named("1", "GitHub")])?
+    agent.asked_to_connect(true, "denied")
+    agent.asked(PERSON, .DenyLease { lease: "denied" })
+    let refused: u64 = 0
+    for answer in agent.take_answers() { if answer.connection == PROGRAM && answer.reply is .Client(.Failed { problem: .LeaseRefused, .. }) { refused += 1 } }
+    assert refused == 1
+    agent.asked_to_connect(true, "late")
+    agent.tick(NOW + APPROVAL_SECONDS)
+    assert agent.only_reply()? is .Failed { problem: .LeaseRefused, .. }
+    agent.asked_to_connect(true, "gone")
+    agent.disconnected(PROGRAM)
+    agent.asked(PERSON, .ApproveLease { lease: "gone", proof: .UserKey { base64: agent.user_key() } })
+    assert agent.only_reply()? is .Failed { problem: .LeaseRefused, .. }
+    agent.asked_to_connect(true, "locked")
+    agent.lock("test")
+    assert agent.only_reply()? is .Failed { problem: .Locked, .. }
+}
+
 test "reading a password or opening Chrome starts the two days again, looking at the status does not" {
     let agent = unlocked_agent([login_named("1", "GitHub")])?
     agent.asked(PERSON, .Unlock { proof: .UserKey { base64: agent.user_key() }, seconds: .None })

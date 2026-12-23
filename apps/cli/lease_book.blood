@@ -143,6 +143,7 @@ priv fn leases.Access.allows(access: leases.Access, purpose: leases.Purpose) -> 
         .Read => true
         .Run => purpose != leases.Purpose.Read
         .SignOnce => purpose == leases.Purpose.Sign
+        .Connect => false
     }
 }
 
