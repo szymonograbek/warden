@@ -1,0 +1,10 @@
+namespace connection
+
+priv fn refusal(kind: http.TlsErrorKind) -> str {
+    explain(http.ClientError.Request { kind: .Tls { kind, detail: "Error.Cert { fault: CertError.UnknownIssuer, depth: 0 }" }, method: .Get, url: "" })
+}
+
+test "a certificate problem says what to do, without the library's own words" {
+    for kind in [http.TlsErrorKind.UnknownCa, .HostnameMismatch, .Expired] { assert !refusal(kind).is_empty() && !refusal(kind).contains("CertError") }
+    assert refusal(.UnknownCa).contains("install the certificate")
+}

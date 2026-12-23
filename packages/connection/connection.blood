@@ -32,7 +32,7 @@ priv fn explain(error: http.ClientError) -> str {
         .Request { kind, .. } => match kind {
             .Dns { host, .. } => "There is no server called $host."
             .Connect { .. } => "The server did not answer."
-            .Tls { detail, .. } => "The server's certificate could not be verified: $detail"
+            .Tls { kind, detail } => explain_tls(kind, detail)
             .Timeout { .. } => "The server took too long to answer."
             .Insecure => "The server's address must start with https://."
             .InvalidUrl { .. } => "The server's address is not valid."
@@ -40,6 +40,17 @@ priv fn explain(error: http.ClientError) -> str {
             .InvalidHeader { .. } | .Downgrade { .. } | .BadRedirect { .. } | .TooManyRedirects { .. } | .Transport { .. } | .BodyRead { .. } => "The connection to the server failed."
         }
         .Response { .. } => "The server sent a reply that could not be read."
+    }
+}
+
+pub const UNTRUSTED_CERTIFICATE: str = "This device does not trust the server's certificate. If the server is yours, install the certificate of the authority that signed it on this device and trust it. If it is not yours, do not sign in: someone may be posing as the server."
+
+priv fn explain_tls(kind: http.TlsErrorKind, detail: str) -> str {
+    match kind {
+        .UnknownCa => UNTRUSTED_CERTIFICATE.clone()
+        .HostnameMismatch => "The server's certificate is for another address. Check the address you typed."
+        .Expired => "The server's certificate has expired or is not valid yet. Renew it on the server, and check the date on this device."
+        _ => "A secure connection to the server failed: $detail"
     }
 }
 

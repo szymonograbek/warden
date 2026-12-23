@@ -1,0 +1,12 @@
+namespace warden
+
+test "a process and its parent are read from its status line, whatever its name holds" {
+    assert parse_process_stat("812 (tmux: (a) b) S 700 812 812 0") == Option<ProcessInfo>.Some(ProcessInfo { name: "tmux: (a) b", parent: 700 })
+    assert parse_process_stat("broken").is_none()
+}
+
+test "the agent behind a request is named, not the shells it went through" {
+    let requester = requester_from([("warden", 9), ("-zsh", 8), ("claude", 7), ("zsh", 6)])
+    assert requester.chain == "warden (9) < -zsh (8) < claude (7) < zsh (6)" && requester.name == "claude"
+    assert requester_from([("warden", 9), ("zsh", 8)]).name == "warden"
+}

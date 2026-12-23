@@ -1,8 +1,8 @@
 namespace warden
 
-pub fn login(home: Home, server: str, email: str, certificate_file: Option<str>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { Trouble } {
+pub fn login(home: leases.Home, server: str, email: str, certificate_file: Option<str>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
     let address = if server.contains("://") { server.clone() } else { "https://$server" }
-    if !address.starts_with("https://") { fail trouble(.Other, "Use an https:// address. Over plain HTTP anyone on the network could read the vault's sign-in.") }
+    if !address.starts_with("https://") { fail leases.trouble(.Other, "Use an https:// address. Over plain HTTP anyone on the network could read the vault's sign-in.") }
     while address.ends_with("/") { address = address[..address.len() - 1].clone() }
     let certificate = if certificate_file is .Some(path) { read_text_file(path)? } else { "" }
     let password = type_master_password()?
@@ -11,13 +11,13 @@ pub fn login(home: Home, server: str, email: str, certificate_file: Option<str>)
     if reply is .SecondStep { choices } {
         let step = choices[0]
         let code = type_secret(step.prompt())?.trim()
-        reply = ask(home, .SignIn { server: address, email: email.clone(), password: password.clone(), certificate, second_step: .Some(EnteredCode { step, code }) })?
+        reply = leases.ask(home, .SignIn { server: address, email: email.clone(), password: password.clone(), certificate, second_step: .Some(leases.EnteredCode { step, code }) })?
     }
-    let .Status { status } = reply else { fail trouble(.Other, "The server did not accept this code.") }
+    let .Status { status } = reply else { fail leases.trouble(.Other, "The server did not accept this code.") }
     say("Signed in to ${status.server} as ${status.email}. ${unlocked_text(status, unix_now())}")
 }
 
-priv fn StepKind.prompt(step: StepKind) -> str {
+priv fn leases.StepKind.prompt(step: leases.StepKind) -> str {
     match step {
         .Authenticator => "Code from your authenticator app: "
         .Email => "Code the server sent by email: "
@@ -25,37 +25,45 @@ priv fn StepKind.prompt(step: StepKind) -> str {
     }
 }
 
-pub fn read_text_file(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
-    std.sys.Fs.read_text(path) catch { _ => fail trouble(.Other, "$path cannot be read as text.") }
+pub fn read_text_file(path: str) -> str needs { std.sys.Fs } fails { leases.Trouble } {
+    std.sys.Fs.read_text(path) catch { _ => fail leases.trouble(.Other, "$path cannot be read as text.") }
 }
 
-pub fn unlock(home: Home, seconds: u64) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { Trouble } {
-    if seconds > MAX_LEASE_SECONDS { fail trouble(.Other, "Warden stays unlocked for 24h at most.") }
-    if !(std.sys.Fs.exists(home.account_file()) ?? false) { fail trouble(.NotSignedIn, NOT_SIGNED_IN) }
+pub fn unlock(home: leases.Home, seconds: u64) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
+    if seconds > MAX_LEASE_SECONDS { fail leases.trouble(.Other, "Warden stays unlocked for 24h at most.") }
+    if !(std.sys.Fs.exists(home.account_file()) ?? false) { fail leases.trouble(.NotSignedIn, NOT_SIGNED_IN) }
     let password = type_master_password()?
-    let request = Request.Unlock { password: password.clone(), seconds }
+    let request = leases.Request.Unlock { proof: .Password { text: password.clone() }, seconds }
     std.text.zeroize(mut password)
     let reply = ask_started_agent(home, request)?
     if reply is .Status { status } { say(unlocked_text(status, unix_now())) }
 }
 
-pub fn current_status(home: Home) -> AgentStatus needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { Trouble } {
-    if is_agent_running(home) && ask(home, .Status)? is .Status { status } { return status }
-    let .Some(account) = home.saved_account()? else { fail trouble(.NotSignedIn, NOT_SIGNED_IN) }
-    AgentStatus { server: account.server, email: account.email, locks_at: .None, items: 0, unreadable: 0, waiting_leases: 0, active_leases: 0 }
+pub fn current_status(home: leases.Home) -> leases.AgentStatus needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { leases.Trouble } {
+    if leases.is_agent_running(home) && leases.ask(home, .Status)? is .Status { status } { return status }
+    let .Some(account) = saved_account(home)? else { fail leases.trouble(.NotSignedIn, NOT_SIGNED_IN) }
+    leases.AgentStatus { server: account.server, email: account.email, locks_at: .None, items: 0, unreadable: 0, waiting_leases: 0, active_leases: 0 }
 }
 
-pub fn unlocked_text(status: AgentStatus, now: u64) -> str {
+pub fn unlocked_text(status: leases.AgentStatus, now: u64) -> str {
     let .Some(locks_at) = status.locks_at else { return "Locked." }
     "Unlocked for ${describe_seconds(locks_at.saturating_sub(now))}, with ${status.items} items."
 }
 
-pub fn print_status(home: Home, status: AgentStatus, as_json: bool) needs { std.sys.Stdio, std.sys.Clock } fails { Trouble } {
+pub fn print_status(home: leases.Home, status: leases.AgentStatus, as_json: bool) needs { std.sys.Stdio, std.sys.Clock } fails { leases.Trouble } {
     if as_json { return print(std.json.encode(status))? }
     print("Server:  ${status.server}")?
-    print("Account: ${on_one_line(status.email, 200)}")?
+    print("Account: ${leases.on_one_line(status.email, 200)}")?
     print("Vault:   ${unlocked_text(status, unix_now())}")?
     if status.unreadable > 0 { print("         ${status.unreadable} items cannot be read by this version.")? }
     print("Leases:  ${status.active_leases} active, ${status.waiting_leases} waiting for approval")?
     print("Log:     ${home.audit_file()}")?
+}
+
+priv fn ask_started_agent(home: leases.Home, request: leases.Request) -> leases.Reply needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
+    if !leases.is_agent_running(home) {
+        let program = std.sys.Process.self_path() catch { _ => fail leases.trouble(.Other, "Warden cannot find its own program file.") }
+        leases.start_agent(home, program)?
+    }
+    leases.ask(home, request)?
 }

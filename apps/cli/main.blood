@@ -231,32 +231,32 @@ pub enum SshWords {
     Setup
 }
 
-priv fn print_ssh_setup(home: Home) needs { std.sys.Stdio } fails { Trouble } {
+priv fn print_ssh_setup(home: leases.Home) needs { std.sys.Stdio } fails { leases.Trouble } {
     print("Host *\n    IdentityAgent \"${home.ssh_socket()}\"")?
     say("Put these lines in ~/.ssh/config. When ssh or git needs a key, run `warden lease approve` in another terminal within 60 seconds. A lease on the key's item covers it without asking each time.")
 }
 
-priv fn obey(home: Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, pty.PtySys, std.os.Libc, SystemCalls, DarwinProcesses } fails { Trouble } {
+priv fn obey(home: leases.Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, pty.PtySys, std.os.Libc, SystemCalls, DarwinProcesses } fails { leases.Trouble } {
     match words {
         .Login { server, email, ca_file } => login(home, server, email, ca_file)?
         .Unlock { for_ } => unlock(home, for_.seconds)?
         .Lock => {
-            let _ = ask(home, .Lock)?
+            let _ = leases.ask(home, .Lock)?
             say("Locked. Every lease has ended.")
         }
         .Stop => {
-            let _ = ask(home, .Stop)?
+            let _ = leases.ask(home, .Stop)?
             say("Stopped.")
         }
         .Status { json } => {
             print_status(home, current_status(home)?, json.on)?
         }
         .Sync => {
-            let .Status { status } = ask(home, .Sync)? else { return 1 }
+            let .Status { status } = leases.ask(home, .Sync)? else { return 1 }
             say("Read ${status.items} items from ${status.server}.")
         }
         .Items { query, trash, json } => {
-            let .Items { items } = ask(home, .ListItems { query: query.clone() ?? "", in_trash: trash.on })? else { return 1 }
+            let .Items { items } = leases.ask(home, .ListItems { query: query.clone() ?? "", in_trash: trash.on })? else { return 1 }
             print_items(items, json.on)?
         }
         .Show { item, reveal, json } => show(home, item, ShowOptions { is_revealing: reveal.on, as_json: json.on })?
@@ -294,18 +294,18 @@ priv fn obey(home: Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.Env, st
     0
 }
 
-priv fn obey_lease(home: Home, action: LeaseWords) -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { Trouble } {
+priv fn obey_lease(home: leases.Home, action: LeaseWords) -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { leases.Trouble } {
     match action {
         .Request { items, reason, for_, read, wait, json } => return request_lease(home, LeaseWish { items: items.clone(), reason: reason.clone(), seconds: for_.seconds, may_read: read.on, waits: wait.on, as_json: json.on })?
         .List { json } => list_leases(home, json.on)?
         .Wait { id, json } => return await_lease(home, id, json.on)?
         .Approve { id } => approve_lease(home, id)?
         .Deny { id } => {
-            let _ = ask(home, .DenyLease { lease: id.clone() })?
+            let _ = leases.ask(home, .DenyLease { lease: id.clone() })?
             say("Denied.")
         }
         .Revoke { id } => {
-            let _ = ask(home, .RevokeLease { lease: id.clone() })?
+            let _ = leases.ask(home, .RevokeLease { lease: id.clone() })?
             say("Revoked.")
         }
     }
@@ -316,7 +316,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, pty.PtySys, SystemCalls, DarwinProcesses } {
         if (try forbid_core_dumps()).is_err() { say("warden: this computer did not let Warden turn off core dumps.") }
         cli.run_as<Words>("warden", VERSION) { words =>
-            try { obey(Home.find()?, words)? } catch { problem => {
+            try { obey(leases.Home.find()?, words)? } catch { problem => {
                 say("warden: ${problem.message}")
                 if words is .Run { .. } { if problem.problem is .CommandNotFound { NOT_FOUND } else { NOT_STARTED } } else { 1 }
             } }

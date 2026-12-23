@@ -1,4 +1,4 @@
-namespace warden
+namespace leases
 
 pub const MAX_REQUEST_BYTES: u64 = 1024 * 1024
 pub const MAX_REPLY_BYTES: u64 = 64 * 1024 * 1024
@@ -8,7 +8,9 @@ priv const LENGTH_BYTES: u64 = 4
 pub enum Request {
     Status
     SignIn { server: str, email: str, password: str, certificate: str, second_step: Option<EnteredCode> }
-    Unlock { password: str, seconds: u64 }
+    Unlock { proof: Proof, seconds: u64 }
+    /// Gives an agent without an account the one the Warden app is signed in to. `account` is a saved account file.
+    UseAccount { account: str, key: str, seconds: u64 }
     Lock
     Stop
     Sync
@@ -24,11 +26,20 @@ pub enum Request {
     StoreValues { item: str, values: Vec<NamedValue>, password: Option<str> }
     RequestLease { items: Vec<str>, may_read: bool, reason: str, seconds: u64 }
     ListLeases
+    Overview
     AwaitLease { lease: str, seconds: u64 }
-    ApproveLease { lease: str, password: str }
+    ApproveLease { lease: str, proof: Proof }
     DenyLease { lease: str }
     RevokeLease { lease: str }
     ReadFields { lease: str, fields: Vec<FieldRef>, purpose: Purpose, program: str }
+}
+
+/// What shows that a person agreed. The Warden app holds the user key after Touch ID, and whoever has that key
+/// can already open the whole vault.
+@derive(Eq, std.Json)
+pub enum Proof {
+    Password { text: str }
+    UserKey { base64: str }
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -93,21 +104,10 @@ pub enum Reply {
     Code { text: str, seconds_left: u64 }
     Lease { lease: Lease }
     Leases { leases: Vec<Lease> }
+    Overview { overview: Overview }
     Values { values: Vec<FieldValue> }
     Stored { item: ItemRef, field_names: Vec<str> }
     Failed { problem: Problem, message: str }
-}
-
-@derive(Copy, Eq, Show, std.Json)
-pub enum Problem {
-    NotSignedIn
-    Locked
-    WrongPassword
-    PasswordNeeded
-    CommandNotFound
-    LeaseRefused
-    Offline
-    Other
 }
 
 @derive(Eq, std.Json)
@@ -119,6 +119,22 @@ pub struct AgentStatus {
     pub unreadable: u64
     pub waiting_leases: u64
     pub active_leases: u64
+}
+
+/// What the Warden app shows about agents. `leases` holds only those that wait or are active.
+@derive(Eq, std.Json)
+pub struct Overview {
+    pub status: AgentStatus
+    pub leases: Vec<Lease>
+    pub activity: Vec<Activity>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Activity {
+    pub at: u64
+    pub event: AuditEvent
+    pub agent: str
+    pub items: Vec<str>
 }
 
 @derive(Eq, std.Json)

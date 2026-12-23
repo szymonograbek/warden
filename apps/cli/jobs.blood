@@ -1,8 +1,9 @@
 namespace warden
 
 pub enum Job {
-    SignIn { server: str, email: str, password: str, certificate: str, second_step: Option<EnteredCode> }
-    Unlock { account: session.SavedAccount, password: str }
+    SignIn { server: str, email: str, password: str, certificate: str, second_step: Option<leases.EnteredCode> }
+    Unlock { account: session.SavedAccount, proof: leases.Proof }
+    UseAccount { account: str, key: str }
     CheckPassword { account: session.SavedAccount, password: str }
     Sync { live: session.Session }
     Change { live: session.Session, open: session.OpenVault, password: Option<str>, change: Change }
@@ -18,21 +19,29 @@ pub enum Change {
 
 pub enum JobResult {
     Opened { live: session.Session, open: session.OpenVault, item_id: str }
-    PasswordIsRight
-    PasswordIsWrong
-    NeedsSecondStep { choices: Vec<StepKind> }
-    Failed(Trouble)
+    ProofIsRight
+    ProofIsWrong
+    NeedsSecondStep { choices: Vec<leases.StepKind> }
+    Failed(leases.Trouble)
 }
 
-pub fn perform(job: Job, home: Home) -> JobResult needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc } {
+pub fn perform(job: Job, home: leases.Home) -> JobResult needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc } {
     try {
         match job {
             .SignIn { server, email, password, certificate, second_step } => sign_in(home, NewAccount { server: server.clone(), email: email.clone(), password: password.clone(), certificate: certificate.clone() }, second_step)?
-            .Unlock { account, password } => opened(session.Session.unlock(account, device(account.device_id), password)?, "")?
+            .Unlock { account, proof } => opened(match proof {
+                .Password { text } => session.Session.unlock(account, device(account.device_id), text)?
+                .UserKey { base64 } => unlocked_with_key(account, base64)?
+            }, "")?
+            .UseAccount { account, key } => {
+                let live = unlocked_with_key(session.SavedAccount.from_text(account)?, key)?
+                save_account(home, live.account)?
+                opened(live, "")?
+            }
             .CheckPassword { account, password } => {
                 let user_key = account.unlock(password)?
                 bitwarden.SymmetricKey.wipe(move user_key)
-                .PasswordIsRight
+                .ProofIsRight
             }
             .Sync { live } => synced(home, live, "")?
             .Change { live, open, password, change } => {
@@ -41,12 +50,12 @@ pub fn perform(job: Job, home: Home) -> JobResult needs { std.sys.Fs, std.sys.Ne
             }
         }
     } catch {
-        session.UnlockError.WrongPassword => .PasswordIsWrong
+        session.UnlockError.WrongPassword => .ProofIsWrong
         session.UnlockError.Unusable => failed(.Other, "The saved account cannot be opened. Run `warden login` again.")
-        session.Offline { detail } => failed(.Offline, detail)
+        session.Offline { detail } => failed(.Offline, if detail == connection.UNTRUSTED_CERTIFICATE { "$detail You can also name that certificate's file with `warden login --ca-file PATH`." } else { detail })
         session.Refusal.SignedOut => failed(.NotSignedIn, "The server ended this sign-in. Run `warden login` again.")
         session.Refusal.OutOfDate => failed(.Other, "The item changed on the server. Run `warden sync` and try again.")
-        session.Refusal.Refused { message } => failed(.Other, "The server refused: ${on_one_line(message, 300)}")
+        session.Refusal.Refused { message } => failed(.Other, "The server refused: ${leases.on_one_line(message, 300)}")
         session.Refusal.Unreadable => failed(.Other, "The server sent a reply Warden cannot read.")
         bitwarden.Error.WrongKey | bitwarden.Error.Unsupported => failed(.Other, "This item cannot be changed by this version of Warden.")
         NotFound {} => failed(.Other, "The item is no longer in the vault.")
@@ -56,19 +65,25 @@ pub fn perform(job: Job, home: Home) -> JobResult needs { std.sys.Fs, std.sys.Ne
     }
 }
 
-priv fn failed(problem: Problem, message: str) -> JobResult { .Failed(trouble(problem, message)) }
+priv fn failed(problem: leases.Problem, message: str) -> JobResult { .Failed(leases.trouble(problem, message)) }
 
 priv fn device(id: str) -> session.Device { session.Device { platform: .CommandLine, name: "Warden CLI", id: id.clone() } }
+
+priv fn unlocked_with_key(account: session.SavedAccount, base64: str) -> session.Session fails { session.UnlockError } {
+    let key = std.enc.base64_decode_vec(std.bytes.of_str(base64), .Standard) catch { std.Malformed { .. } => fail .WrongPassword }
+    defer std.mem.volatile_zero_slice(mut key)
+    session.Session.unlock_with_key(account, device(account.device_id), key) catch { _ => fail .WrongPassword }
+}
 
 priv fn opened(live: session.Session, item_id: str) -> JobResult fails { session.Refusal } {
     .Opened { live: live.clone(), open: live.open_vault()?, item_id: item_id.clone() }
 }
 
-priv fn certificate_path(home: Home) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn certificate_path(home: leases.Home) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.sys.Fs.exists(home.certificate_file())? { home.certificate_file() } else { "" }
 }
 
-priv fn device_id(home: Home) -> str needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { std.sys.IoError, std.Malformed, std.os.Errno } {
+priv fn device_id(home: leases.Home) -> str needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { std.sys.IoError, std.Malformed, std.os.Errno } {
     let path = home.device_file()
     if std.sys.Fs.exists(path)? { return std.sys.Fs.read_text(path)?.trim() }
     let id = "${std.Uuid.v4()?}"
@@ -78,7 +93,7 @@ priv fn device_id(home: Home) -> str needs { std.sys.Fs, std.sys.Random, std.os.
 
 priv fn remove_if_present(path: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(path) }
 
-priv fn save_account(home: Home, account: session.SavedAccount) needs { std.os.Libc } fails { std.os.Errno } {
+priv fn save_account(home: leases.Home, account: session.SavedAccount) needs { std.os.Libc } fails { std.os.Errno } {
     std.os.save_atomic(home.account_file(), account.to_text())?
 }
 
@@ -98,7 +113,7 @@ priv struct NewAccount {
     certificate: str
 }
 
-priv fn sign_in(home: Home, account: NewAccount, second_step: Option<EnteredCode>) -> JobResult needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc } fails { session.Offline, session.Refusal, session.UnlockError, std.os.Errno, std.sys.IoError, std.Malformed } {
+priv fn sign_in(home: leases.Home, account: NewAccount, second_step: Option<leases.EnteredCode>) -> JobResult needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc } fails { session.Offline, session.Refusal, session.UnlockError, std.os.Errno, std.sys.IoError, std.Malformed } {
     let new_certificate = if account.certificate.is_empty() { "" } else { home.new_certificate_file() }
     if !account.certificate.is_empty() { std.os.save_atomic(new_certificate, account.certificate)? }
     defer remove_if_present(new_certificate)
@@ -119,8 +134,8 @@ priv fn sign_in(home: Home, account: NewAccount, second_step: Option<EnteredCode
     }
 }
 
-priv fn supported_steps(steps: [session.SecondStep]) -> Vec<StepKind> {
-    let supported: Vec<StepKind> = []
+priv fn supported_steps(steps: [session.SecondStep]) -> Vec<leases.StepKind> {
+    let supported: Vec<leases.StepKind> = []
     for step in steps {
         match step {
             .Authenticator => supported.push(.Authenticator)
@@ -132,7 +147,7 @@ priv fn supported_steps(steps: [session.SecondStep]) -> Vec<StepKind> {
     supported
 }
 
-priv fn StepKind.to_session(step: StepKind) -> session.SecondStep {
+priv fn leases.StepKind.to_session(step: leases.StepKind) -> session.SecondStep {
     match step {
         .Authenticator => .Authenticator
         .Email => .Email { address: "" }
@@ -140,14 +155,14 @@ priv fn StepKind.to_session(step: StepKind) -> session.SecondStep {
     }
 }
 
-priv fn synced(home: Home, signed_in: session.Session, item_id: str) -> JobResult needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc } fails { session.Offline, session.Refusal, session.UnlockError, std.os.Errno, std.sys.IoError } {
+priv fn synced(home: leases.Home, signed_in: session.Session, item_id: str) -> JobResult needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc } fails { session.Offline, session.Refusal, session.UnlockError, std.os.Errno, std.sys.IoError } {
     let live = signed_in.clone()
     provide { AccountRoots(certificate_path(home)?), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(live.account.server) } { live.sync()? }
     save_account(home, live.account)?
     opened(live, item_id)?
 }
 
-priv fn changed(home: Home, signed_in: session.Session, open: session.OpenVault, change: Change) -> JobResult needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc } fails { session.Offline, session.Refusal, session.UnlockError, bitwarden.Error, NotFound, std.os.Errno, std.sys.IoError } {
+priv fn changed(home: leases.Home, signed_in: session.Session, open: session.OpenVault, change: Change) -> JobResult needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc } fails { session.Offline, session.Refusal, session.UnlockError, bitwarden.Error, NotFound, std.os.Errno, std.sys.IoError } {
     let live = signed_in.clone()
     let request = match change {
         .Create(item) => open.create_item(item)?

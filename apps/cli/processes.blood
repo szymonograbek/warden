@@ -12,6 +12,13 @@ pub struct ProcessInfo {
     pub parent: i32
 }
 
+pub struct Requester {
+    pub chain: str
+    pub name: str
+}
+
+priv const STEPPING_STONES: [str; 12] = ["warden", "sh", "bash", "zsh", "fish", "dash", "env", "login", "ssh", "ssh-keygen", "git", "sudo"]
+
 @repr(C)
 priv struct BsdInfo {
     flags: u32
@@ -46,16 +53,31 @@ pub fn peer_process(connection: std.os.Fd) -> Option<i32> needs { std.sys.Unix, 
     }
 }
 
-pub fn describe_process(pid: Option<i32>) -> str needs { std.sys.Fs, DarwinProcesses } {
-    let .Some(first) = pid else { return "an unknown process" }
-    let names: Vec<str> = []
+pub fn describe_process(pid: Option<i32>) -> Requester needs { std.sys.Fs, DarwinProcesses } {
+    let .Some(first) = pid else { return Requester { chain: "an unknown process", name: "An unknown program" } }
+    let found: Vec<(str, i32)> = []
     let current = first
-    while current > 1 && names.len() < MAX_ANCESTORS {
+    while current > 1 && found.len() < MAX_ANCESTORS {
         let .Some(info) = process_info(current) else { break }
-        names.push("${on_one_line(info.name, 40)} ($current)")
+        found.push((leases.on_one_line(info.name, 40), current))
         current = info.parent
     }
-    if names.is_empty() { "process $first" } else { std.text.join(names, " < ") }
+    if found.is_empty() { return Requester { chain: "process $first", name: "Process $first" } }
+    requester_from(found)
+}
+
+pub fn requester_from(callers: [(str, i32)]) -> Requester {
+    let chain: Vec<str> = []
+    for (name, pid) in callers { chain.push("$name ($pid)") }
+    let name = callers[0].0.clone()
+    for (candidate, _) in callers {
+        let bare = if candidate.starts_with("-") { candidate[1..] } else { candidate[..] }
+        if !STEPPING_STONES.to_vec().contains(bare) {
+            name = bare.clone()
+            break
+        }
+    }
+    Requester { chain: std.text.join(chain, " < "), name }
 }
 
 priv fn process_info(pid: i32) -> Option<ProcessInfo> needs { std.sys.Fs, DarwinProcesses } {

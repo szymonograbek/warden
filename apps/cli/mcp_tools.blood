@@ -18,37 +18,37 @@ pub enum ToolCall {
     ListItems { query: str }
     RequestLease { items: Vec<str>, reason: str, seconds: u64, may_read: bool }
     CheckLease { lease: str, wait_seconds: u64 }
-    RunCommand { lease: str, command: Vec<str>, env: Vec<NamedValue>, env_file: Option<str>, directory: str, timeout_seconds: u64 }
-    ReadValue { lease: str, field: FieldRef }
+    RunCommand { lease: str, command: Vec<str>, env: Vec<leases.NamedValue>, env_file: Option<str>, directory: str, timeout_seconds: u64 }
+    ReadValue { lease: str, field: leases.FieldRef }
     Unknown { name: str }
 }
 
-priv fn bad_argument(name: str, expected: str) -> Trouble { trouble(.Other, "The argument $name must be $expected.") }
+priv fn bad_argument(name: str, expected: str) -> leases.Trouble { leases.trouble(.Other, "The argument $name must be $expected.") }
 
-priv fn optional_text(arguments: std.json.Value, name: str) -> Option<str> fails { Trouble } {
+priv fn optional_text(arguments: std.json.Value, name: str) -> Option<str> fails { leases.Trouble } {
     let .Some(value) = arguments.get_view(name) else { return .None }
     let .Some(text) = value.as_str() else { fail bad_argument(name, "text") }
     .Some(text.clone())
 }
 
-priv fn text_argument(arguments: std.json.Value, name: str) -> str fails { Trouble } {
+priv fn text_argument(arguments: std.json.Value, name: str) -> str fails { leases.Trouble } {
     let .Some(text) = optional_text(arguments, name)? else { fail bad_argument(name, "given") }
     text
 }
 
-priv fn number_argument(arguments: std.json.Value, name: str, otherwise: u64, most: u64) -> u64 fails { Trouble } {
+priv fn number_argument(arguments: std.json.Value, name: str, otherwise: u64, most: u64) -> u64 fails { leases.Trouble } {
     let .Some(value) = arguments.get_view(name) else { return otherwise }
     let .Some(number) = value.as_u64() else { fail bad_argument(name, "a whole number from 0 to $most") }
     std.num.min(number, most)
 }
 
-priv fn switch_argument(arguments: std.json.Value, name: str) -> bool fails { Trouble } {
+priv fn switch_argument(arguments: std.json.Value, name: str) -> bool fails { leases.Trouble } {
     let .Some(value) = arguments.get_view(name) else { return false }
     let .Some(is_on) = value.as_bool() else { fail bad_argument(name, "true or false") }
     is_on
 }
 
-priv fn list_argument(arguments: std.json.Value, name: str) -> Vec<str> fails { Trouble } {
+priv fn list_argument(arguments: std.json.Value, name: str) -> Vec<str> fails { leases.Trouble } {
     let .Some(.List { items }) = arguments.get_view(name) else { fail bad_argument(name, "a list of texts") }
     let texts: Vec<str> = []
     for at in 0..items.len() {
@@ -59,19 +59,19 @@ priv fn list_argument(arguments: std.json.Value, name: str) -> Vec<str> fails { 
     texts
 }
 
-priv fn variables_argument(arguments: std.json.Value) -> Vec<NamedValue> fails { Trouble } {
-    let variables: Vec<NamedValue> = []
+priv fn variables_argument(arguments: std.json.Value) -> Vec<leases.NamedValue> fails { leases.Trouble } {
+    let variables: Vec<leases.NamedValue> = []
     if arguments.get_view("env") is .Some(given) {
         let .Object { keys, values } = given else { fail bad_argument("env", "an object of names and texts") }
         for at in 0..keys.len() {
             let .Some(text) = values[at].as_str() else { fail bad_argument("env", "an object of names and texts") }
-            variables.push(NamedValue { name: keys[at].clone(), value: text.clone() })
+            variables.push(leases.NamedValue { name: keys[at].clone(), value: text.clone() })
         }
     }
     variables
 }
 
-pub fn parse_tool_call(name: str, arguments: std.json.Value) -> ToolCall fails { Trouble } {
+pub fn parse_tool_call(name: str, arguments: std.json.Value) -> ToolCall fails { leases.Trouble } {
     match name {
         "list_items" => .ListItems { query: optional_text(arguments, "query")? ?? "" }
         "request_lease" => {
@@ -88,17 +88,17 @@ pub fn parse_tool_call(name: str, arguments: std.json.Value) -> ToolCall fails {
             directory: optional_text(arguments, "directory")? ?? ""
             timeout_seconds: number_argument(arguments, "timeout_seconds", DEFAULT_MCP_TIMEOUT_SECONDS, LONGEST_MCP_TIMEOUT_SECONDS)?
         }
-        "read_value" => .ReadValue { lease: text_argument(arguments, "lease_id")?, field: FieldRef { item: text_argument(arguments, "item")?, field: text_argument(arguments, "field")? } }
+        "read_value" => .ReadValue { lease: text_argument(arguments, "lease_id")?, field: leases.FieldRef { item: text_argument(arguments, "item")?, field: text_argument(arguments, "field")? } }
         _ => .Unknown { name: name.clone() }
     }
 }
 
-pub fn lease_advice(lease: Lease, now: u64) -> str {
+pub fn lease_advice(lease: leases.Lease, now: u64) -> str {
     let next = match lease.state {
         .Waiting { .. } => "Ask the person to run `warden lease approve ${lease.id}` in their own terminal, then call check_lease with wait_seconds."
         .Active { .. } => if lease.access is .Read { "Use run_command, or read_value if you must see a value." } else { "Use it with run_command." }
         .Denied => "The person said no. Do not ask again unless they tell you to."
-        .Revoked | .Expired | .Unanswered | .Used => "Request a new lease if you still need the items."
+        .Revoked | .Expired | .Unanswered | .Used => "leases.Request a new lease if you still need the items."
     }
     "Lease ${lease.id} is ${lease_state_text(lease.state, now)}. Items: ${lease.item_names()}. $next"
 }

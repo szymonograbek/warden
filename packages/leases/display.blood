@@ -1,4 +1,4 @@
-namespace warden
+namespace leases
 
 pub fn on_one_line(text: str, longest: u64) -> str {
     let shown = ""

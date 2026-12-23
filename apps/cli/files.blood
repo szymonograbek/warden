@@ -1,0 +1,32 @@
+namespace warden
+
+pub fn saved_account(home: leases.Home) -> Option<session.SavedAccount> needs { std.sys.Fs } fails { leases.Trouble } {
+    try {
+        if !std.sys.Fs.exists(home.account_file())? { return .None }
+        .Some(session.SavedAccount.from_text(std.sys.Fs.read_text(home.account_file())?)?)
+    } catch { _ => fail leases.trouble(.Other, "The saved account in ${home.account_file()} cannot be read. Run `warden login` again.") }
+}
+
+pub fn append_audit(home: leases.Home, line: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let path = home.audit_file()
+    if !std.sys.Fs.exists(path)? { std.os.save_atomic(path, "")? }
+    let file = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, line)?
+}
+
+/// The end of the audit log, so that a restarted agent still knows what happened before.
+pub fn recent_activity(home: leases.Home) -> Vec<leases.Activity> needs { std.sys.Fs } {
+    let found: Vec<leases.Activity> = []
+    let bytes = std.bytes.Bytes.new()
+    try {
+        let file = std.sys.Fs.open(home.audit_file(), .Read)?
+        defer std.sys.Fs.close_quiet(move file)
+        let size = std.sys.Fs.stat(home.audit_file())?.len
+        let _ = std.sys.Fs.read_at(file, size.saturating_sub(ACTIVITY_LOG_BYTES), ACTIVITY_LOG_BYTES, mut bytes)?
+    } catch { std.sys.IoError { .. } => return [] }
+    for line in std.text.from_utf8_lossy(bytes).lines() { if activity_in(line) is .Some(activity) { found.push(activity) } }
+    found
+}
+
+priv const ACTIVITY_LOG_BYTES: u64 = 64 * 1024

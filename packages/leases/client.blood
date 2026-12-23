@@ -1,11 +1,29 @@
-namespace warden
+namespace leases
 
 priv const START_ATTEMPTS: u64 = 100
 priv const START_PAUSE_MILLISECONDS: i64 = 50
 priv const RECEIVE_BYTES: u64 = 256 * 1024
 
-pub fn ask(home: Home, request: Request) -> Reply needs { std.sys.Unix, std.sys.Net } fails { Trouble } {
-    let .Ok(socket) = (try std.sys.Unix.connect(home.agent_socket())) else { fail trouble(.Locked, "The Warden agent is not running. A person has to run `warden unlock`.") }
+/// Waits for as long as the agent takes, such as for a person's approval.
+pub fn ask(home: Home, request: Request) -> Reply needs { std.sys.Unix, std.sys.Net } fails { Trouble } { exchange(home, request) { _ => true }? }
+
+/// Gives up when the agent has not answered in full after `limit`.
+pub fn ask_within(home: Home, request: Request, limit: std.time.Duration) -> Reply needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+    let deadline = std.sys.Clock.now().ns + limit.ns
+    exchange(home, request) { socket =>
+        try {
+            let poller = std.sys.Poll.open()?
+            defer { let _ = try std.sys.Poll.close(mut poller) }
+            std.sys.Poll.register_fd(mut poller, socket.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+            let events: Vec<std.sys.PollEvent> = []
+            let left = std.num.max(deadline - std.sys.Clock.now().ns, 0)
+            std.sys.Poll.wait(mut poller, mut events, .Some(left.to_u64()))? > 0
+        } catch { std.sys.IoError { .. } => false }
+    }?
+}
+
+priv fn exchange(home: Home, request: Request, has_more: (std.os.Fd) -> bool) -> Reply needs { std.sys.Unix, std.sys.Net } fails { Trouble } {
+    let .Ok(socket) = (try std.sys.Unix.connect(home.agent_socket())) else { fail trouble(.NoAgent, "The Warden agent is not running. A person has to run `warden unlock`.") }
     defer std.sys.Net.close_quiet(move socket)
     let encoded = std.json.encode(request)
     let sending = frame(encoded)
@@ -18,10 +36,11 @@ pub fn ask(home: Home, request: Request) -> Reply needs { std.sys.Unix, std.sys.
         std.sys.Net.send(socket, sending)?
         loop {
             if framed_message(received, MAX_REPLY_BYTES)? is .Some(bytes) { break bytes.clone() }
-            if std.sys.Net.recv_upto(socket, mut received, RECEIVE_BYTES)? == 0 { fail trouble(.Locked, "The Warden agent stopped before it answered.") }
+            if !has_more(socket) { fail trouble(.NoAgent, "The Warden agent did not answer in time.") }
+            if std.sys.Net.recv_upto(socket, mut received, RECEIVE_BYTES)? == 0 { fail trouble(.NoAgent, "The Warden agent stopped before it answered.") }
         }
     } catch {
-        std.sys.IoError { .. } => fail trouble(.Locked, "The connection to the Warden agent broke.")
+        std.sys.IoError { .. } => fail trouble(.NoAgent, "The connection to the Warden agent broke.")
         FrameTooLong {} => fail trouble(.Other, "The Warden agent sent a reply that is too long.")
         problem => fail move problem
     }
@@ -31,21 +50,17 @@ pub fn ask(home: Home, request: Request) -> Reply needs { std.sys.Unix, std.sys.
     reply
 }
 
-pub fn ask_started_agent(home: Home, request: Request) -> Reply needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
-    if !is_agent_running(home) { start_agent(home)? }
-    ask(home, request)?
-}
-
 pub fn is_agent_running(home: Home) -> bool needs { std.sys.Unix, std.sys.Net } {
     let .Ok(socket) = (try std.sys.Unix.connect(home.agent_socket())) else { return false }
     std.sys.Net.close_quiet(move socket)
     true
 }
 
-priv fn start_agent(home: Home) needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
+/// Starts `program agent` in the background and waits until it answers. The agent outlives the caller.
+pub fn start_agent(home: Home, program: str) needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Trouble } {
     home.prepare()?
     try {
-        let command = std.sys.command(std.sys.Process.self_path()?)
+        let command = std.sys.command(program)
         command.args.push("agent")
         command.cwd = "/"
         let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })?

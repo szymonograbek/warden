@@ -1,15 +1,7 @@
 namespace warden
 
-@derive(Eq)
-pub struct Trouble {
-    pub problem: Problem
-    pub message: str
-}
-
-pub fn trouble(problem: Problem, message: str) -> Trouble { Trouble { problem, message: message.clone() } }
-
-pub const LOCKED: str = "Warden is locked. A person has to run `warden unlock`."
-pub const NOT_SIGNED_IN: str = "Warden is not signed in. A person has to run `warden login <server> <email>`."
+pub const LOCKED: str = "Warden is locked. A person has to run `warden unlock`, or unlock the Warden app on a Mac."
+pub const NOT_SIGNED_IN: str = "Warden is not signed in. A person has to run `warden login <server> <email>`, or unlock the Warden app on a Mac."
 
 pub fn LeaseRefusal.explain(refusal: LeaseRefusal) -> str {
     match refusal {
@@ -26,17 +18,5 @@ pub fn LeaseRefusal.explain(refusal: LeaseRefusal) -> str {
         }
         .ItemNotCovered { item } => "This lease does not cover \"$item\". A lease cannot be widened, so request another one that names this item."
         .RunOnly => "This lease is for running commands, not for reading values. Use the value in a command, or request a lease with read access."
-    }
-}
-
-pub fn LeaseState.describe(state: LeaseState) -> str {
-    match state {
-        .Waiting { .. } => "is waiting for approval"
-        .Active { .. } => "is active"
-        .Denied => "was denied"
-        .Revoked => "was revoked"
-        .Expired => "has expired"
-        .Unanswered => "was not approved in time"
-        .Used => "has been used"
     }
 }
