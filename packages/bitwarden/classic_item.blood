@@ -1,0 +1,108 @@
+namespace bitwarden
+
+priv fn is_plain(name: str) -> bool {
+    name == "passwordRevisionDate" || name == "creationDate" || name == "lastUsedDate"
+}
+
+/// Text that is not encrypted becomes `Undefined`, which every reader refuses, so the server
+/// cannot pass off its own text as the user's. Bitwarden stores only the dates in the clear.
+priv fn open_classic_text(key: SymmetricKey, text: str) -> cbor.Value fails { Error } {
+    try { .Text(key.open_text(text)?) } catch {
+        Error.Unsupported => .Undefined
+        Error.WrongKey => fail .WrongKey
+    }
+}
+
+priv fn open_classic_value(key: SymmetricKey, name: str, value: std.json.Value) -> cbor.Value fails { Error } {
+    match value {
+        .Null => .Null
+        .Bool(flag) => .Bool(flag)
+        .Number(_) => if value.as_u64() is .Some(number) { .Unsigned(number) } else { .Undefined }
+        .Str(text) => if is_plain(name) { .Text(text.clone()) } else { open_classic_text(key, text)? }
+        .List(_) => {
+            let items: Vec<cbor.Value> = []
+            for i in 0..value.len() {
+                if value.at_view(i) is .Some(item) { items.push(open_classic_value(key, name, item)?) }
+            }
+            .Array(items)
+        }
+        .Object { keys, values } => {
+            let entries: Vec<cbor.MapEntry> = []
+            for i in 0..keys.len() { entries.push(entry(keys[i], open_classic_value(key, keys[i], values[i])?)) }
+            .Map(entries)
+        }
+    }
+}
+
+priv fn has_true_checksum(site: cbor.Value) -> bool fails { Error } {
+    text_at(site, "uriChecksum")? == uri_checksum(text_at(site, "uri")?)
+}
+
+/// The server could move one site's address into another login to have its password filled there.
+/// Each address carries an encrypted checksum, so addresses whose checksum is missing or wrong are dropped.
+priv fn drop_moved_sites(data: cbor.Value) -> cbor.Value fails { Error } {
+    let .Map(entries) = data else { fail .Unsupported }
+    let kept: Vec<cbor.MapEntry> = []
+    for part in entries {
+        if part.key == cbor.Value.Text("uris") {
+            let sites: Vec<cbor.Value> = []
+            for site in list_at(data, "uris")? { if has_true_checksum(site)? { sites.push(site.clone()) } }
+            kept.push(entry("uris", .Array(sites)))
+        } else {
+            kept.push(part.clone())
+        }
+    }
+    .Map(kept)
+}
+
+priv fn open_classic(item_key: SymmetricKey, stored: std.json.Value, has_own_key: bool) -> Secrets fails { Error } {
+    let type = type_name_of_number(json_number(stored, "type")?)?
+    let common: Vec<cbor.MapEntry> = []
+    for name in ["name", "notes", "fields", "passwordHistory"] {
+        if stored.get_view(name) is .Some(value) { common.push(entry(name, open_classic_value(item_key, name, value)?)) }
+    }
+    let .Some(typed) = stored.get_view(type) else { fail .Unsupported }
+    let data = open_classic_value(item_key, type, typed)?
+    let checked = if has_own_key && type == "login" { drop_moved_sites(data)? } else { data.clone() }
+    secrets_from_tree(.Map(common), type, checked)?
+}
+
+priv fn write_classic(mut writer: std.json.Writer, key: SymmetricKey, name: str, value: cbor.Value) needs { std.sys.Random } fails { std.os.Errno } {
+    match value {
+        .Text(text) => if is_plain(name) { writer.str(text) } else { writer.str(key.seal_text(text)?) }
+        .Unsigned(number) => writer.u64(number)
+        .Bool(flag) => writer.bool(flag)
+        .Array(items) => {
+            writer.begin_array()
+            for item in items { write_classic(mut writer, key, name, item)? }
+            writer.end_array()
+        }
+        .Map(entries) => {
+            writer.begin_object()
+            for part in entries {
+                if part.key is .Text(label) {
+                    writer.key(label)
+                    write_classic(mut writer, key, label, part.value)?
+                }
+            }
+            writer.end_object()
+        }
+        .Null | .Undefined | .Negative(_) | .Bytes(_) | .Tag { .. } | .Simple(_) | .Float(_) => writer.null()
+    }
+}
+
+priv fn write_classic_item(mut writer: std.json.Writer, item_key: SymmetricKey, item: vault.Item) needs { std.sys.Random } fails { std.os.Errno } {
+    let parts: Vec<cbor.MapEntry> = [
+        entry("name", required(item.name)),
+        entry("notes", optional(item.notes)),
+        entry(type_name(item.content), .Map(content_to_tree(item.content, .Classic))),
+        entry("fields", fields_to_tree(item.fields)),
+        entry("passwordHistory", history_to_tree(item.password_history)),
+    ]
+    for part in parts {
+        if part.key is .Text(label) {
+            writer.key(label)
+            write_classic(mut writer, item_key, label, part.value)?
+        }
+    }
+}

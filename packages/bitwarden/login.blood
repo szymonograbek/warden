@@ -1,0 +1,117 @@
+namespace bitwarden
+
+priv fn site_match_from_number(number: u64) -> vault.SiteMatch fails { Error } {
+    match number {
+        0 => .Domain
+        1 => .Host
+        2 => .StartsWith
+        3 => .Exact
+        4 => .Regex
+        5 => .Never
+        _ => fail .Unsupported
+    }
+}
+
+priv fn site_match_to_number(matching: vault.SiteMatch) -> u64 {
+    match matching {
+        .Domain => 0
+        .Host => 1
+        .StartsWith => 2
+        .Exact => 3
+        .Regex => 4
+        .Never => 5
+    }
+}
+
+priv fn uri_checksum(uri: str) -> str { to_base64(std.crypto.sha256(uri)) }
+
+priv fn site_from_tree(tree: cbor.Value) -> vault.Site fails { Error } {
+    let matching: Option<vault.SiteMatch> = match number_at(tree, "match")? {
+        .Some(number) => .Some(site_match_from_number(number)?)
+        .None => .None
+    }
+    vault.Site { uri: text_at(tree, "uri")?, matching }
+}
+
+priv fn site_to_tree(site: vault.Site, format: ItemFormat) -> cbor.Value {
+    let matching: cbor.Value = if site.matching is .Some(found) { .Unsigned(site_match_to_number(found)) } else { .Null }
+    let entries: Vec<cbor.MapEntry> = [entry("uri", optional(site.uri)), entry("match", move matching)]
+    if format == .Classic { entries.push(entry("uriChecksum", required(uri_checksum(site.uri)))) }
+    .Map(entries)
+}
+
+priv fn passkey_from_tree(tree: cbor.Value) -> vault.Passkey fails { Error } {
+    if text_at(tree, "keyType")? != "public-key" { fail .Unsupported }
+    if text_at(tree, "keyAlgorithm")? != "ECDSA" { fail .Unsupported }
+    if text_at(tree, "keyCurve")? != "P-256" { fail .Unsupported }
+    vault.Passkey {
+        credential_id: text_at(tree, "credentialId")?
+        private_key: text_at(tree, "keyValue")?
+        rp_id: text_at(tree, "rpId")?
+        rp_name: text_at(tree, "rpName")?
+        user_handle: text_at(tree, "userHandle")?
+        user_name: text_at(tree, "userName")?
+        user_display_name: text_at(tree, "userDisplayName")?
+        counter: number_at(tree, "counter")? ?? 0
+        discoverable: flag_at(tree, "discoverable")? ?? false
+        created_at: text_at(tree, "creationDate")?
+    }
+}
+
+priv fn passkey_to_tree(passkey: vault.Passkey, format: ItemFormat) -> cbor.Value {
+    let counter: cbor.Value = if format == .Sealed { .Unsigned(passkey.counter) } else { .Text("${passkey.counter}") }
+    let discoverable: cbor.Value = if format == .Sealed { .Bool(passkey.discoverable) } else { .Text("${passkey.discoverable}") }
+    .Map([
+        entry("credentialId", required(passkey.credential_id)),
+        entry("keyType", required("public-key")),
+        entry("keyAlgorithm", required("ECDSA")),
+        entry("keyCurve", required("P-256")),
+        entry("keyValue", required(passkey.private_key)),
+        entry("rpId", required(passkey.rp_id)),
+        entry("userHandle", optional(passkey.user_handle)),
+        entry("userName", optional(passkey.user_name)),
+        entry("counter", move counter),
+        entry("rpName", optional(passkey.rp_name)),
+        entry("userDisplayName", optional(passkey.user_display_name)),
+        entry("discoverable", move discoverable),
+        entry("creationDate", required(passkey.created_at)),
+    ])
+}
+
+priv fn login_from_tree(tree: cbor.Value) -> vault.Login fails { Error } {
+    let sites: Vec<vault.Site> = []
+    for site in list_at(tree, "uris")? { sites.push(site_from_tree(site)?) }
+    let passkeys: Vec<vault.Passkey> = []
+    for passkey in list_at(tree, "fido2Credentials")? { passkeys.push(passkey_from_tree(passkey)?) }
+    vault.Login {
+        username: text_at(tree, "username")?
+        password: text_at(tree, "password")?
+        password_revised_at: date_at(tree, "passwordRevisionDate")?
+        totp: text_at(tree, "totp")?
+        sites
+        autofill_on_page_load: flag_at(tree, "autofillOnPageLoad")?
+        http_authentication: flag_at(tree, "httpAuthenticationEnabled")?
+        passkeys
+    }
+}
+
+priv fn login_to_tree(login: vault.Login, format: ItemFormat) -> Vec<cbor.MapEntry> {
+    let sites: Vec<cbor.Value> = []
+    for site in login.sites { sites.push(site_to_tree(site, format)) }
+    let passkeys: Vec<cbor.Value> = []
+    for passkey in login.passkeys { passkeys.push(passkey_to_tree(passkey, format)) }
+    let autofill: cbor.Value = if login.autofill_on_page_load is .Some(flag) { .Bool(flag) } else { .Null }
+    let entries: Vec<cbor.MapEntry> = [
+        entry("username", optional(login.username)),
+        entry("password", optional(login.password)),
+        entry("passwordRevisionDate", optional_date(login.password_revised_at)),
+        entry("uris", .Array(sites)),
+        entry("totp", optional(login.totp)),
+        entry("autofillOnPageLoad", move autofill),
+        entry("fido2Credentials", .Array(passkeys)),
+    ]
+    if format == .Sealed || login.http_authentication.is_some() {
+        entries.push(entry("httpAuthenticationEnabled", .Bool(login.http_authentication ?? false)))
+    }
+    entries
+}

@@ -45,6 +45,7 @@ pub fn RsaPrivateKey.from_parts(modulus: [u8], public_exponent: [u8], private_ex
 
 pub fn RsaPrivateKey.wipe(mut key: RsaPrivateKey) { std.mem.volatile_zero_slice(mut key.private_exponent) }
 
+@derive(Copy)
 priv struct Der {
     at: u64
     end: u64

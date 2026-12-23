@@ -1,0 +1,70 @@
+namespace bitwarden
+
+@derive(Copy, Eq)
+pub enum ItemFormat {
+    /// The whole item is one encrypted blob.
+    Sealed
+    /// Every field is encrypted by itself.
+    Classic
+}
+
+priv fn entry(name: str, move value: cbor.Value) -> cbor.MapEntry {
+    cbor.MapEntry { key: .Text(name.clone()), value }
+}
+
+priv fn required(text: str) -> cbor.Value { .Text(text.clone()) }
+
+priv fn optional(text: str) -> cbor.Value {
+    if text.is_empty() { .Null } else { .Text(text.clone()) }
+}
+
+priv fn optional_date(date: Option<str>) -> cbor.Value {
+    if date is .Some(text) { .Text(text.clone()) } else { .Null }
+}
+
+priv fn value_at(tree: cbor.Value, name: str) -> cbor.Value {
+    tree.get_text(name) ?? .Null
+}
+
+priv fn text_at(tree: cbor.Value, name: str) -> str fails { Error } {
+    match value_at(tree, name) {
+        .Text(text) => text.clone()
+        .Null => ""
+        _ => fail .Unsupported
+    }
+}
+
+priv fn date_at(tree: cbor.Value, name: str) -> Option<str> fails { Error } {
+    match value_at(tree, name) {
+        .Text(text) => .Some(text.clone())
+        .Null => .None
+        _ => fail .Unsupported
+    }
+}
+
+priv fn number_at(tree: cbor.Value, name: str) -> Option<u64> fails { Error } {
+    match value_at(tree, name) {
+        .Unsigned(number) => .Some(number)
+        .Text(text) => .Some(try { std.num.parse_u64(text)? } catch { _ => fail .Unsupported })
+        .Null => .None
+        _ => fail .Unsupported
+    }
+}
+
+priv fn flag_at(tree: cbor.Value, name: str) -> Option<bool> fails { Error } {
+    match value_at(tree, name) {
+        .Bool(flag) => .Some(flag)
+        .Text(text) if text == "true" => .Some(true)
+        .Text(text) if text == "false" => .Some(false)
+        .Null => .None
+        _ => fail .Unsupported
+    }
+}
+
+priv fn list_at(tree: cbor.Value, name: str) -> Vec<cbor.Value> fails { Error } {
+    match value_at(tree, name) {
+        .Array(items) => items.clone()
+        .Null => []
+        _ => fail .Unsupported
+    }
+}

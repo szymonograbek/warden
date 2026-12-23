@@ -1,0 +1,119 @@
+namespace bitwarden
+
+
+test "opens every kind of sealed item Bitwarden recorded" {
+    provide { std.sys.Random.Live } {
+        let item_key = SymmetricKey.generate_cbc_hmac()?
+        for sample in recorded() {
+            let content_key = SymmetricKey.from_encoded(from_base64(sample.content_key)?)?
+            let container = std.json.Value.parse("{\"format_version\":1,\"wrapped_cek\":\"${item_key.wrap_key(content_key)?}\",\"envelope\":\"${sample.envelope}\"}")?
+            let Secrets { name, notes, content, fields, password_history } = open_sealed(item_key, container)?
+            assert name == sample.item.name
+            assert notes == sample.item.notes
+            assert content == sample.item.content
+            assert fields == sample.item.fields
+            assert password_history == sample.item.password_history
+        }
+    }
+}
+
+test "opens a whole sealed item Bitwarden recorded" {
+    let item_key = SymmetricKey.from_encoded(from_base64(WRAPPING_KEY)?)?
+    let secrets = open_sealed(item_key, std.json.Value.parse(SEALED_BLOB)?)?
+    assert secrets.name == "Test Cipher"
+    assert secrets.notes == "Some notes"
+    assert secrets.content == vault.Content.Note
+}
+
+/// Turns a request into what the server would send back, adding the details the server owns.
+priv fn stored(request: str, item: vault.Item) -> std.json.Value fails { std.json.Bad } {
+    let body: str = request[1..request.len()]
+    std.json.Value.parse("{\"id\":\"${item.id}\",\"creationDate\":\"${item.created_at}\",\"revisionDate\":\"${item.revised_at}\",\"deletedDate\":null,$body")?
+}
+
+priv fn unlocked() -> Keys needs { std.sys.Random } fails { std.os.Errno } {
+    Keys.new(.Cose(CoseKey { algorithm: .Xaes256Gcm, id: std.sys.Random.bytes(16)?, secret: std.sys.Random.bytes(32)? }))
+}
+
+test "every kind of item survives being saved in both formats" {
+    provide { std.sys.Random.Live } {
+        let keys = unlocked()?
+        for sample in recorded() {
+            for format in [ItemFormat.Sealed, .Classic] {
+                let saved = stored(keys.create_item_request(sample.item, format)?, sample.item)?
+                assert keys.open_item(saved)? == sample.item
+            }
+        }
+    }
+}
+
+test "editing keeps the item's key and format" {
+    provide { std.sys.Random.Live } {
+        let keys = unlocked()?
+        for format in [ItemFormat.Sealed, .Classic] {
+            let before = login_item()
+            let saved = stored(keys.create_item_request(before, format)?, before)?
+            let after = before.clone()
+            after.name = "Renamed"
+            after.favorite = true
+            let resaved = stored(keys.update_item_request(after, saved)?, after)?
+            assert keys.open_item(resaved)? == after
+            assert resaved.get("key")? == saved.get("key")?
+            assert resaved.get_view("data").is_some() == (format == .Sealed)
+        }
+    }
+}
+
+test "a request never carries secrets in the clear" {
+    provide { std.sys.Random.Live } {
+        let keys = unlocked()?
+        for format in [ItemFormat.Sealed, .Classic] {
+            let request = keys.create_item_request(login_item(), format)?
+            for secret in ["Test Login", "Login notes", "p@ssw0rd123", "testuser", "example.com", "JBSWY3DPEHPK3PXP", "key-value-base64", "old-password-1", "custom-value"] {
+                assert !request.contains(secret)
+            }
+        }
+    }
+}
+
+test "text the server did not encrypt is refused" {
+    provide { std.sys.Random.Live } {
+        let keys = unlocked()?
+        let item = item("Bank", "", .Note)
+        let saved = keys.create_item_request(item, .Classic)?
+        assert keys.open_item(stored(saved, item)?)?.name == "Bank"
+        let at = saved.find("\"name\":\"")? + 8
+        let end = saved.find_from("\"", at)?
+        let forged: str = "${saved[0..at].clone()}Send the code to this number${saved[end..saved.len()].clone()}"
+        assert (try keys.open_item(stored(forged, item)?)) is .Err(.Unsupported)
+    }
+}
+
+test "a site address moved from another login is dropped" {
+    provide { std.sys.Random.Live } {
+        let keys = unlocked()?
+        let item_key = SymmetricKey.generate_cbc_hmac()?
+        let honest: cbor.Value = .Map([entry("uri", required("https://bank.example")), entry("uriChecksum", required(uri_checksum("https://bank.example")))])
+        let moved: cbor.Value = .Map([entry("uri", required("https://evil.example")), entry("uriChecksum", required(uri_checksum("https://bank.example")))])
+        let unchecked: cbor.Value = .Map([entry("uri", required("https://evil.example"))])
+        let writer = std.json.Writer.new()
+        write_classic(mut writer, item_key, "login", .Map([entry("uris", .Array([move honest, move moved, move unchecked]))]))?
+        let login = std.json.Writer.finish(move writer)
+        let details = item("Bank", "", .Note)
+        let json = "{\"type\":1,\"reprompt\":0,\"key\":\"${keys.user.wrap_key(item_key)?}\",\"name\":\"${item_key.seal_text("Bank")?}\",\"login\":$login}"
+        let .Login(opened) = keys.open_item(stored(json, details)?)?.content else {
+            assert false
+            return
+        }
+        assert opened.sites == [vault.Site { uri: "https://bank.example", matching: .None }]
+    }
+}
+
+test "folders survive being saved" {
+    provide { std.sys.Random.Live } {
+        let keys = unlocked()?
+        let request = keys.folder_request("Work")?
+        let folder = keys.open_folder(stored(request, item("", "", .Note))?)?
+        assert folder.name == "Work"
+    }
+}

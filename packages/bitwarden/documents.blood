@@ -1,0 +1,167 @@
+namespace bitwarden
+
+priv fn card_from_tree(tree: cbor.Value) -> vault.Card fails { Error } {
+    vault.Card {
+        cardholder: text_at(tree, "cardholderName")?
+        expiry_month: text_at(tree, "expMonth")?
+        expiry_year: text_at(tree, "expYear")?
+        code: text_at(tree, "code")?
+        brand: text_at(tree, "brand")?
+        number: text_at(tree, "number")?
+    }
+}
+
+priv fn card_to_tree(card: vault.Card) -> Vec<cbor.MapEntry> {
+    [
+        entry("cardholderName", optional(card.cardholder)),
+        entry("expMonth", optional(card.expiry_month)),
+        entry("expYear", optional(card.expiry_year)),
+        entry("code", optional(card.code)),
+        entry("brand", optional(card.brand)),
+        entry("number", optional(card.number)),
+    ]
+}
+
+priv fn identity_from_tree(tree: cbor.Value) -> vault.Identity fails { Error } {
+    vault.Identity {
+        title: text_at(tree, "title")?
+        first_name: text_at(tree, "firstName")?
+        middle_name: text_at(tree, "middleName")?
+        last_name: text_at(tree, "lastName")?
+        address1: text_at(tree, "address1")?
+        address2: text_at(tree, "address2")?
+        address3: text_at(tree, "address3")?
+        city: text_at(tree, "city")?
+        state: text_at(tree, "state")?
+        postal_code: text_at(tree, "postalCode")?
+        country: text_at(tree, "country")?
+        company: text_at(tree, "company")?
+        email: text_at(tree, "email")?
+        phone: text_at(tree, "phone")?
+        national_id: text_at(tree, "ssn")?
+        username: text_at(tree, "username")?
+        passport_number: text_at(tree, "passportNumber")?
+        license_number: text_at(tree, "licenseNumber")?
+    }
+}
+
+priv fn identity_to_tree(identity: vault.Identity) -> Vec<cbor.MapEntry> {
+    [
+        entry("title", optional(identity.title)),
+        entry("firstName", optional(identity.first_name)),
+        entry("middleName", optional(identity.middle_name)),
+        entry("lastName", optional(identity.last_name)),
+        entry("address1", optional(identity.address1)),
+        entry("address2", optional(identity.address2)),
+        entry("address3", optional(identity.address3)),
+        entry("city", optional(identity.city)),
+        entry("state", optional(identity.state)),
+        entry("postalCode", optional(identity.postal_code)),
+        entry("country", optional(identity.country)),
+        entry("company", optional(identity.company)),
+        entry("email", optional(identity.email)),
+        entry("phone", optional(identity.phone)),
+        entry("ssn", optional(identity.national_id)),
+        entry("username", optional(identity.username)),
+        entry("passportNumber", optional(identity.passport_number)),
+        entry("licenseNumber", optional(identity.license_number)),
+    ]
+}
+
+priv fn bank_account_from_tree(tree: cbor.Value) -> vault.BankAccount fails { Error } {
+    vault.BankAccount {
+        bank_name: text_at(tree, "bankName")?
+        name_on_account: text_at(tree, "nameOnAccount")?
+        account_type: text_at(tree, "accountType")?
+        account_number: text_at(tree, "accountNumber")?
+        routing_number: text_at(tree, "routingNumber")?
+        branch_number: text_at(tree, "branchNumber")?
+        pin: text_at(tree, "pin")?
+        swift_code: text_at(tree, "swiftCode")?
+        iban: text_at(tree, "iban")?
+        bank_phone: text_at(tree, "bankContactPhone")?
+    }
+}
+
+priv fn bank_account_to_tree(account: vault.BankAccount) -> Vec<cbor.MapEntry> {
+    [
+        entry("bankName", optional(account.bank_name)),
+        entry("nameOnAccount", optional(account.name_on_account)),
+        entry("accountType", optional(account.account_type)),
+        entry("accountNumber", optional(account.account_number)),
+        entry("routingNumber", optional(account.routing_number)),
+        entry("branchNumber", optional(account.branch_number)),
+        entry("pin", optional(account.pin)),
+        entry("swiftCode", optional(account.swift_code)),
+        entry("iban", optional(account.iban)),
+        entry("bankContactPhone", optional(account.bank_phone)),
+    ]
+}
+
+priv fn passport_from_tree(tree: cbor.Value) -> vault.Passport fails { Error } {
+    vault.Passport {
+        surname: text_at(tree, "surname")?
+        given_name: text_at(tree, "givenName")?
+        date_of_birth: text_at(tree, "dateOfBirth")?
+        sex: text_at(tree, "sex")?
+        birth_place: text_at(tree, "birthPlace")?
+        nationality: text_at(tree, "nationality")?
+        issuing_country: text_at(tree, "issuingCountry")?
+        passport_number: text_at(tree, "passportNumber")?
+        passport_type: text_at(tree, "passportType")?
+        national_id: text_at(tree, "nationalIdentificationNumber")?
+        issuing_authority: text_at(tree, "issuingAuthority")?
+        issued_on: text_at(tree, "issueDate")?
+        expires_on: text_at(tree, "expirationDate")?
+    }
+}
+
+priv fn passport_to_tree(passport: vault.Passport) -> Vec<cbor.MapEntry> {
+    [
+        entry("surname", optional(passport.surname)),
+        entry("givenName", optional(passport.given_name)),
+        entry("dateOfBirth", optional(passport.date_of_birth)),
+        entry("sex", optional(passport.sex)),
+        entry("birthPlace", optional(passport.birth_place)),
+        entry("nationality", optional(passport.nationality)),
+        entry("issuingCountry", optional(passport.issuing_country)),
+        entry("passportNumber", optional(passport.passport_number)),
+        entry("passportType", optional(passport.passport_type)),
+        entry("nationalIdentificationNumber", optional(passport.national_id)),
+        entry("issuingAuthority", optional(passport.issuing_authority)),
+        entry("issueDate", optional(passport.issued_on)),
+        entry("expirationDate", optional(passport.expires_on)),
+    ]
+}
+
+priv fn drivers_license_from_tree(tree: cbor.Value) -> vault.DriversLicense fails { Error } {
+    vault.DriversLicense {
+        first_name: text_at(tree, "firstName")?
+        middle_name: text_at(tree, "middleName")?
+        last_name: text_at(tree, "lastName")?
+        date_of_birth: text_at(tree, "dateOfBirth")?
+        license_number: text_at(tree, "licenseNumber")?
+        issuing_country: text_at(tree, "issuingCountry")?
+        issuing_state: text_at(tree, "issuingState")?
+        issued_on: text_at(tree, "issueDate")?
+        expires_on: text_at(tree, "expirationDate")?
+        issuing_authority: text_at(tree, "issuingAuthority")?
+        license_class: text_at(tree, "licenseClass")?
+    }
+}
+
+priv fn drivers_license_to_tree(license: vault.DriversLicense) -> Vec<cbor.MapEntry> {
+    [
+        entry("firstName", optional(license.first_name)),
+        entry("middleName", optional(license.middle_name)),
+        entry("lastName", optional(license.last_name)),
+        entry("dateOfBirth", optional(license.date_of_birth)),
+        entry("licenseNumber", optional(license.license_number)),
+        entry("issuingCountry", optional(license.issuing_country)),
+        entry("issuingState", optional(license.issuing_state)),
+        entry("issueDate", optional(license.issued_on)),
+        entry("expirationDate", optional(license.expires_on)),
+        entry("issuingAuthority", optional(license.issuing_authority)),
+        entry("licenseClass", optional(license.license_class)),
+    ]
+}

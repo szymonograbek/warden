@@ -1,0 +1,32 @@
+namespace bitwarden
+
+/// The keys that open an unlocked vault: the user's own and one for each organization.
+pub struct Keys {
+    pub user: SymmetricKey
+    priv organizations: Map<str, SymmetricKey>
+}
+
+pub fn Keys.new(move user: SymmetricKey) -> Keys { Keys { user, organizations: Map.new() } }
+
+pub fn Keys.add_organization(mut keys: Keys, id: str, wrapped: str, private_key: cipher.RsaPrivateKey) fails { Error } {
+    let hash: cipher.OaepHash = if wrapped.starts_with("4.") { .Sha1 } else if wrapped.starts_with("3.") { .Sha256 } else { fail .Unsupported }
+    let ciphertext = from_base64(wrapped[2..wrapped.len()])?
+    let encoded = try { private_key.decrypt_oaep(hash, ciphertext)? } catch { _ => fail .WrongKey }
+    keys.organizations.insert(id.clone(), SymmetricKey.from_encoded(encoded)?)
+}
+
+pub fn Keys.wipe(move keys: Keys) {
+    let Keys { user, organizations } = move keys
+    SymmetricKey.wipe(move user)
+    for id in organizations.keys_view().to_vec() {
+        if organizations.remove(id) is .Some(key) { SymmetricKey.wipe(move key) }
+    }
+}
+
+priv fn owner_key(keys: Keys, organization_id: Option<str>) -> SymmetricKey fails { Error } {
+    if organization_id is .Some(id) {
+        let .Some(key) = keys.organizations.lookup(id) else { fail .WrongKey }
+        return key
+    }
+    keys.user.clone()
+}

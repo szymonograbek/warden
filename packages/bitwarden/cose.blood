@@ -1,7 +1,7 @@
 namespace bitwarden
 
 /// What an encrypted COSE message says it holds. Reading one kind where another is expected is refused.
-@derive(Eq)
+@derive(Copy, Eq)
 priv enum Holds {
     PaddedText
     PaddedCbor

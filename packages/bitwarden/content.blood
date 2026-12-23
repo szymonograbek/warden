@@ -1,0 +1,146 @@
+namespace bitwarden
+
+/// The decrypted part of an item, which both of Bitwarden's formats hold.
+priv struct Secrets {
+    name: str
+    notes: str
+    content: vault.Content
+    fields: Vec<vault.Field>
+    password_history: Vec<vault.PastPassword>
+}
+
+priv fn type_name(content: vault.Content) -> str {
+    match content {
+        .Login(_) => "login"
+        .Note => "secureNote"
+        .Card(_) => "card"
+        .Identity(_) => "identity"
+        .SshKey(_) => "sshKey"
+        .BankAccount(_) => "bankAccount"
+        .Passport(_) => "passport"
+        .DriversLicense(_) => "driversLicense"
+    }
+}
+
+priv fn type_number(content: vault.Content) -> u64 {
+    match content {
+        .Login(_) => 1
+        .Note => 2
+        .Card(_) => 3
+        .Identity(_) => 4
+        .SshKey(_) => 5
+        .BankAccount(_) => 6
+        .DriversLicense(_) => 7
+        .Passport(_) => 8
+    }
+}
+
+priv fn type_name_of_number(number: u64) -> str fails { Error } {
+    match number {
+        1 => "login"
+        2 => "secureNote"
+        3 => "card"
+        4 => "identity"
+        5 => "sshKey"
+        6 => "bankAccount"
+        7 => "driversLicense"
+        8 => "passport"
+        _ => fail .Unsupported
+    }
+}
+
+priv fn secrets_from_tree(tree: cbor.Value, type: str, data: cbor.Value) -> Secrets fails { Error } {
+    let fields: Vec<vault.Field> = []
+    for field in list_at(tree, "fields")? { fields.push(field_from_tree(field)?) }
+    let history: Vec<vault.PastPassword> = []
+    for past in list_at(tree, "passwordHistory")? {
+        history.push(vault.PastPassword { password: text_at(past, "password")?, last_used_at: text_at(past, "lastUsedDate")? })
+    }
+    Secrets {
+        name: text_at(tree, "name")?
+        notes: text_at(tree, "notes")?
+        content: content_from_tree(type, data)?
+        fields
+        password_history: history
+    }
+}
+
+priv fn content_from_tree(type: str, data: cbor.Value) -> vault.Content fails { Error } {
+    match type {
+        "login" => .Login(login_from_tree(data)?)
+        "secureNote" => .Note
+        "card" => .Card(card_from_tree(data)?)
+        "identity" => .Identity(identity_from_tree(data)?)
+        "sshKey" => .SshKey(vault.SshKey {
+            private_key: text_at(data, "privateKey")?
+            public_key: text_at(data, "publicKey")?
+            fingerprint: text_at(data, "fingerprint")?
+        })
+        "bankAccount" => .BankAccount(bank_account_from_tree(data)?)
+        "passport" => .Passport(passport_from_tree(data)?)
+        "driversLicense" => .DriversLicense(drivers_license_from_tree(data)?)
+        _ => fail .Unsupported
+    }
+}
+
+priv fn content_to_tree(content: vault.Content, format: ItemFormat) -> Vec<cbor.MapEntry> {
+    match content {
+        .Login(login) => login_to_tree(login, format)
+        .Note => [entry(if format == .Sealed { "secureNoteType" } else { "type" }, .Unsigned(0))]
+        .Card(card) => card_to_tree(card)
+        .Identity(identity) => identity_to_tree(identity)
+        .SshKey(key) => [
+            entry("privateKey", required(key.private_key)),
+            entry("publicKey", required(key.public_key)),
+            entry("fingerprint", required(key.fingerprint)),
+        ]
+        .BankAccount(account) => bank_account_to_tree(account)
+        .Passport(passport) => passport_to_tree(passport)
+        .DriversLicense(license) => drivers_license_to_tree(license)
+    }
+}
+
+priv fn field_from_tree(tree: cbor.Value) -> vault.Field fails { Error } {
+    let text = text_at(tree, "value")?
+    let value: vault.FieldValue = match number_at(tree, "type")? {
+        .Some(0) => .Text(text)
+        .Some(1) => .Hidden(text)
+        .Some(2) => .Checkbox(text == "true")
+        .Some(3) => {
+            let .Some(id) = number_at(tree, "linkedId")? else { fail .Unsupported }
+            if id > std.u32.MAX.to_u64() { fail .Unsupported }
+            .Linked { id: id.to_u32(), text }
+        }
+        _ => fail .Unsupported
+    }
+    vault.Field { name: text_at(tree, "name")?, value }
+}
+
+priv fn field_entries(name: str, type: u64, move value: cbor.Value, move linked: cbor.Value) -> cbor.Value {
+    .Map([entry("name", optional(name)), entry("value", move value), entry("type", .Unsigned(type)), entry("linkedId", move linked)])
+}
+
+priv fn field_to_tree(field: vault.Field) -> cbor.Value {
+    match field.value {
+        .Text(text) => field_entries(field.name, 0, optional(text), .Null)
+        .Hidden(text) => field_entries(field.name, 1, optional(text), .Null)
+        .Checkbox(checked) => field_entries(field.name, 2, required(if checked { "true" } else { "false" }), .Null)
+        .Linked { id, text } => field_entries(field.name, 3, optional(text), .Unsigned(id.to_u64()))
+    }
+}
+
+priv fn past_password_to_tree(past: vault.PastPassword) -> cbor.Value {
+    .Map([entry("password", required(past.password)), entry("lastUsedDate", required(past.last_used_at))])
+}
+
+priv fn fields_to_tree(fields: [vault.Field]) -> cbor.Value {
+    let trees: Vec<cbor.Value> = []
+    for field in fields { trees.push(field_to_tree(field)) }
+    .Array(trees)
+}
+
+priv fn history_to_tree(history: [vault.PastPassword]) -> cbor.Value {
+    let trees: Vec<cbor.Value> = []
+    for past in history { trees.push(past_password_to_tree(past)) }
+    .Array(trees)
+}

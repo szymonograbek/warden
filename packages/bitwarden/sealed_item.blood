@@ -1,0 +1,74 @@
+namespace bitwarden
+
+priv const SEALED_FORMAT: u64 = 1
+priv const PAYLOAD_VERSION: str = "1"
+
+priv fn sealed_container(stored: std.json.Value) -> Option<std.json.Value> {
+    let .Some(data) = stored.get_view("data") else { return .None }
+    let .Some(text) = data.as_str() else { return .None }
+    let container = try { std.json.Value.parse(text)? } catch { _ => return .None }
+    if container.get_view("format_version").is_some() { .Some(container) } else { .None }
+}
+
+priv fn json_text(json: std.json.Value, name: str) -> str fails { Error } {
+    let .Some(value) = json.get_view(name) else { fail .Unsupported }
+    let .Some(text) = value.as_str() else { fail .Unsupported }
+    text
+}
+
+priv fn json_number(json: std.json.Value, name: str) -> u64 fails { Error } {
+    let .Some(value) = json.get_view(name) else { fail .Unsupported }
+    let .Some(number) = value.as_u64() else { fail .Unsupported }
+    number
+}
+
+priv fn open_sealed(item_key: SymmetricKey, container: std.json.Value) -> Secrets fails { Error } {
+    if json_number(container, "format_version")? != SEALED_FORMAT { fail .Unsupported }
+    let content_key = item_key.unwrap_key(json_text(container, "wrapped_cek")?)?
+    let .Cose(cose) = content_key else { fail .Unsupported }
+    let opened = cose_open(cose, from_base64(json_text(container, "envelope")?)?)?
+    if opened.holds != .PaddedCbor { fail .Unsupported }
+    secrets_from_payload(opened.plaintext)?
+}
+
+priv fn secrets_from_payload(payload: [u8]) -> Secrets fails { Error } {
+    let tree = try { cbor.decode(payload)? } catch { _ => fail .Unsupported }
+    if text_at(tree, "version")? != PAYLOAD_VERSION { fail .Unsupported }
+    let content = value_at(tree, "content")
+    let data = value_at(content, "typeData")
+    secrets_from_tree(content, text_at(data, "type")?, data)?
+}
+
+priv fn payload_of(item: vault.Item) -> Vec<u8> {
+    let typed: Vec<cbor.MapEntry> = [entry("type", required(type_name(item.content)))]
+    for part in content_to_tree(item.content, .Sealed) { typed.push(part.clone()) }
+    let content: Vec<cbor.MapEntry> = [
+        entry("name", required(item.name)),
+        entry("notes", optional(item.notes)),
+        entry("typeData", .Map(typed)),
+    ]
+    if !item.fields.is_empty() { content.push(entry("fields", fields_to_tree(item.fields))) }
+    if !item.password_history.is_empty() { content.push(entry("passwordHistory", history_to_tree(item.password_history))) }
+    let payload: cbor.Value = .Map([entry("version", required(PAYLOAD_VERSION)), entry("content", .Map(content))])
+    try { cbor.encode(payload)? } catch {
+        _ => {
+            assert false
+            []
+        }
+    }
+}
+
+priv fn seal(item_key: SymmetricKey, item: vault.Item) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let cose = CoseKey { algorithm: .Aes256Gcm, id: std.sys.Random.bytes(16)?, secret: std.sys.Random.bytes(32)? }
+    let payload = payload_of(item)
+    defer std.mem.volatile_zero_slice(mut payload)
+    let envelope = to_base64(cose_seal(cose, .PaddedCbor, payload)?)
+    let wrapped = item_key.wrap_key(.Cose(cose))?
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_u64("format_version", SEALED_FORMAT)
+    writer.field_str("wrapped_cek", wrapped)
+    writer.field_str("envelope", envelope)
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}

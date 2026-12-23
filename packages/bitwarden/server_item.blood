@@ -1,0 +1,96 @@
+namespace bitwarden
+
+priv fn json_optional_text(json: std.json.Value, name: str) -> Option<str> fails { Error } {
+    let .Some(value) = json.get_view(name) else { return .None }
+    if value.is_null() { return .None }
+    let .Some(text) = value.as_str() else { fail .Unsupported }
+    .Some(text)
+}
+
+priv fn json_flag(json: std.json.Value, name: str) -> bool {
+    if json.get_view(name) is .Some(value) { value.as_bool() ?? false } else { false }
+}
+
+/// Opens an item as the server sends it, in either format.
+pub fn Keys.open_item(keys: Keys, stored: std.json.Value) -> vault.Item fails { Error } {
+    let organization_id = json_optional_text(stored, "organizationId")?
+    let owner = owner_key(keys, organization_id)?
+    let wrapped = json_optional_text(stored, "key")?
+    let item_key = if wrapped is .Some(own) { owner.unwrap_key(own)? } else { owner.clone() }
+    let secrets = match sealed_container(stored) {
+        .Some(container) => open_sealed(item_key, container)?
+        .None => open_classic(item_key, stored, wrapped.is_some())?
+    }
+    let Secrets { name, notes, content, fields, password_history } = move secrets
+    vault.Item {
+        id: json_text(stored, "id")?
+        folder_id: json_optional_text(stored, "folderId")?
+        organization_id
+        name
+        notes
+        favorite: json_flag(stored, "favorite")
+        reprompt: json_number(stored, "reprompt")? != 0
+        content
+        fields
+        password_history
+        created_at: json_text(stored, "creationDate")?
+        revised_at: json_text(stored, "revisionDate")?
+        archived_at: json_optional_text(stored, "archivedDate")?
+        deleted_at: json_optional_text(stored, "deletedDate")?
+    }
+}
+
+priv struct Storage {
+    format: ItemFormat
+    item_key: SymmetricKey
+    wrapped_key: Option<str>
+}
+
+priv fn write_request(keys: Keys, item: vault.Item, storage: Storage) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_u64("type", type_number(item.content))
+    writer.field("folderId", item.folder_id)
+    writer.field("organizationId", item.organization_id)
+    writer.field_bool("favorite", item.favorite)
+    writer.field_u64("reprompt", if item.reprompt { 1 } else { 0 })
+    writer.field("key", storage.wrapped_key)
+    writer.field("archivedDate", item.archived_at)
+    if !item.revised_at.is_empty() { writer.field_str("lastKnownRevisionDate", item.revised_at) }
+    if item.organization_id.is_none() && keys.user is .Cose(CoseKey { id, .. }) { writer.field_str("encryptedByKeyId", std.enc.hex_str(id)) }
+    match storage.format {
+        .Sealed => writer.field_str("data", seal(storage.item_key, item)?)
+        .Classic => write_classic_item(mut writer, storage.item_key, item)?
+    }
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}
+
+/// The request body that adds `item` to the vault.
+pub fn Keys.create_item_request(keys: Keys, item: vault.Item, format: ItemFormat) -> str needs { std.sys.Random } fails { Error, std.os.Errno } {
+    let item_key = SymmetricKey.generate_cbc_hmac()?
+    let wrapped = owner_key(keys, item.organization_id)?.wrap_key(item_key)?
+    write_request(keys, item, Storage { format, item_key, wrapped_key: .Some(wrapped) })?
+}
+
+/// The request body that replaces `stored`, the server's current copy, with `item`.
+/// The item keeps its key, because its attachments are encrypted with it, and its format.
+pub fn Keys.update_item_request(keys: Keys, item: vault.Item, stored: std.json.Value) -> str needs { std.sys.Random } fails { Error, std.os.Errno } {
+    let owner = owner_key(keys, item.organization_id)?
+    let wrapped_key = json_optional_text(stored, "key")?
+    let item_key = if wrapped_key is .Some(own) { owner.unwrap_key(own)? } else { owner.clone() }
+    let format: ItemFormat = if sealed_container(stored).is_some() { .Sealed } else { .Classic }
+    write_request(keys, item, Storage { format, item_key, wrapped_key })?
+}
+
+pub fn Keys.open_folder(keys: Keys, stored: std.json.Value) -> vault.Folder fails { Error } {
+    vault.Folder { id: json_text(stored, "id")?, name: keys.user.open_text(json_text(stored, "name")?)? }
+}
+
+pub fn Keys.folder_request(keys: Keys, name: str) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("name", keys.user.seal_text(name)?)
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}
