@@ -9,7 +9,6 @@ const OFFER_WITHIN_MS = 2 * 60_000;
 
 type Submission = { frame: Frame; username: string; password: string; oldPassword: string | null; isNew: boolean; at: number };
 
-/** What people typed into forms. It is kept only in this worker's memory and dies with it. */
 export class PendingSaves {
   readonly #byTab = new Map<number, Submission>();
 

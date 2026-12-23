@@ -13,7 +13,6 @@ function wantedFrom(group: Group): ('username' | 'password')[] {
   return [...(roles.includes('username') ? ['username' as const] : []), ...(roles.some((role) => role === 'password' || role === 'new_password') ? ['password' as const] : [])];
 }
 
-/** The menu under a field: when it opens, how keys reach it, and where a choice is filled. */
 export class FieldMenu {
   #open: Open | null = null;
   #last: HTMLInputElement | null = null;

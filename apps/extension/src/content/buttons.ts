@@ -27,7 +27,6 @@ function icon(): SVGSVGElement {
   return svg;
 }
 
-/** The small buttons inside fields. They only open a menu, so a page that moves or hides one gains nothing. */
 export class FieldButtons {
   readonly #shells = new Map<HTMLInputElement, Shell>();
   readonly #resized = new ResizeObserver(() => this.place());

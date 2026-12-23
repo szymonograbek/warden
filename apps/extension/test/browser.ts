@@ -16,7 +16,6 @@ export async function waitFor<Value>(what: string, look: () => Promise<Value | n
 export type Theme = 'light' | 'dark';
 export type OverlayName = 'menu' | 'save' | 'passkey';
 
-/** A separate Chrome with its own empty profile, in which test hosts reach this machine. */
 export class TestBrowser {
   readonly browser: Browser;
   readonly extension: Extension;
@@ -59,7 +58,6 @@ export class TestBrowser {
     return page;
   }
 
-  /** Opens the real toolbar popup over the page. */
   async popup(page: Page, theme: Theme = 'light'): Promise<Page> {
     await page.bringToFront();
     await page.triggerExtensionAction(this.extension);
@@ -97,7 +95,6 @@ export class TestBrowser {
   }
 }
 
-/** Where something inside an overlay is on the page, for clicks with the real mouse. */
 export async function placeOf(overlay: Frame, selector: string): Promise<{ x: number; y: number }> {
   const inside = await overlay.$eval(selector, (element) => {
     const box = element.getBoundingClientRect();

@@ -64,7 +64,6 @@ const overlayHandlers = (vault: Vault): Handlers<OverlayRequests> => ({
   passkey_choose: ({ ticket, choice, masterPassword }, { tab }) => explained(choosePasskey(vault, ticket, tab?.id, choice, masterPassword)),
 });
 
-/** A refusal the person can answer, such as a wrong master password, is shown where they are. */
 async function explained(work: Promise<OverlayRequests['save'][1]>): Promise<OverlayRequests['save'][1]> {
   try {
     return await work;

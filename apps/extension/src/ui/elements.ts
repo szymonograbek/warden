@@ -55,7 +55,6 @@ export function field(label: string, attributes: Attributes): { row: HTMLElement
 
 export const problemLine = (): HTMLElement => h('p', { class: 'problem', role: 'alert' });
 
-/** A form that keeps what was typed when it is refused, and shows why. */
 export function form(fields: HTMLElement[], action: string, send: (event: SubmitEvent) => Promise<void>, ...extra: HTMLElement[]): HTMLFormElement {
   const problem = problemLine();
   const submit = h('button', { class: 'button primary', type: 'submit' }, action);

@@ -34,7 +34,6 @@ export function whenVaultChanges(act: () => void): void {
   });
 }
 
-/** Asks for the master password before an item that wants it, and stays open while it is wrong. */
 export function showPasswordQuestion(page: OverlayPage, name: string, action: string, attempt: (masterPassword: string) => Promise<Outcome>): void {
   const { row, input } = field('Master password', { type: 'password' });
   const question = form([row], action, async (event) => {

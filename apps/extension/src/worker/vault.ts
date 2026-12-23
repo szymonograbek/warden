@@ -16,7 +16,6 @@ async function openBridge(): Promise<Bridge> {
   return Bridge.open(await core, device, (account) => chrome.storage.local.set({ account }));
 }
 
-/** The vault core, brought back to where it was when Chrome stopped this worker. */
 export class Vault {
   #bridge: Bridge;
   readonly #changed: () => Promise<void>;

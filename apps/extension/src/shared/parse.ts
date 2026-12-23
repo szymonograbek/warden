@@ -31,6 +31,13 @@ export const listOf = <Value>(entry: Parser<Value>): Parser<Value[]> => (value) 
 
 export const orNull = <Value>(present: Parser<Value>): Parser<Value | null> => (value) => (value === null ? null : present(value));
 
+export const optional = <Value>(present: Parser<Value>): Parser<Value | undefined> => (value) => (value === undefined ? undefined : present(value));
+
+export const textsByName: Parser<Record<string, string>> = (value) => {
+  if (typeof value !== 'object' || value === null) throw new BadMessage('Expected texts by name');
+  return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, text(entry)]));
+};
+
 export const record = <Fields extends Record<string, Parser<unknown>>>(fields: Fields): Parser<{ [Name in keyof Fields]: Parsed<Fields[Name]> }> => (value) => {
   if (typeof value !== 'object' || value === null) throw new BadMessage('Expected a record');
   const source = new Map<string, unknown>(Object.entries(value));

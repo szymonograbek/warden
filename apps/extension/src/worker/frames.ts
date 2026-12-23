@@ -1,4 +1,3 @@
-/** Where a content script's message came from, by the browser's account of it. */
 export type Frame = { tabId: number; frameId: number; documentId: string; address: string; origin: string; top: string };
 
 export function frameOf(sender: chrome.runtime.MessageSender): Frame | null {

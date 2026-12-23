@@ -51,13 +51,13 @@ After a rebuild, press the reload button on Warden's card and reload the open pa
 
 ## Test
 
-`test/browser.live.ts` drives a real Chrome with an empty profile against a test server at `https://localhost:35391` and pages it serves itself. Branded Chrome may refuse to load extensions this way, so use Chrome for Testing.
+`test/browser.live.ts` drives a real Chrome with an empty profile against the test server in `SERVER` and pages it serves itself. Branded Chrome may refuse to load extensions this way, so use Chrome for Testing.
 
 ```sh
 CHROME=/path/to/chrome-for-testing \
 NODE_EXTRA_CA_CERTS=/path/to/ca.pem \
 TEST_TLS=/folder/with/key.pem-and-cert.pem \
-EVIDENCE=/folder/for/screenshots-and-log \
+SERVER=https://localhost:PORT EVIDENCE=/folder/for/screenshots-and-log \
 bun run test
 ```
 

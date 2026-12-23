@@ -4,8 +4,7 @@ import { TestAccount } from './account.ts';
 import { TestBrowser, clickIn, placeOf, waitFor, type Theme } from './browser.ts';
 import { startSite } from './site.ts';
 
-const { CHROME = '', TEST_TLS = '', EVIDENCE = `${import.meta.dir}/../../../build/evidence`, ONLY = '', LOG = 'run', EXTENSION = `${import.meta.dir}/../../../build/extension` } = process.env;
-const SERVER = 'https://localhost:35391';
+const { CHROME = '', TEST_TLS = '', EVIDENCE = `${import.meta.dir}/../../../build/evidence`, ONLY = '', SERVER = '', LOG = 'run', EXTENSION = `${import.meta.dir}/../../../build/extension` } = process.env;
 const EMAIL = 'warden-test@example.com';
 const PASSWORD = 'correct horse battery staple 42';
 /** The account already holds a login with a one-time code for example.com. It is only read. */
@@ -90,7 +89,7 @@ await step(SIGN_IN, async () => {
     await popup.waitForSelector('form');
     await shoot(popup, 'popup-sign-in-light');
     const [server, email, password] = await popup.$$('input');
-    await server?.type('localhost:35391');
+    await server?.type(SERVER);
     await email?.type(EMAIL);
     await password?.type('wrong password');
     await popup.keyboard.press('Enter');

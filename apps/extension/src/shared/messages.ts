@@ -52,6 +52,13 @@ export type ToContent =
 
 /** How `page/passkeys.ts`, which runs among the page's own scripts, talks to the content script. */
 export type PasskeyCall = { kind: 'get'; request: PasskeyGet } | { kind: 'get_in_menu'; request: PasskeyGet } | { kind: 'create'; request: PasskeyCreate } | { kind: 'available' };
+const callKind = record({ kind: oneOf('get', 'get_in_menu', 'create', 'available') });
+export const passkeyCall = (value: unknown): PasskeyCall => {
+  const { kind } = callKind(value);
+  if (kind === 'available') return { kind };
+  if (kind === 'create') return { kind, request: record({ request: passkeyCreate })(value).request };
+  return { kind, request: record({ request: passkeyGet })(value).request };
+};
 export const PASSKEY_CALL = 'warden passkey call';
 
 export type MenuState =
@@ -91,7 +98,7 @@ export type OverlayRequests = {
 export type PopupState =
   | { kind: 'signed_out' }
   | { kind: 'locked'; server: string; email: string }
-  | { kind: 'unlocked'; email: string; site: string | null; logins: LoginSummary[]; lockMinutes: number };
+  | { kind: 'unlocked'; email: string; site: string | null; logins: LoginSummary[]; lockMinutes: number; unreadable: number };
 
 export type Secret = 'username' | 'password' | 'code';
 

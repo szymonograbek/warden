@@ -3,7 +3,7 @@ export type PasskeySummary = { id: string; credential_id: string; name: string; 
 export type SecondStep = { step: 'authenticator' | 'email' | 'yubikey' | 'unsupported'; address?: string };
 export type LoginSecrets = { username: string; password: string; code?: string; code_seconds_left?: number };
 export type SaveOffer = { offer: 'none' } | { offer: 'new' } | { offer: 'update'; login: LoginSummary };
-export type Status = { signed_in: boolean; unlocked: boolean; server?: string; email?: string; items?: number };
+export type Status = { signed_in: boolean; unlocked: boolean; server?: string; email?: string; items?: number; unreadable?: number };
 export type Assertion = { credential_id: string; authenticator_data: string; signature: string; user_handle: string; client_data: string };
 export type Attestation = { credential_id: string; attestation_object: string; authenticator_data: string; public_key: string; client_data: string };
 

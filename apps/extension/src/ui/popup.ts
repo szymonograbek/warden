@@ -87,7 +87,6 @@ async function opened(): Promise<void> {
   await draw();
 }
 
-/** Runs `use`, and asks for the master password first when the item wants it. */
 function confirmed(login: LoginSummary, action: string, use: (masterPassword?: string) => Promise<void>): void {
   if (!login.asks_password) {
     use().catch((problem: unknown) => say(problem instanceof Error ? problem.message : 'Something went wrong.', 'problem'));
@@ -167,12 +166,12 @@ function showVault(state: Unlocked): void {
     await ask('lock', {});
     await draw();
   });
-  root.replaceChildren(h('header', {}, h('div', { class: 'search' }, icon('search'), search), lock), results, h('footer', {}, h('span', { class: 'account', title: state.email }, state.email), lockMenu(state.lockMinutes)), status);
+  const missing = state.unreadable > 0 ? [h('p', { class: 'note' }, `${state.unreadable === 1 ? '1 item' : `${state.unreadable} items`} can't be opened here. Nothing is lost on your server.`)] : [];
+  root.replaceChildren(h('header', {}, h('div', { class: 'search' }, icon('search'), search), lock), ...missing, results, h('footer', {}, h('span', { class: 'account', title: state.email }, state.email), lockMenu(state.lockMinutes)), status);
   showPage();
   search.focus();
 }
 
-/** Arrow keys walk the list, so a login can be filled without the mouse. */
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
   const stops = [...root.querySelectorAll<HTMLElement>('.search input, button.row')];

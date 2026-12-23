@@ -1,9 +1,8 @@
-import { PASSKEY_CALL, askFromContent, type PasskeyAnswer, type PasskeyCall, type PasskeyGet } from '../shared/messages.ts';
+import { PASSKEY_CALL, askFromContent, passkeyCall, type PasskeyAnswer, type PasskeyCall, type PasskeyGet } from '../shared/messages.ts';
 import { openOverlay, type Overlay } from './overlay.ts';
 
 const isAloneOnItsOrigin = (): boolean => [...location.ancestorOrigins].every((origin) => origin === location.origin);
 
-/** Carries passkey requests from the page to the vault. The page only ever gets answers to its own requests. */
 export class PasskeyRelay {
   #inMenu: { request: PasskeyGet; port: MessagePort } | null = null;
   #open: { overlay: Overlay; port: MessagePort } | null = null;
@@ -11,9 +10,9 @@ export class PasskeyRelay {
   constructor() {
     window.addEventListener('message', (event: MessageEvent<unknown>) => {
       const [port] = event.ports;
-      if (event.source !== window || !port || !isCall(event.data)) return;
+      if (event.source !== window || !port || !isObject(event.data) || event.data['kind'] !== PASSKEY_CALL) return;
       event.stopImmediatePropagation();
-      void this.#take(event.data.call, port);
+      void this.#take(passkeyCall(event.data['call']), port);
     }, { capture: true });
   }
 
@@ -63,6 +62,4 @@ export class PasskeyRelay {
   }
 }
 
-function isCall(data: unknown): data is { kind: typeof PASSKEY_CALL; call: PasskeyCall } {
-  return typeof data === 'object' && data !== null && 'kind' in data && data.kind === PASSKEY_CALL && 'call' in data;
-}
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;

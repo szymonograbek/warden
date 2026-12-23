@@ -4,7 +4,6 @@ type Seed = { name: string; username: string; password: string; address: string;
 export type Session = { account: string; key: string };
 type Stored = { id: string; name: string; username: string };
 
-/** The test account seen from a second device: it puts items on the server, reads what the extension saved, and removes them. */
 export class TestAccount {
   readonly #server: string;
   readonly #core: Bridge;
@@ -63,7 +62,6 @@ export class TestAccount {
   }
 }
 
-/** Shows each request the core makes to `change` while `work` runs. */
 async function withRequests(change: (request: RequestInit) => RequestInit, work: () => Promise<unknown>): Promise<void> {
   const send = globalThis.fetch;
   globalThis.fetch = Object.assign((url: string | URL | Request, request: RequestInit = {}) => send(url, change(request)), send);

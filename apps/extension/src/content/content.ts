@@ -69,7 +69,6 @@ function offerSave(ticket: string): void {
   saveOverlay = overlay;
 }
 
-/** The group a person is most likely looking at: the focused one, else the first that takes a login. */
 function groupInUse(): Group | undefined {
   const focused = focusedField();
   const usable = groups.filter((group) => group.fields.some((field) => field.role !== 'new_password'));

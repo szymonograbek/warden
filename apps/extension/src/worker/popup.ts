@@ -55,9 +55,10 @@ async function popupState(vault: Vault): Promise<PopupState> {
   if (!status.unlocked) return { kind: 'locked', server: status.server ?? '', email };
   const page = await pageInFront();
   const lockMinutes = await idleLimitMinutes();
-  if (!page) return { kind: 'unlocked', email, site: null, logins: [], lockMinutes };
+  const unreadable = status.unreadable ?? 0;
+  if (!page) return { kind: 'unlocked', email, site: null, logins: [], lockMinutes, unreadable };
   const { logins } = await vault.run({ do: 'logins', address: page.address, top: page.address });
-  return { kind: 'unlocked', email, site: siteName(page.address), logins, lockMinutes };
+  return { kind: 'unlocked', email, site: siteName(page.address), logins, lockMinutes, unreadable };
 }
 
 async function reopenMenu(): Promise<void> {

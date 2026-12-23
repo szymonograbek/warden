@@ -1,8 +1,11 @@
 import type { Commands } from './commands.ts';
+import { count, optional, record, text, textsByName, type Parsed } from './shared/parse.ts';
 
 export type Problem = { error: string; message: string };
-type Outgoing = { ticket: number; method: string; url: string; headers: Record<string, string>; body?: string };
-type Reply = Record<string, unknown> & Partial<Problem> & { send?: Outgoing; save?: string; then?: Reply };
+const outgoing = record({ ticket: count, method: text, url: text, headers: textsByName, body: optional(text) });
+type Outgoing = Parsed<typeof outgoing>;
+const envelope = record({ error: optional(text), message: optional(text), send: optional(outgoing), save: optional(text), then: optional((value) => value) });
+type Reply = Parsed<typeof envelope> & { result: unknown };
 
 type Exports = {
   memory: WebAssembly.Memory;
@@ -53,16 +56,15 @@ export class Bridge {
     return new Bridge(exports, handle, save);
   }
 
-  /** Runs a command to its end, making the network requests it asks for. */
   async run<Name extends keyof Commands>(command: { do: Name } & Commands[Name][0]): Promise<Commands[Name][1]> {
     let reply = this.#call(command);
     while (reply.send) reply = this.#call({ do: 'reply', ...(await exchange(reply.send)) });
     if (reply.save) await this.#save(reply.save);
     if (reply.then) await this.#finish(reply.then);
-    return reply as Commands[Name][1];
+    return reply.result as Commands[Name][1];
   }
 
-  async #finish(pending: Reply): Promise<void> {
+  async #finish(pending: unknown): Promise<void> {
     let reply = checked(pending);
     while (reply.send) reply = this.#call({ do: 'reply', ...(await exchange(reply.send)) });
     if (reply.save) await this.#save(reply.save);
@@ -84,9 +86,10 @@ export class Bridge {
   }
 }
 
-function checked(reply: Reply): Reply {
-  if (reply.error) throw new CommandFailed(reply as Problem);
-  return reply;
+function checked(result: unknown): Reply {
+  const reply = envelope(result);
+  if (reply.error) throw new CommandFailed({ error: reply.error, message: reply.message ?? '' });
+  return { ...reply, result };
 }
 
 async function exchange(request: Outgoing): Promise<{ ticket: number; status: number; body: string }> {
