@@ -1,0 +1,13 @@
+namespace webauthn
+
+test "client data has the WebAuthn field order" {
+    let created = ClientData { ceremony: .Create, challenge: [0xfb, 0xff, 0x00], origin: "https://example.com", cross_origin: false }
+    assert created.json() == r#"{"type":"webauthn.create","challenge":"-_8A","origin":"https://example.com","crossOrigin":false}"#
+    let used = ClientData { ceremony: .Get, challenge: [1], origin: "https://example.com:8443", cross_origin: true }
+    assert used.json() == r#"{"type":"webauthn.get","challenge":"AQ","origin":"https://example.com:8443","crossOrigin":true}"#
+}
+
+test "an origin cannot break out of its JSON string" {
+    let hostile = ClientData { ceremony: .Get, challenge: [], origin: "a\"b\\c\n\u{1f}é😀", cross_origin: false }
+    assert hostile.json() == r#"{"type":"webauthn.get","challenge":"","origin":"a\"b\\c\u000a\u001fé😀","crossOrigin":false}"#
+}

@@ -1,1 +1,73 @@
 namespace webauthn
+
+pub struct Registration {
+    pub rp_id: str
+    pub credential_id: CredentialId
+    pub aaguid: std.Uuid
+    pub user_verified: bool
+}
+
+pub struct Attestation {
+    pub authenticator_data: Vec<u8>
+    pub attestation_object: Vec<u8>
+}
+
+pub struct AssertionRequest {
+    pub rp_id: str
+    pub client_data_hash: [u8; 32]
+    pub sign_count: u32
+    pub user_verified: bool
+}
+
+pub struct Assertion {
+    pub authenticator_data: Vec<u8>
+    pub signature: Vec<u8>
+}
+
+priv const FLAG_USER_PRESENT: u8 = 0x01
+priv const FLAG_USER_VERIFIED: u8 = 0x04
+priv const FLAG_BACKUP_ELIGIBLE: u8 = 0x08
+priv const FLAG_BACKED_UP: u8 = 0x10
+priv const FLAG_ATTESTED_CREDENTIAL: u8 = 0x40
+
+priv const SYNCED_PASSKEY_FLAGS: u8 = FLAG_USER_PRESENT | FLAG_BACKUP_ELIGIBLE | FLAG_BACKED_UP
+
+pub fn make_credential(key: PrivateKey, registration: Registration) -> Attestation {
+    let flags = SYNCED_PASSKEY_FLAGS | FLAG_ATTESTED_CREDENTIAL | user_verified_flag(registration.user_verified)
+    let data = authenticator_data_header(registration.rp_id, flags, 0)
+    push_uuid(mut data, registration.aaguid)
+    let credential_id = registration.credential_id.bytes()
+    data.push_u16_be(credential_id.len.to_u16())
+    data.push_bytes(credential_id)
+    data.push_bytes(key.cose_public_key())
+
+    let object = cbor.Encoder.new()
+    object.map(3)
+    object.text("fmt")
+    object.text("none")
+    object.text("attStmt")
+    object.map(0)
+    object.text("authData")
+    object.bytes(data)
+    Attestation { authenticator_data: data.into_vec(), attestation_object: object.finish() }
+}
+
+pub fn get_assertion(key: PrivateKey, request: AssertionRequest) -> Assertion {
+    let flags = SYNCED_PASSKEY_FLAGS | user_verified_flag(request.user_verified)
+    let data = authenticator_data_header(request.rp_id, flags, request.sign_count)
+    let signed = data.clone()
+    signed.push_bytes(request.client_data_hash)
+    Assertion { authenticator_data: data.into_vec(), signature: key.sign(signed) }
+}
+
+priv fn authenticator_data_header(rp_id: str, flags: u8, sign_count: u32) -> std.bytes.Bytes {
+    let data = std.bytes.Bytes.new()
+    data.push_bytes(std.crypto.sha256(rp_id))
+    data.push_byte(flags)
+    data.push_u32_be(sign_count)
+    data
+}
+
+priv fn user_verified_flag(user_verified: bool) -> u8 {
+    if user_verified { FLAG_USER_VERIFIED } else { 0 }
+}

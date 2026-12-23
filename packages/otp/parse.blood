@@ -1,0 +1,145 @@
+namespace otp
+
+@derive(Copy, Eq, std.Show)
+pub enum ParseError {
+    BadUri
+    UnsupportedType
+    MissingSecret
+    BadSecret
+    BadAlgorithm
+    BadDigits
+    BadPeriod
+}
+
+priv const STEAM_PREFIX: str = "steam://"
+priv const OTPAUTH_PREFIX: str = "otpauth://"
+
+pub fn parse(text: str) -> Generator fails { ParseError } {
+    let trimmed = text.trim()
+    if starts_with_ignoring_case(trimmed, STEAM_PREFIX) {
+        return Generator {
+            secret: decode_secret(trimmed[STEAM_PREFIX.len()..])?
+            format: .Steam
+            issuer: .None
+            account: .None
+        }
+    }
+    if starts_with_ignoring_case(trimmed, OTPAUTH_PREFIX) { return parse_otpauth(trimmed)? }
+    Generator {
+        secret: decode_secret(trimmed)?
+        format: .Decimal { algorithm: .Sha1, digits: 6, period: 30 }
+        issuer: .None
+        account: .None
+    }
+}
+
+priv fn parse_otpauth(text: str) -> Generator fails { ParseError } {
+    let url = try { std.url.parse(text)? } catch { std.Malformed { .. } => fail .BadUri }
+    if !std.text.eq_ignore_ascii_case(url.host, "totp") { fail .UnsupportedType }
+
+    let secret: Option<Vec<u8>> = .None
+    let algorithm = Algorithm.Sha1
+    let digits: Digits = 6
+    let period: PeriodSeconds = 30
+    let issuer: Option<str> = .None
+    for field in (url.query ?? "").split("&") {
+        let equals = field.find("=") ?? field.len()
+        let value = ""
+        if equals < field.len() { std.enc.push_percent_decode_form_lossy(mut value, field[equals + 1..]) }
+        let name = field[0..equals].clone()
+        match std.text.ascii_lower_str(name) {
+            "secret" => { secret = .Some(decode_secret(value)?) }
+            "algorithm" => { algorithm = parse_algorithm(value)? }
+            "digits" => { digits = parse_digits(value)? }
+            "period" => { period = parse_period(value)? }
+            "issuer" => { issuer = non_empty(value) }
+            _ => {}
+        }
+    }
+    let .Some(found_secret) = secret else { fail .MissingSecret }
+    let label = parse_label(url.path)
+    Generator {
+        secret: found_secret
+        format: .Decimal { algorithm, digits, period }
+        issuer: if issuer is .Some(_) { issuer } else { label.issuer }
+        account: label.account
+    }
+}
+
+priv struct Label {
+    issuer: Option<str>
+    account: Option<str>
+}
+
+priv fn parse_label(path: str) -> Label {
+    let label = ""
+    std.enc.push_percent_decode_lossy(mut label, if path.starts_with("/") { path[1..] } else { path })
+    let colon = label.find(":") catch { NotFound { .. } => return Label { issuer: .None, account: non_empty(label) } }
+    Label { issuer: non_empty(label[0..colon]), account: non_empty(label[colon + 1..]) }
+}
+
+priv fn non_empty(text: str) -> Option<str> {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { .None } else { .Some(trimmed) }
+}
+
+priv fn parse_algorithm(text: str) -> Algorithm fails { ParseError } {
+    match std.text.ascii_lower_str(text) {
+        "sha1" | "sha-1" => .Sha1
+        "sha256" | "sha-256" => .Sha256
+        "sha512" | "sha-512" => .Sha512
+        _ => fail .BadAlgorithm
+    }
+}
+
+priv fn parse_digits(text: str) -> Digits fails { ParseError } {
+    let count = std.num.parse_u64(text) catch { _ => fail .BadDigits }
+    if count > 10 { fail .BadDigits }
+    let .Some(digits) = Digits.check(count.to_u8()) else { fail .BadDigits }
+    digits
+}
+
+priv fn parse_period(text: str) -> PeriodSeconds fails { ParseError } {
+    let seconds = std.num.parse_u64(text) catch { _ => fail .BadPeriod }
+    if seconds > std.u32.MAX.to_u64() { fail .BadPeriod }
+    let .Some(period) = PeriodSeconds.check(seconds.to_u32()) else { fail .BadPeriod }
+    period
+}
+
+priv fn starts_with_ignoring_case(text: str, prefix: str) -> bool {
+    text.len() >= prefix.len() && text.is_char_boundary(prefix.len())
+        && std.text.eq_ignore_ascii_case(text[0..prefix.len()], prefix)
+}
+
+// Services issue secrets whose length and spare bits RFC 4648 forbids, which std.enc.base32_decode
+// refuses. Bitwarden and other authenticators drop the spare bits.
+priv fn decode_secret(text: str) -> Vec<u8> fails { ParseError } {
+    let secret: Vec<u8> = []
+    let pending: u32 = 0
+    let pending_bits: u32 = 0
+    let padded = false
+    for byte in std.bytes.of_str(text) {
+        if byte == ' ' || byte == '-' { continue }
+        if byte == '=' {
+            padded = true
+            continue
+        }
+        let .Some(value) = base32_value(byte) else { fail .BadSecret }
+        if padded { fail .BadSecret }
+        pending = ((pending & 0x7f) << 5) | value.to_u32()
+        pending_bits += 5
+        if pending_bits >= 8 {
+            pending_bits -= 8
+            secret.push(((pending >> pending_bits) & 0xff).to_u8())
+        }
+    }
+    if secret.is_empty() { fail .BadSecret }
+    secret
+}
+
+priv fn base32_value(byte: u8) -> Option<u8> {
+    if byte >= 'A' && byte <= 'Z' { return .Some(byte - 'A') }
+    if byte >= 'a' && byte <= 'z' { return .Some(byte - 'a') }
+    if byte >= '2' && byte <= '7' { return .Some(byte - '2' + 26) }
+    .None
+}

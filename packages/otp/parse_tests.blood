@@ -1,0 +1,87 @@
+namespace otp
+
+priv fn refusal(text: str) -> Option<ParseError> {
+    try {
+        let _ = parse(text)?
+        Option<ParseError>.None
+    } catch { e => .Some(e) }
+}
+
+test "a full otpauth URI is read" {
+    let generator = parse("otpauth://totp/ACME%20Co:john.doe%40email.com?secret=HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ&issuer=ACME%20Co&algorithm=SHA512&digits=8&period=60")?
+    assert generator.format == .Decimal { algorithm: .Sha512, digits: 8, period: 60 }
+    assert generator.issuer == .Some("ACME Co")
+    assert generator.account == .Some("john.doe@email.com")
+    assert std.enc.base32_str(generator.secret, .StandardNoPad) == "HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ"
+}
+
+test "missing otpauth parameters take the usual defaults" {
+    let generator = parse("otpauth://totp/?secret=GEZDGNBV")?
+    assert generator.format == .Decimal { algorithm: .Sha1, digits: 6, period: 30 }
+    assert generator.issuer is .None
+    assert generator.account is .None
+}
+
+test "the label names the issuer when the issuer parameter does not" {
+    let from_label = parse("otpauth://totp/Big%20Corp%3A%20alice?secret=GEZDGNBV&issuer=")?
+    assert from_label.issuer == .Some("Big Corp")
+    assert from_label.account == .Some("alice")
+    assert parse("otpauth://totp/Old:alice?secret=GEZDGNBV&issuer=New")?.issuer == .Some("New")
+    assert parse("otpauth://totp/alice?secret=GEZDGNBV")?.account == .Some("alice")
+}
+
+test "a broken escape or non-ASCII text in the label does not hide the code" {
+    let generator = parse("otpauth://totp/100%:zo%C3%AB?secret=GEZDGNBV")?
+    assert generator.issuer == .Some("100%")
+    assert generator.account == .Some("zoë")
+}
+
+test "scheme, type and parameter names ignore case" {
+    let generator = parse("OTPAUTH://TOTP/x?SECRET=gezd%20gnbv&Algorithm=sha-256&DIGITS=7")?
+    assert generator.format == .Decimal { algorithm: .Sha256, digits: 7, period: 30 }
+    assert generator.secret == std.bytes.of_str("12345")
+}
+
+test "digits from 1 to 10 are accepted" {
+    for count in 1..=10 {
+        let digits = Digits(count.to_u8())
+        assert parse("otpauth://totp/x?secret=GEZDGNBV&digits=$count")?.format == .Decimal { algorithm: .Sha1, digits, period: 30 }
+    }
+}
+
+test "malformed input is refused with its cause" {
+    let cases: [(str, ParseError); 21] = [
+        ("", .BadSecret),
+        ("   ", .BadSecret),
+        ("====", .BadSecret),
+        ("A", .BadSecret),
+        ("GEZDGNB1", .BadSecret),
+        ("GEZD=GNBV", .BadSecret),
+        ("GEZDGNBÉ", .BadSecret),
+        ("https://example.com", .BadSecret),
+        ("steam://", .BadSecret),
+        ("steam://not!base32", .BadSecret),
+        ("otpauth://totp:port/x?secret=GEZDGNBV", .BadUri),
+        ("otpauth://hotp/x?secret=GEZDGNBV&counter=1", .UnsupportedType),
+        ("otpauth://totp/x", .MissingSecret),
+        ("otpauth://totp/x?issuer=a", .MissingSecret),
+        ("otpauth://totp/x?secret=", .BadSecret),
+        ("otpauth://totp/x?secret=GEZDGNBV&algorithm=MD5", .BadAlgorithm),
+        ("otpauth://totp/x?secret=GEZDGNBV&digits=0", .BadDigits),
+        ("otpauth://totp/x?secret=GEZDGNBV&digits=11", .BadDigits),
+        ("otpauth://totp/x?secret=GEZDGNBV&digits=262", .BadDigits),
+        ("otpauth://totp/x?secret=GEZDGNBV&period=0", .BadPeriod),
+        ("otpauth://totp/x?secret=GEZDGNBV&period=4294967296", .BadPeriod),
+    ]
+    for (stored, expected) in cases {
+        assert refusal(stored) == .Some(expected)
+    }
+}
+
+test "every secret survives base32 text" (seed: u64) {
+    for length in 1..=80 {
+        let secret = std.rand.stream_bytes(seed, length)
+        assert parse(std.enc.base32_str(secret, .Standard))?.secret == secret
+        assert parse(std.text.ascii_lower_str(std.enc.base32_str(secret, .StandardNoPad)))?.secret == secret
+    }
+}
