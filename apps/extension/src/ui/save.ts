@@ -23,7 +23,7 @@ function content(state: SaveState): HTMLElement[] {
   const notNow = button('plain', 'Not now', () => void dismiss());
   switch (state.kind) {
     case 'locked': {
-      return [h('h1', {}, 'Save your new password?'), h('p', { class: 'note' }, `Unlock Warden from the toolbar to save the password you chose for ${state.site}.`), h('div', { class: 'actions' }, notNow)];
+      return [h('h1', {}, 'Save this password?'), h('p', { class: 'note' }, `Unlock Warden from the toolbar to save your password for ${state.site}.`), h('div', { class: 'actions' }, notNow)];
     }
     case 'new': {
       const username = field('Username', { type: 'text', value: state.username });

@@ -35,6 +35,7 @@ export function openOverlay({ page, ticket, anchor, onClose }: Wanted): Overlay 
 
   const channel = new MessageChannel();
   let height = 0;
+  let hasContent = false;
   let isOpen = true;
   let watching = 0;
 
@@ -46,6 +47,7 @@ export function openOverlay({ page, ticket, anchor, onClose }: Wanted): Overlay 
     const { left, top } = anchor ? besideField(anchor.getBoundingClientRect(), width, shown) : { left: innerWidth - width - 2 * EDGE, top: 2 * EDGE };
     frame.style.width = `${width}px`;
     frame.style.height = `${shown}px`;
+    frame.style.opacity = hasContent ? '1' : '0';
     if (moveTo(left, top)) send({ kind: 'moved' });
   };
 
@@ -67,6 +69,7 @@ export function openOverlay({ page, ticket, anchor, onClose }: Wanted): Overlay 
   channel.port1.onmessage = ({ data }: MessageEvent<FromOverlay>) => {
     if (data.kind === 'close') return close();
     if (data.kind === 'take_focus') return frame.focus();
+    hasContent = data.height > 0;
     height = data.height + 2;
     place();
   };

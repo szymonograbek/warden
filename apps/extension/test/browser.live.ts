@@ -88,6 +88,12 @@ async function pick(page: Page, field: string, text: string): Promise<void> {
   await clickIn(page, menu, await rowOf(menu, text));
 }
 
+async function signInByHand(page: Page, email: string, password: string): Promise<void> {
+  await page.type('input[name=email]', email);
+  await page.type('input[name=password]', password);
+  await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+}
+
 const browserOffersToSave = async (): Promise<boolean> => (await tester.worker()).evaluate(async () => (await chrome.privacy.services.passwordSavingEnabled.get({})).value);
 
 const SIGN_IN = 'sign in through the toolbar popup';
@@ -679,6 +685,20 @@ if (WARDEN) {
       await shoot(page, 'opened-by-the-app-light');
     });
   });
+  await step('a sign-in typed while locked is saved only when Warden lacks it', async () => {
+    await restartChrome();
+    await visit('/login', async (page) => {
+      await signInByHand(page, 'ext@shop.example', 'first-secret');
+      await waitFor('the open Warden to open the extension', async () => (await tester.worker()).evaluate(async () => 'key' in (await chrome.storage.session.get('key'))));
+      await waitFor('the offer to go away', async () => !tester.hasOverlay(page, 'save'));
+    });
+    await restartChrome();
+    await visit('/login', async (page) => {
+      await signInByHand(page, 'ext@shop.example', 'changed-while-locked');
+      const offer = await tester.overlay(page, 'save');
+      check('a changed password can be updated', await offer.$eval('h1', (title) => title.textContent === 'Update the saved password?'));
+    });
+  });
   await step('a page load alone does not open it', async () => {
     await restartChrome();
     await visit('/login', () => Bun.sleep(1000));
@@ -696,7 +716,14 @@ if (WARDEN) {
     await restartChrome();
     const text = await menuText();
     check('the menu asks to unlock', Boolean(text?.startsWith('Unlock Warden')), text);
-    await enterPasswordInPopup();
+    await visit('/login', async (page) => {
+      await signInByHand(page, 'ext@shop.example', 'first-secret');
+      const offer = await tester.overlay(page, 'save');
+      check('the offer asks to unlock', await offer.$eval('.note', (note) => note.textContent?.startsWith('Unlock Warden') === true));
+      await shoot(page, 'save-locked-light');
+      await enterPasswordInPopup();
+      await waitFor('the offer to go away once Warden sees the saved login', async () => !tester.hasOverlay(page, 'save'));
+    });
   });
   await step('once Warden is locked, a restarted Chrome asks for the password', async () => {
     await Bun.$`${WARDEN} lock`.quiet();

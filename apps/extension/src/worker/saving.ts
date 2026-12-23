@@ -59,7 +59,7 @@ export async function offerSave(vault: Vault, saves: PendingSaves, page: Frame, 
   const kept = saves.accepted(page.tabId, rolesNow);
   if (!kept || (page.frameId !== 0 && page.frameId !== kept.frame.frameId)) return;
   const status = await vault.run({ do: 'status' });
-  const isWorthAsking = status.unlocked ? (await offerFor(vault, kept)).offer !== 'none' : status.signed_in && kept.isNew;
+  const isWorthAsking = status.unlocked ? (await offerFor(vault, kept)).offer !== 'none' : status.signed_in;
   if (!isWorthAsking) return saves.forget(page.tabId);
   const ticket = await issueTicket({ kind: 'save', frame: { tabId: page.tabId } });
   await tellTopPage(page.tabId, { kind: 'offer_save', ticket });
