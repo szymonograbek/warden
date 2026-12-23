@@ -1,0 +1,169 @@
+namespace screens
+
+pub enum Msg {
+    Host(HostMsg)
+    Gate(GateMsg)
+    Browse(BrowseMsg)
+    Edit(EditMsg)
+    Agents(AgentMsg)
+    Proof(ProofMsg)
+}
+
+pub enum HostMsg {
+    Clock(i64)
+    Changed(Environment)
+    NeedsSignIn
+    NeedsUnlock(Account)
+    NeedsTwoFactor
+    Refused(str)
+    Opened(Contents)
+    Synced(Contents)
+    SyncFailed(SyncProblem)
+    Codes(Vec<OneTimeCode>)
+    Generated(str)
+    Saved(vault.Item)
+    SaveFailed(str)
+    ChangeFailed { reason: str, item: vault.Item }
+    AgentsChanged(AgentAccess)
+    ProofAccepted
+    ProofRefused(str)
+    Pasted { slot: Slot, text: str }
+}
+
+pub struct Contents {
+    pub account: Account
+    pub items: Vec<vault.Item>
+    pub folders: Vec<vault.Folder>
+    pub synced_at: Option<i64>
+}
+
+@derive(Eq)
+pub enum SyncProblem {
+    Offline
+    Failed(str)
+}
+
+pub enum GateMsg {
+    Server(str)
+    Email(str)
+    Password(ui.FieldChange)
+    ToggleReveal
+    Code(str)
+    Submit
+    UseBiometrics
+    BackToCredentials
+    UseAnotherAccount
+    ReturnToAccount
+}
+
+@derive(Eq)
+pub enum BrowseMsg {
+    Show(Place)
+    ShowSidebar
+    Back
+    Search(str)
+    FocusSearch
+    Step { by: i64, list_height: f32 }
+    ScrollList { by: f32, list_height: f32 }
+    Open(str)
+    OpenSelected
+    PickType
+    Create(Kind)
+    Edit
+    ToggleReveal(Part)
+    Copy(Part)
+    CopyMain
+    CopyUsername
+    CopyCode
+    OpenSite(str)
+    ToggleHistory
+    ToggleFavorite
+    Archive
+    Unarchive
+    Trash
+    Restore
+    AskDelete
+    ConfirmDelete
+    ConfirmDiscard
+    CloseOverlay
+    Sync
+    Lock
+}
+
+pub enum EditMsg {
+    Type { slot: Slot, text: str }
+    TypeSecret { slot: Slot, change: ui.FieldChange }
+    TypeArea { slot: Slot, change: AreaChange }
+    ToggleReveal(Slot)
+    ToggleCheckbox(u64)
+    AddSite
+    RemoveSite(u64)
+    AddField(FieldKind)
+    RemoveField(u64)
+    ToggleMenu(EditorMenu)
+    PickFolder(Option<str>)
+    ToggleFavorite
+    ToggleReprompt
+    ToggleGenerator
+    Generator(GeneratorMsg)
+    Save
+    Cancel
+}
+
+@derive(Copy, Eq)
+pub enum GeneratorMsg {
+    UseMode(GeneratorMode)
+    Length(u64)
+    Words(u64)
+    Toggle(GeneratorOption)
+    Again
+    Accept
+}
+
+@derive(Eq)
+pub enum AgentMsg {
+    Approve(str)
+    Deny(str)
+    Revoke(str)
+}
+
+pub enum ProofMsg {
+    Password(ui.FieldChange)
+    ToggleReveal
+    Submit
+    UseBiometrics
+}
+
+@derive(Eq)
+pub enum Effect {
+    SignIn { account: Account, password: str, two_factor_code: Option<str> }
+    Unlock { password: str }
+    UnlockWithBiometrics
+    Lock
+    Sync
+    Save(vault.Item)
+    SetFavorite { item_id: str, favorite: bool }
+    Archive(str)
+    Unarchive(str)
+    Trash(str)
+    Restore(str)
+    DeleteForever(str)
+    Copy { text: str, clear_after_seconds: Option<u32> }
+    Paste(Slot)
+    Generate(Recipe)
+    OpenSite(str)
+    CheckProof(Proof)
+    Approve { request_id: str, proof: Proof }
+    Deny(str)
+    Revoke(str)
+    Focus(FocusTarget)
+}
+
+@derive(Copy, Eq)
+pub enum FocusTarget { Server, Password, TwoFactorCode, Search, ItemName, ProofPassword }
+
+@derive(Eq)
+pub enum Proof {
+    Password(str)
+    Biometrics
+}

@@ -1,0 +1,215 @@
+namespace screens
+
+priv const UNDO_LIMIT: u64 = 200
+
+@derive(Eq)
+pub enum AreaChange {
+    Insert(str)
+    Backspace
+    ForwardDelete
+    DeleteWord
+    Select { anchor: u64, caret: u64 }
+    Press { at: u64, extend: bool }
+    DragTo(u64)
+    Release
+    SelectAll
+    Compose(str)
+    Scroll(f32)
+    Focus(bool)
+    Copy
+    Cut
+    Paste
+    Undo
+    Redo
+}
+
+priv struct Snapshot { text: str, caret: u64 }
+
+pub struct TextArea {
+    pub text: str = ""
+    pub anchor: u64 = 0
+    pub caret: u64 = 0
+    pub composing: str = ""
+    pub offset: f32 = 0.0
+    pub follows_caret: bool = false
+    pub focused: bool = false
+    pub pressing: bool = false
+    priv typing: bool = false
+    priv undo: Vec<Snapshot> = []
+    priv redo: Vec<Snapshot> = []
+}
+
+pub fn TextArea.from_text(text: str) -> TextArea {
+    TextArea { text: text.clone(), anchor: text.len(), caret: text.len() }
+}
+
+pub fn TextArea.start(a: TextArea) -> u64 { if a.anchor < a.caret { a.anchor } else { a.caret } }
+
+pub fn TextArea.end(a: TextArea) -> u64 { if a.anchor < a.caret { a.caret } else { a.anchor } }
+
+pub fn TextArea.selected_text(a: TextArea) -> str { a.text[a.start()..a.end()].clone() }
+
+pub fn TextArea.change(mut a: TextArea, move change: AreaChange) {
+    match move change {
+        .Insert(text) => a.insert(text)
+        .Backspace => a.delete_to(a.before(a.caret))
+        .ForwardDelete => a.delete_to(a.after(a.caret))
+        .DeleteWord => a.delete_to(a.word_start())
+        .Select { anchor, caret } => a.select(anchor, caret)
+        .Press { at, extend } => {
+            a.select(if extend { a.anchor } else { at }, at)
+            a.pressing = true
+        }
+        .DragTo(at) => a.select(a.anchor, at)
+        .Release => a.pressing = false
+        .SelectAll => a.select(0, a.text.len())
+        .Compose(text) => a.composing = move text
+        .Scroll(offset) => {
+            a.offset = offset
+            a.follows_caret = false
+        }
+        .Focus(on) => {
+            a.focused = on
+            a.pressing = false
+            a.composing = ""
+        }
+        .Copy | .Paste => {}
+        .Cut => a.replace(a.start(), a.end(), "")
+        .Undo => a.step_back()
+        .Redo => a.step_forward()
+    }
+}
+
+pub fn TextArea.before(a: TextArea, at: u64) -> u64 {
+    if at == 0 { 0 } else { std.text.prev_grapheme(a.text, at) }
+}
+
+pub fn TextArea.after(a: TextArea, at: u64) -> u64 {
+    if at >= a.text.len() { a.text.len() } else { std.text.next_grapheme(a.text, at) }
+}
+
+priv fn TextArea.word_start(a: TextArea) -> u64 {
+    let at = a.caret
+    while at > 0 && is_space(a.text.byte(at - 1)) { at -= 1 }
+    while at > 0 && !is_space(a.text.byte(at - 1)) { at -= 1 }
+    at
+}
+
+priv fn is_space(byte: u8) -> bool { byte == ' ' || byte == '\n' || byte == '\t' }
+
+priv fn TextArea.select(mut a: TextArea, anchor: u64, caret: u64) {
+    a.anchor = a.text.floor_char_boundary(anchor)
+    a.caret = a.text.floor_char_boundary(caret)
+    a.follows_caret = true
+    a.typing = false
+}
+
+priv fn TextArea.insert(mut a: TextArea, text: str) {
+    let clean = printable(text)
+    a.composing = ""
+    if clean.is_empty() { return }
+    let continues = a.typing && a.anchor == a.caret && !is_space(clean.byte(0))
+    if !continues { a.remember() }
+    a.splice(a.start(), a.end(), clean)
+    a.typing = true
+}
+
+priv fn TextArea.delete_to(mut a: TextArea, to: u64) {
+    if a.anchor != a.caret { a.replace(a.start(), a.end(), "") }
+    else if to < a.caret { a.replace(to, a.caret, "") }
+    else { a.replace(a.caret, to, "") }
+}
+
+priv fn TextArea.replace(mut a: TextArea, from: u64, to: u64, text: str) {
+    if from == to && text.is_empty() { return }
+    a.remember()
+    a.splice(from, to, text)
+    a.typing = false
+}
+
+priv fn TextArea.splice(mut a: TextArea, from: u64, to: u64, text: str) {
+    a.text = "${a.text[..from]}$text${a.text[to..]}"
+    a.caret = from + text.len()
+    a.anchor = a.caret
+    a.follows_caret = true
+}
+
+priv fn TextArea.remember(mut a: TextArea) {
+    if a.undo.len() >= UNDO_LIMIT { let _ = a.undo.remove(0) ?? Snapshot { text: "", caret: 0 } }
+    a.undo.push(Snapshot { text: a.text.clone(), caret: a.caret })
+    a.redo.clear()
+}
+
+priv fn TextArea.step_back(mut a: TextArea) {
+    let last = a.undo.pop() catch { NotFound {} => return }
+    a.redo.push(Snapshot { text: a.text.clone(), caret: a.caret })
+    a.restore(move last)
+}
+
+priv fn TextArea.step_forward(mut a: TextArea) {
+    let next = a.redo.pop() catch { NotFound {} => return }
+    a.undo.push(Snapshot { text: a.text.clone(), caret: a.caret })
+    a.restore(move next)
+}
+
+priv fn TextArea.restore(mut a: TextArea, move snapshot: Snapshot) {
+    a.caret = snapshot.caret
+    a.anchor = snapshot.caret
+    a.text = move snapshot.text
+    a.typing = false
+    a.follows_caret = true
+}
+
+priv fn printable(text: str) -> str {
+    let out = ""
+    for c in text.replace("\r\n", "\n").replace("\r", "\n").chars() {
+        if c == '\n' || c == '\t' || (c >= 32 && c != 127) { out.push_char(c) }
+    }
+    out
+}
+
+@derive(Copy, Eq)
+pub struct Line { pub from: u64, pub to: u64 }
+
+pub fn wrap_lines(text: str, width: f32, advance: (u32) -> f32) -> Vec<Line> {
+    let lines: Vec<Line> = []
+    let from: u64 = 0
+    let at: u64 = 0
+    let x: f32 = 0.0
+    let break_at: u64 = 0
+    let x_at_break: f32 = 0.0
+    while at < text.len() {
+        let c = std.text.decode_char(text, at)
+        let next = at + c.len
+        if c.c == '\n' {
+            lines.push(Line { from, to: at })
+            from = next
+            break_at = next
+            x = 0.0
+            at = next
+            continue
+        }
+        let w = advance(c.c)
+        if x + w > width && at > from && c.c != ' ' {
+            let cut = if break_at > from { break_at } else { at }
+            lines.push(Line { from, to: cut })
+            x = if break_at > from { x - x_at_break } else { 0.0 }
+            from = cut
+            break_at = cut
+        }
+        x += w
+        if c.c == ' ' {
+            break_at = next
+            x_at_break = x
+        }
+        at = next
+    }
+    lines.push(Line { from, to: text.len() })
+    lines
+}
+
+pub fn line_of(lines: Vec<Line>, caret: u64) -> u64 {
+    let ix: u64 = 0
+    while ix + 1 < lines.len() && lines[ix + 1].from <= caret { ix += 1 }
+    ix
+}

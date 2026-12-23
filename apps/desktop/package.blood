@@ -1,0 +1,14 @@
+Package {
+    name: "desktop"
+    version: "0.1.0"
+    entry: "desktop.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "screens", allow_ffi: true }
+        Dep { name: "vault" }
+        Dep { name: "otp" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

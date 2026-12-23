@@ -1,0 +1,202 @@
+namespace screens
+
+const TOAST_SECONDS: i64 = 3
+pub const CLIPBOARD_SECONDS: u32 = 90
+
+pub fn update(mut m: Model, move msg: Msg) -> Vec<Effect> {
+    match move msg {
+        .Host(h) => m.hear(move h)
+        .Gate(g) => m.gate(move g)
+        other => m.in_session(move other)
+    }
+}
+
+priv fn Model.in_session(mut m: Model, move msg: Msg) -> Vec<Effect> {
+    let stage = std.mem.replace(mut m.stage, Stage.Starting)
+    match move stage {
+        .Open(session) => {
+            let effects = session.update(move msg, m.now, m.environment.input)
+            m.stage = if effects.contains(.Lock) { .Locked(Locked { account: session.account.clone() }) } else { .Open(move session) }
+            effects
+        }
+        other => {
+            m.stage = move other
+            []
+        }
+    }
+}
+
+priv fn Model.hear(mut m: Model, move msg: HostMsg) -> Vec<Effect> {
+    match move msg {
+        .Clock(now) => {
+            m.now = now
+            m.in_session(.Host(.Clock(now)))
+        }
+        .Changed(environment) => {
+            m.environment = environment
+            []
+        }
+        .NeedsSignIn => {
+            m.stage = .SignIn(SignIn {})
+            [.Focus(.Server)]
+        }
+        .NeedsUnlock(account) => {
+            m.stage = .Locked(Locked { account: move account })
+            [.Focus(.Password)]
+        }
+        .Opened(contents) => {
+            if m.stage is .Open(_) { return m.in_session(.Host(.Synced(move contents))) }
+            m.stage = .Open(Session.from_contents(move contents))
+            []
+        }
+        .NeedsTwoFactor => m.ask_for_code()
+        .Refused(reason) => m.refuse(reason)
+        other => m.in_session(.Host(move other))
+    }
+}
+
+priv fn Model.ask_for_code(mut m: Model) -> Vec<Effect> {
+    let stage = std.mem.replace(mut m.stage, Stage.Starting)
+    match move stage {
+        .SignIn(s) => {
+            s.step = .TwoFactor
+            s.code = ""
+            s.progress = .Idle
+            m.stage = .SignIn(move s)
+            [.Focus(.TwoFactorCode)]
+        }
+        other => {
+            m.stage = move other
+            []
+        }
+    }
+}
+
+priv fn Model.refuse(mut m: Model, reason: str) -> Vec<Effect> {
+    let stage = std.mem.replace(mut m.stage, Stage.Starting)
+    match move stage {
+        .SignIn(s) => {
+            let target: FocusTarget = if s.step == .TwoFactor { .TwoFactorCode } else { .Password }
+            s.progress = .Refused(reason.clone())
+            m.stage = .SignIn(move s)
+            [.Focus(target)]
+        }
+        .Locked(l) => {
+            l.progress = .Refused(reason.clone())
+            m.stage = .Locked(move l)
+            [.Focus(.Password)]
+        }
+        other => {
+            m.stage = move other
+            []
+        }
+    }
+}
+
+priv fn Model.gate(mut m: Model, move msg: GateMsg) -> Vec<Effect> {
+    let stage = std.mem.replace(mut m.stage, Stage.Starting)
+    match move stage {
+        .SignIn(s) => {
+            if msg is .ReturnToAccount && s.previous is .Some(account) {
+                m.stage = .Locked(Locked { account: account.clone() })
+                return [.Focus(.Password)]
+            }
+            let effects = s.update(move msg)
+            m.stage = .SignIn(move s)
+            effects
+        }
+        .Locked(l) => {
+            if msg is .UseAnotherAccount {
+                m.stage = .SignIn(SignIn { previous: .Some(l.account.clone()) })
+                return [.Focus(.Server)]
+            }
+            let effects = l.update(move msg, m.environment.biometrics)
+            m.stage = .Locked(move l)
+            effects
+        }
+        other => {
+            m.stage = move other
+            []
+        }
+    }
+}
+
+priv fn SignIn.update(mut s: SignIn, move msg: GateMsg) -> Vec<Effect> {
+    if s.progress is .Working { return [] }
+    match move msg {
+        .Server(text) => s.server = move text
+        .Email(text) => s.email = move text
+        .Password(change) => s.password.change(change)
+        .ToggleReveal => s.password.toggle()
+        .Code(text) => s.code = move text
+        .Submit => return s.submit()
+        .BackToCredentials => {
+            s.step = .Credentials
+            s.code = ""
+            s.progress = .Idle
+            return [.Focus(.Password)]
+        }
+        .UseBiometrics | .UseAnotherAccount | .ReturnToAccount => {}
+    }
+    []
+}
+
+priv fn SignIn.submit(mut s: SignIn) -> Vec<Effect> {
+    if s.problem() is .Some(problem) {
+        s.progress = .Refused(problem.clone())
+        return []
+    }
+    s.progress = .Working
+    [.SignIn {
+        account: Account { server: server_address(s.server), email: s.email.trim() }
+        password: s.password.secret()
+        two_factor_code: if s.step == .TwoFactor { .Some(s.code.replace(" ", "")) } else { .None }
+    }]
+}
+
+priv fn SignIn.problem(s: SignIn) -> Option<str> {
+    if s.server.trim().is_empty() { return .Some("Enter the address of your server.") }
+    if server_address(s.server).starts_with("http://") && !is_local(s.server) {
+        return .Some("Use an https address. Plain http would show your vault traffic to the network.")
+    }
+    if !s.email.contains("@") { return .Some("Enter the email address of your account.") }
+    if s.password.is_empty() { return .Some("Enter your master password.") }
+    if s.step == .TwoFactor && s.code.trim().is_empty() { return .Some("Enter the code from your authenticator app.") }
+    .None
+}
+
+priv fn server_address(typed: str) -> str {
+    let address = typed.trim()
+    while address.ends_with("/") { address = address[..address.len() - 1].clone() }
+    if address.contains("://") { address } else { "https://$address" }
+}
+
+priv fn is_local(typed: str) -> bool {
+    let host = typed.trim().replace("http://", "")
+    for local in ["localhost", "127.0.0.1"] {
+        if host == local || host.starts_with("$local:") || host.starts_with("$local/") { return true }
+    }
+    false
+}
+
+priv fn Locked.update(mut l: Locked, move msg: GateMsg, biometrics: Biometrics) -> Vec<Effect> {
+    if l.progress is .Working { return [] }
+    match move msg {
+        .Password(change) => l.password.change(change)
+        .ToggleReveal => l.password.toggle()
+        .Submit => {
+            if l.password.is_empty() {
+                l.progress = .Refused("Enter your master password.")
+                return []
+            }
+            l.progress = .Working
+            return [.Unlock { password: l.password.secret() }]
+        }
+        .UseBiometrics => if biometrics != .Unavailable {
+            l.progress = .Working
+            return [.UnlockWithBiometrics]
+        }
+        .Server(_) | .Email(_) | .Code(_) | .BackToCredentials | .UseAnotherAccount | .ReturnToAccount => {}
+    }
+    []
+}

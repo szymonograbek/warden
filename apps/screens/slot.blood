@@ -1,0 +1,459 @@
+namespace screens
+
+@derive(Copy, Eq, Hash)
+pub enum Slot {
+    Name
+    Notes
+    Site(u64)
+    FieldName(u64)
+    FieldText(u64)
+    Login(LoginSlot)
+    Card(CardSlot)
+    Identity(IdentitySlot)
+    SshKey(SshKeySlot)
+    BankAccount(BankAccountSlot)
+    Passport(PassportSlot)
+    DriversLicense(DriversLicenseSlot)
+}
+
+@derive(Copy, Eq, Hash)
+pub enum LoginSlot { Username, Password, Totp }
+
+@derive(Copy, Eq, Hash)
+pub enum CardSlot { Cardholder, Brand, Number, ExpiryMonth, ExpiryYear, Code }
+
+@derive(Copy, Eq, Hash)
+pub enum IdentitySlot {
+    Title, FirstName, MiddleName, LastName, Username, Company, Email, Phone
+    Address1, Address2, Address3, City, State, PostalCode, Country
+    NationalId, PassportNumber, LicenseNumber
+}
+
+@derive(Copy, Eq, Hash)
+pub enum SshKeySlot { PrivateKey, PublicKey, Fingerprint }
+
+@derive(Copy, Eq, Hash)
+pub enum BankAccountSlot {
+    BankName, NameOnAccount, AccountType, AccountNumber, RoutingNumber
+    BranchNumber, Pin, SwiftCode, Iban, BankPhone
+}
+
+@derive(Copy, Eq, Hash)
+pub enum PassportSlot {
+    Surname, GivenName, DateOfBirth, Sex, BirthPlace, Nationality, IssuingCountry
+    PassportNumber, PassportType, NationalId, IssuingAuthority, IssuedOn, ExpiresOn
+}
+
+@derive(Copy, Eq, Hash)
+pub enum DriversLicenseSlot {
+    FirstName, MiddleName, LastName, DateOfBirth, LicenseNumber, IssuingCountry
+    IssuingState, IssuedOn, ExpiresOn, IssuingAuthority, LicenseClass
+}
+
+@derive(Copy, Eq)
+pub enum Look { Plain, Code, Concealed, LastFour, Block, ConcealedBlock }
+
+pub fn Look.is_secret(look: Look) -> bool {
+    match look {
+        .Concealed | .LastFour | .ConcealedBlock => true
+        .Plain | .Code | .Block => false
+    }
+}
+
+pub struct Entry {
+    pub slot: Slot
+    pub label: str
+    pub value: str
+    pub look: Look = .Plain
+}
+
+pub struct EntryGroup {
+    pub title: str
+    pub entries: Vec<Entry>
+}
+
+priv fn entry(slot: Slot, label: str, value: str, look: Look = .Plain) -> Entry {
+    Entry { slot, label: label.clone(), value: value.clone(), look }
+}
+
+priv fn group(title: str, move entries: Vec<Entry>) -> EntryGroup {
+    EntryGroup { title: title.clone(), entries: move entries }
+}
+
+pub fn content_groups(content: vault.Content) -> Vec<EntryGroup> {
+    match content {
+        .Login(l) => [group("", login_entries(l))]
+        .Note => []
+        .Card(c) => [group("", card_entries(c))]
+        .Identity(i) => identity_groups(i)
+        .SshKey(k) => [group("", ssh_key_entries(k))]
+        .BankAccount(b) => bank_account_groups(b)
+        .Passport(p) => passport_groups(p)
+        .DriversLicense(d) => drivers_license_groups(d)
+    }
+}
+
+priv fn login_entries(l: vault.Login) -> Vec<Entry> {
+    [
+        entry(.Login(.Username), "username", l.username),
+        entry(.Login(.Password), "password", l.password, .Concealed),
+        entry(.Login(.Totp), "one-time password secret", l.totp, .Concealed),
+    ]
+}
+
+priv fn card_entries(c: vault.Card) -> Vec<Entry> {
+    [
+        entry(.Card(.Cardholder), "cardholder name", c.cardholder),
+        entry(.Card(.Brand), "type", c.brand),
+        entry(.Card(.Number), "number", c.number, .LastFour),
+        entry(.Card(.ExpiryMonth), "expiry month", c.expiry_month),
+        entry(.Card(.ExpiryYear), "expiry year", c.expiry_year),
+        entry(.Card(.Code), "verification number", c.code, .Concealed),
+    ]
+}
+
+priv fn identity_groups(i: vault.Identity) -> Vec<EntryGroup> {
+    [
+        group("Name", [
+            entry(.Identity(.Title), "title", i.title),
+            entry(.Identity(.FirstName), "first name", i.first_name),
+            entry(.Identity(.MiddleName), "middle name", i.middle_name),
+            entry(.Identity(.LastName), "last name", i.last_name),
+            entry(.Identity(.Company), "company", i.company),
+        ]),
+        group("Contact", [
+            entry(.Identity(.Username), "username", i.username),
+            entry(.Identity(.Email), "email", i.email),
+            entry(.Identity(.Phone), "phone", i.phone),
+        ]),
+        group("Address", [
+            entry(.Identity(.Address1), "address", i.address1),
+            entry(.Identity(.Address2), "address line 2", i.address2),
+            entry(.Identity(.Address3), "address line 3", i.address3),
+            entry(.Identity(.City), "city", i.city),
+            entry(.Identity(.State), "state or region", i.state),
+            entry(.Identity(.PostalCode), "postal code", i.postal_code),
+            entry(.Identity(.Country), "country", i.country),
+        ]),
+        group("Documents", [
+            entry(.Identity(.NationalId), "national ID", i.national_id, .Concealed),
+            entry(.Identity(.PassportNumber), "passport number", i.passport_number, .Concealed),
+            entry(.Identity(.LicenseNumber), "license number", i.license_number),
+        ]),
+    ]
+}
+
+priv fn ssh_key_entries(k: vault.SshKey) -> Vec<Entry> {
+    [
+        entry(.SshKey(.PrivateKey), "private key", k.private_key, .ConcealedBlock),
+        entry(.SshKey(.PublicKey), "public key", k.public_key, .Code),
+        entry(.SshKey(.Fingerprint), "fingerprint", k.fingerprint, .Code),
+    ]
+}
+
+priv fn bank_account_groups(b: vault.BankAccount) -> Vec<EntryGroup> {
+    [
+        group("Account", [
+            entry(.BankAccount(.BankName), "bank name", b.bank_name),
+            entry(.BankAccount(.NameOnAccount), "name on account", b.name_on_account),
+            entry(.BankAccount(.AccountType), "account type", b.account_type),
+            entry(.BankAccount(.AccountNumber), "account number", b.account_number, .LastFour),
+            entry(.BankAccount(.Pin), "PIN", b.pin, .Concealed),
+        ]),
+        group("Bank", [
+            entry(.BankAccount(.Iban), "IBAN", b.iban, .Code),
+            entry(.BankAccount(.SwiftCode), "SWIFT", b.swift_code, .Code),
+            entry(.BankAccount(.RoutingNumber), "routing number", b.routing_number, .Code),
+            entry(.BankAccount(.BranchNumber), "branch number", b.branch_number, .Code),
+            entry(.BankAccount(.BankPhone), "bank phone", b.bank_phone),
+        ]),
+    ]
+}
+
+priv fn passport_groups(p: vault.Passport) -> Vec<EntryGroup> {
+    [
+        group("Holder", [
+            entry(.Passport(.Surname), "surname", p.surname),
+            entry(.Passport(.GivenName), "given name", p.given_name),
+            entry(.Passport(.DateOfBirth), "date of birth", p.date_of_birth),
+            entry(.Passport(.Sex), "sex", p.sex),
+            entry(.Passport(.BirthPlace), "place of birth", p.birth_place),
+            entry(.Passport(.Nationality), "nationality", p.nationality),
+        ]),
+        group("Document", [
+            entry(.Passport(.PassportNumber), "passport number", p.passport_number, .Concealed),
+            entry(.Passport(.PassportType), "type", p.passport_type),
+            entry(.Passport(.NationalId), "national ID", p.national_id, .Concealed),
+            entry(.Passport(.IssuingCountry), "issuing country", p.issuing_country),
+            entry(.Passport(.IssuingAuthority), "issuing authority", p.issuing_authority),
+            entry(.Passport(.IssuedOn), "issued on", p.issued_on),
+            entry(.Passport(.ExpiresOn), "expires on", p.expires_on),
+        ]),
+    ]
+}
+
+priv fn drivers_license_groups(d: vault.DriversLicense) -> Vec<EntryGroup> {
+    [
+        group("Holder", [
+            entry(.DriversLicense(.FirstName), "first name", d.first_name),
+            entry(.DriversLicense(.MiddleName), "middle name", d.middle_name),
+            entry(.DriversLicense(.LastName), "last name", d.last_name),
+            entry(.DriversLicense(.DateOfBirth), "date of birth", d.date_of_birth),
+        ]),
+        group("License", [
+            entry(.DriversLicense(.LicenseNumber), "license number", d.license_number, .Code),
+            entry(.DriversLicense(.LicenseClass), "class", d.license_class),
+            entry(.DriversLicense(.IssuingCountry), "issuing country", d.issuing_country),
+            entry(.DriversLicense(.IssuingState), "issuing state", d.issuing_state),
+            entry(.DriversLicense(.IssuingAuthority), "issuing authority", d.issuing_authority),
+            entry(.DriversLicense(.IssuedOn), "issued on", d.issued_on),
+            entry(.DriversLicense(.ExpiresOn), "expires on", d.expires_on),
+        ]),
+    ]
+}
+
+pub fn find_entry(content: vault.Content, slot: Slot) -> Option<Entry> {
+    for g in content_groups(content) {
+        for e in g.entries {
+            if e.slot == slot { return .Some(e.clone()) }
+        }
+    }
+    .None
+}
+
+pub fn read_slot(item: vault.Item, slot: Slot) -> str {
+    match slot {
+        .Name => item.name.clone()
+        .Notes => item.notes.clone()
+        .Site(ix) => site_uri(item, ix)
+        .FieldName(ix) => if ix < item.fields.len() { item.fields[ix].name.clone() } else { "" }
+        .FieldText(ix) => if ix < item.fields.len() { field_text(item.fields[ix].value) } else { "" }
+        _ => if find_entry(item.content, slot) is .Some(e) { e.value.clone() } else { "" }
+    }
+}
+
+priv fn site_uri(item: vault.Item, ix: u64) -> str {
+    match item.content {
+        .Login(l) => if ix < l.sites.len() { l.sites[ix].uri.clone() } else { "" }
+        _ => ""
+    }
+}
+
+pub fn field_text(value: vault.FieldValue) -> str {
+    match value {
+        .Text(t) | .Hidden(t) => t.clone()
+        .Checkbox(on) => if on { "Yes" } else { "No" }
+        .Linked { text, .. } => text.clone()
+    }
+}
+
+pub fn write_slot(mut item: vault.Item, slot: Slot, move text: str) {
+    match slot {
+        .Name => item.name = move text
+        .Notes => item.notes = move text
+        .FieldName(ix) => if ix < item.fields.len() { item.fields[ix].name = move text }
+        .FieldText(ix) => if ix < item.fields.len() { write_field(mut item.fields[ix], move text) }
+        _ => {
+            let content = std.mem.replace(mut item.content, vault.Content.Note)
+            item.content = write_content(move content, slot, move text)
+        }
+    }
+}
+
+priv fn write_field(mut field: vault.Field, move text: str) {
+    match field.value {
+        .Text(_) => field.value = .Text(move text)
+        .Hidden(_) => field.value = .Hidden(move text)
+        .Checkbox(_) | .Linked { .. } => {}
+    }
+}
+
+priv fn write_content(move content: vault.Content, slot: Slot, move text: str) -> vault.Content {
+    match move content {
+        .Login(l) => {
+            if slot is .Login(s) { write_login(mut l, s, move text) }
+            else if slot is .Site(ix) && ix < l.sites.len() { l.sites[ix].uri = move text }
+            .Login(move l)
+        }
+        .Note => .Note
+        .Card(c) => {
+            if slot is .Card(s) { write_card(mut c, s, move text) }
+            .Card(move c)
+        }
+        .Identity(i) => {
+            if slot is .Identity(s) { write_identity(mut i, s, move text) }
+            .Identity(move i)
+        }
+        .SshKey(k) => {
+            if slot is .SshKey(s) { write_ssh_key(mut k, s, move text) }
+            .SshKey(move k)
+        }
+        .BankAccount(b) => {
+            if slot is .BankAccount(s) { write_bank_account(mut b, s, move text) }
+            .BankAccount(move b)
+        }
+        .Passport(p) => {
+            if slot is .Passport(s) { write_passport(mut p, s, move text) }
+            .Passport(move p)
+        }
+        .DriversLicense(d) => {
+            if slot is .DriversLicense(s) { write_drivers_license(mut d, s, move text) }
+            .DriversLicense(move d)
+        }
+    }
+}
+
+priv fn write_login(mut l: vault.Login, slot: LoginSlot, move text: str) {
+    match slot {
+        .Username => l.username = move text
+        .Password => l.password = move text
+        .Totp => l.totp = move text
+    }
+}
+
+priv fn write_card(mut c: vault.Card, slot: CardSlot, move text: str) {
+    match slot {
+        .Cardholder => c.cardholder = move text
+        .Brand => c.brand = move text
+        .Number => c.number = move text
+        .ExpiryMonth => c.expiry_month = move text
+        .ExpiryYear => c.expiry_year = move text
+        .Code => c.code = move text
+    }
+}
+
+priv fn write_identity(mut i: vault.Identity, slot: IdentitySlot, move text: str) {
+    match slot {
+        .Title => i.title = move text
+        .FirstName => i.first_name = move text
+        .MiddleName => i.middle_name = move text
+        .LastName => i.last_name = move text
+        .Username => i.username = move text
+        .Company => i.company = move text
+        .Email => i.email = move text
+        .Phone => i.phone = move text
+        .Address1 => i.address1 = move text
+        .Address2 => i.address2 = move text
+        .Address3 => i.address3 = move text
+        .City => i.city = move text
+        .State => i.state = move text
+        .PostalCode => i.postal_code = move text
+        .Country => i.country = move text
+        .NationalId => i.national_id = move text
+        .PassportNumber => i.passport_number = move text
+        .LicenseNumber => i.license_number = move text
+    }
+}
+
+priv fn write_ssh_key(mut k: vault.SshKey, slot: SshKeySlot, move text: str) {
+    match slot {
+        .PrivateKey => k.private_key = move text
+        .PublicKey => k.public_key = move text
+        .Fingerprint => k.fingerprint = move text
+    }
+}
+
+priv fn write_bank_account(mut b: vault.BankAccount, slot: BankAccountSlot, move text: str) {
+    match slot {
+        .BankName => b.bank_name = move text
+        .NameOnAccount => b.name_on_account = move text
+        .AccountType => b.account_type = move text
+        .AccountNumber => b.account_number = move text
+        .RoutingNumber => b.routing_number = move text
+        .BranchNumber => b.branch_number = move text
+        .Pin => b.pin = move text
+        .SwiftCode => b.swift_code = move text
+        .Iban => b.iban = move text
+        .BankPhone => b.bank_phone = move text
+    }
+}
+
+priv fn write_passport(mut p: vault.Passport, slot: PassportSlot, move text: str) {
+    match slot {
+        .Surname => p.surname = move text
+        .GivenName => p.given_name = move text
+        .DateOfBirth => p.date_of_birth = move text
+        .Sex => p.sex = move text
+        .BirthPlace => p.birth_place = move text
+        .Nationality => p.nationality = move text
+        .IssuingCountry => p.issuing_country = move text
+        .PassportNumber => p.passport_number = move text
+        .PassportType => p.passport_type = move text
+        .NationalId => p.national_id = move text
+        .IssuingAuthority => p.issuing_authority = move text
+        .IssuedOn => p.issued_on = move text
+        .ExpiresOn => p.expires_on = move text
+    }
+}
+
+priv fn write_drivers_license(mut d: vault.DriversLicense, slot: DriversLicenseSlot, move text: str) {
+    match slot {
+        .FirstName => d.first_name = move text
+        .MiddleName => d.middle_name = move text
+        .LastName => d.last_name = move text
+        .DateOfBirth => d.date_of_birth = move text
+        .LicenseNumber => d.license_number = move text
+        .IssuingCountry => d.issuing_country = move text
+        .IssuingState => d.issuing_state = move text
+        .IssuedOn => d.issued_on = move text
+        .ExpiresOn => d.expires_on = move text
+        .IssuingAuthority => d.issuing_authority = move text
+        .LicenseClass => d.license_class = move text
+    }
+}
+
+pub fn part_text(item: vault.Item, part: Part) -> str {
+    match part {
+        .Slot(slot) => read_slot(item, slot)
+        .PastPassword(ix) => if ix < item.password_history.len() { item.password_history[ix].password.clone() } else { "" }
+    }
+}
+
+pub fn part_label(item: vault.Item, part: Part) -> str {
+    match part {
+        .Slot(.Login(.Totp)) => "one-time code"
+        .Slot(.Name) => "name"
+        .Slot(.Notes) => "notes"
+        .Slot(.Site(_)) => "website"
+        .Slot(.FieldName(_)) => "field name"
+        .Slot(.FieldText(ix)) => if ix < item.fields.len() && !item.fields[ix].name.is_empty() { item.fields[ix].name.clone() } else { "field" }
+        .Slot(slot) => if find_entry(item.content, slot) is .Some(e) { e.label.clone() } else { "value" }
+        .PastPassword(_) => "earlier password"
+    }
+}
+
+pub fn is_secret_part(item: vault.Item, part: Part) -> bool {
+    match part {
+        .PastPassword(_) => true
+        .Slot(.FieldText(ix)) => ix < item.fields.len() && item.fields[ix].value is .Hidden(_)
+        .Slot(slot) => find_entry(item.content, slot) is .Some(e) && e.look.is_secret()
+    }
+}
+
+pub fn main_slot(kind: Kind) -> Slot {
+    match kind {
+        .Login => .Login(.Password)
+        .Note => .Notes
+        .Card => .Card(.Number)
+        .Identity => .Identity(.Email)
+        .SshKey => .SshKey(.PublicKey)
+        .BankAccount => .BankAccount(.AccountNumber)
+        .Passport => .Passport(.PassportNumber)
+        .DriversLicense => .DriversLicense(.LicenseNumber)
+    }
+}
+
+pub fn username_slot(kind: Kind) -> Option<Slot> {
+    match kind {
+        .Login => .Some(.Login(.Username))
+        .Identity => .Some(.Identity(.Username))
+        .Card => .Some(.Card(.Cardholder))
+        .Note | .SshKey | .BankAccount | .Passport | .DriversLicense => .None
+    }
+}
+
+pub fn capitalized(text: str) -> str {
+    if text.is_empty() { return "" }
+    let first = std.text.next_grapheme(text, 0)
+    "${std.text.upper(text[..first])}${text[first..]}"
+}

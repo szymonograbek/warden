@@ -1,0 +1,73 @@
+namespace screens
+
+const SIDEBAR_WIDTH: f32 = 212.0
+const LIST_WIDTH: f32 = 300.0
+
+pub fn draw(m: Model, mut v: ui.View<Msg>) {
+    let s = skin_for(m.environment)
+    v.stack("root", ui.Box { h: .Fill, pad: m.environment.insets, style: v.style(ui.Style { bg: .Some(m.ground(v.width(), s)), color: .Some(s.text) }) }) { mut v =>
+        match m.stage {
+            .Starting => v.spacer("starting", .Fill, .Fill)
+            .SignIn(form) => draw_sign_in(mut v, form, s)
+            .Locked(form) => draw_locked(mut v, form, m.environment.biometrics, s)
+            .Open(session) => draw_session(mut v, session, m, s)
+        }
+    }
+}
+
+priv fn Model.ground(m: Model, width: f32, s: Skin) -> ui.Color {
+    if m.stage is .Open(session) && shape_for(width) == .Narrow {
+        if session.pane == .Sidebar { return s.sidebar }
+        if session.pane == .Detail || session.place == .Agents { return s.ground }
+    }
+    s.list
+}
+
+priv fn draw_session(mut v: ui.View<Msg>, m: Session, model: Model, s: Skin) {
+    let insets = model.environment.insets
+    let shape = shape_for(v.width())
+    let height = v.height() - insets.top - insets.bottom
+    let page = Page { s, shape, now: model.now, utc_offset_seconds: model.environment.utc_offset_seconds }
+    v.row("body", ui.Box { h: .Fill }) { mut v =>
+        if m.editor is .None && m.overlay is .None { bind_shortcuts(mut v) }
+        if shape == .Wide || m.pane == .Sidebar {
+            draw_sidebar(mut v, m, s, model.now, ui.Box { h: .Fill, w: match shape {
+                .Wide => px(SIDEBAR_WIDTH)
+                .Medium => px(LIST_WIDTH)
+                .Narrow => .Fill
+            } })
+            if shape != .Narrow { v.rect("edge", ui.Box { w: px(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(s.border) }) }) }
+        }
+        if m.place == .Agents {
+            if shape != .Narrow || m.pane != .Sidebar { draw_agents(mut v, m, page) }
+            return
+        }
+        if shape == .Wide || (shape == .Medium && m.pane != .Sidebar) || m.pane == .List {
+            draw_list(mut v, m, s, model.environment.input, shape, height, ui.Box { h: .Fill, w: if shape == .Narrow { .Fill } else { px(LIST_WIDTH) } })
+            if shape != .Narrow { v.rect("list-edge", ui.Box { w: px(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(s.border) }) }) }
+        }
+        if shape != .Narrow || m.pane == .Detail { draw_detail(mut v, m, page) }
+    }
+    draw_overlay(mut v, m, model.environment.biometrics, s)
+    if m.toast is .Some(toast) { draw_toast(mut v, toast, s) }
+}
+
+pub fn Session.detail_width(_m: Session, width: f32, shape: Shape) -> f32 {
+    match shape {
+        .Wide => width - SIDEBAR_WIDTH - LIST_WIDTH - 2.0
+        .Medium => width - LIST_WIDTH - 1.0
+        .Narrow => width
+    }
+}
+
+priv fn bind_shortcuts(mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Char { ch: 'f' }, cmd, .Browse(.FocusSearch))
+    v.key(.Char { ch: 'n' }, cmd, .Browse(.PickType))
+    v.key(.Char { ch: 'e' }, cmd, .Browse(.Edit))
+    v.key(.Char { ch: 'l' }, cmd, .Browse(.Lock))
+    v.key(.Char { ch: 'r' }, cmd, .Browse(.Sync))
+    v.key(.Char { ch: 'c' }, cmd, .Browse(.CopyMain))
+    v.key(.Char { ch: 'c' }, ui.Mods { cmd: true, shift: true }, .Browse(.CopyUsername))
+    v.key(.Char { ch: 'c' }, ui.Mods { cmd: true, opt: true }, .Browse(.CopyCode))
+}

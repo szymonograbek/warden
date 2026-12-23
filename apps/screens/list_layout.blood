@@ -1,0 +1,54 @@
+namespace screens
+
+pub const LETTER_HEIGHT: f32 = 28.0
+
+pub fn ListRow.height(row: ListRow, input: InputStyle) -> f32 {
+    match row {
+        .Letter(_) => LETTER_HEIGHT
+        .Item(_) => item_height(input)
+    }
+}
+
+pub fn item_height(input: InputStyle) -> f32 {
+    match input {
+        .Pointer => 52.0
+        .Touch => 62.0
+    }
+}
+
+pub fn rows_height(rows: Vec<ListRow>, input: InputStyle) -> f32 {
+    let total: f32 = 0.0
+    for row in rows { total += row.height(input) }
+    total
+}
+
+pub fn clamp_offset(rows: Vec<ListRow>, input: InputStyle, list_height: f32, offset: f32) -> f32 {
+    let most = rows_height(rows, input) - list_height
+    if offset <= 0.0 || most <= 0.0 { return 0.0 }
+    if offset > most { most } else { offset }
+}
+
+pub fn offset_showing(rows: Vec<ListRow>, input: InputStyle, list_height: f32, offset: f32, row: u64) -> f32 {
+    let top = rows_height(rows.slice(0, row), input)
+    let bottom = top + rows[row].height(input)
+    let lead = if row == 1 { LETTER_HEIGHT } else { 0.0 }
+    if top - lead < offset { return clamp_offset(rows, input, list_height, top - lead) }
+    if bottom > offset + list_height { return clamp_offset(rows, input, list_height, bottom - list_height) }
+    offset
+}
+
+pub fn visible_rows(rows: Vec<ListRow>, input: InputStyle, list_height: f32, offset: f32) -> ui.ListAt {
+    let first: u64 = 0
+    let top: f32 = 0.0
+    while first < rows.len() && top + rows[first].height(input) <= offset {
+        top += rows[first].height(input)
+        first += 1
+    }
+    let end = first
+    let y = top
+    while end < rows.len() && y < offset + list_height {
+        y += rows[end].height(input)
+        end += 1
+    }
+    ui.ListAt { first, end, anchor: first, top: top - offset, sticky: .None, count: rows.len() }
+}

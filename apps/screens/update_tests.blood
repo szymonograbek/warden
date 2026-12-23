@@ -1,0 +1,375 @@
+namespace screens
+
+const NOW: i64 = 1_790_000_000
+
+fn account() -> Account { Account { server: "https://vault.example", email: "mira@example.org" } }
+
+fn login(id: str, name: str, password: str) -> vault.Item {
+    let item = blank_item(.Login, .None)
+    item.id = id.clone()
+    item.name = name.clone()
+    item.content = .Login(vault.Login {
+        username: "mira", password: password.clone(), password_revised_at: .Some("2025-02-03T10:00:00Z"), totp: "JBSWY3DP"
+        sites: [vault.Site { uri: "https://$id.example/", matching: .Some(.Host) }]
+        autofill_on_page_load: .Some(false), http_authentication: .Some(true)
+        passkeys: [vault.Passkey {
+            credential_id: "cred", private_key: "key", rp_id: "example.org", rp_name: "Example", user_handle: "handle"
+            user_name: "mira", user_display_name: "Mira", counter: 7, discoverable: true, created_at: "2025-01-01T00:00:00Z"
+        }]
+    })
+    item
+}
+
+fn opened(move items: Vec<vault.Item>) -> Model {
+    let m = Model { environment: Environment {}, now: NOW }
+    let _ = update(mut m, .Host(.Opened(Contents { account: account(), items: move items, folders: [], synced_at: .Some(NOW) })))
+    m
+}
+
+fn three() -> Model { opened([login("b", "Birch", "two"), login("a", "Alder", "one"), login("c", "Cedar", "three")]) }
+
+fn session(m: Model) -> Session {
+    if m.stage is .Open(s) { return s.clone() }
+    assert false
+    Session.from_contents(Contents { account: account(), items: [], folders: [], synced_at: .None })
+}
+
+fn typed(text: str) -> ui.FieldChange {
+    ui.FieldChange { operation: .Type, selection: ui.FieldSelection { anchor: 0, caret: 9999 }, text: text.clone() }
+}
+
+fn names(s: Session) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in s.rows() {
+        if row is .Item(ix) { out.push(s.catalog.items[ix].name.clone()) }
+    }
+    out
+}
+
+test "unlocking sends the typed password, keeps it after a refusal, and opens the vault" {
+    let m = Model { environment: Environment {} }
+    let _ = update(mut m, .Host(.NeedsUnlock(account())))
+    let _ = update(mut m, .Gate(.Password(typed("correct horse"))))
+    assert update(mut m, .Gate(.Submit)) == [.Unlock { password: "correct horse" }]
+    assert update(mut m, .Gate(.Submit)).is_empty()
+    let _ = update(mut m, .Host(.Refused("That password is not right.")))
+    assert update(mut m, .Gate(.Submit)) == [.Unlock { password: "correct horse" }]
+    let _ = update(mut m, .Host(.Opened(Contents { account: account(), items: [login("a", "Alder", "one")], folders: [], synced_at: .None })))
+    assert names(session(m)) == ["Alder"]
+}
+
+test "biometric unlock is only asked for when the device has it" {
+    let m = Model { environment: Environment {} }
+    let _ = update(mut m, .Host(.NeedsUnlock(account())))
+    assert update(mut m, .Gate(.UseBiometrics)).is_empty()
+    let _ = update(mut m, .Host(.Changed(Environment { biometrics: .TouchId })))
+    assert update(mut m, .Gate(.UseBiometrics)) == [.UnlockWithBiometrics]
+}
+
+test "first sign in asks for a two-factor code and sends everything again with it" {
+    let m = Model { environment: Environment {} }
+    let _ = update(mut m, .Host(.NeedsSignIn))
+    let _ = update(mut m, .Gate(.Server("vault.example/")))
+    let _ = update(mut m, .Gate(.Email("mira@example.org")))
+    let _ = update(mut m, .Gate(.Password(typed("pw"))))
+    assert update(mut m, .Gate(.Submit)) == [.SignIn { account: account(), password: "pw", two_factor_code: .None }]
+    let _ = update(mut m, .Host(.NeedsTwoFactor))
+    let _ = update(mut m, .Gate(.Code("123 456")))
+    assert update(mut m, .Gate(.Submit)) == [.SignIn { account: account(), password: "pw", two_factor_code: .Some("123456") }]
+}
+
+test "sign in refuses to send a password over plain http, except to this computer" {
+    let m = Model { environment: Environment {} }
+    let _ = update(mut m, .Host(.NeedsSignIn))
+    let _ = update(mut m, .Gate(.Email("mira@example.org")))
+    let _ = update(mut m, .Gate(.Password(typed("pw"))))
+    for server in ["http://vault.example", "http://localhost.evil.example"] {
+        let _ = update(mut m, .Gate(.Server(server.clone())))
+        assert update(mut m, .Gate(.Submit)).is_empty()
+    }
+    let _ = update(mut m, .Gate(.Server("http://localhost:8080")))
+    assert update(mut m, .Gate(.Submit)).len() == 1
+}
+
+test "search ignores case and accents, needs every word, and never looks inside secrets" {
+    let zabka = login("z", "Żabka loyalty", "hunter2")
+    let hidden = login("h", "Hidden", "zabka")
+    hidden.fields = [vault.Field { name: "backup", value: .Hidden("loyalty") }]
+    let m = opened([move zabka, move hidden, login("a", "Alder", "one")])
+    let _ = update(mut m, .Browse(.Search("ZABKA loy")))
+    assert names(session(m)) == ["Żabka loyalty"]
+    let _ = update(mut m, .Browse(.Search("hunter2")))
+    assert names(session(m)).is_empty()
+    let _ = update(mut m, .Browse(.Search("  ")))
+    assert names(session(m)).len() == 3
+}
+
+test "searching selects the best match, so copy works at once" {
+    let m = three()
+    let _ = update(mut m, .Browse(.Search("ced")))
+    assert update(mut m, .Browse(.CopyMain)) == [.Copy { text: "three", clear_after_seconds: .Some(90) }]
+}
+
+test "arrow keys walk the list and stop at its ends" {
+    let m = three()
+    let _ = update(mut m, .Browse(.Step { by: 1, list_height: 100.0 }))
+    assert session(m).selected == .Some("a")
+    for _ in 0..5 { let _ = update(mut m, .Browse(.Step { by: 1, list_height: 100.0 })) }
+    assert session(m).selected == .Some("c")
+    assert session(m).list_offset > 0.0
+    for _ in 0..5 { let _ = update(mut m, .Browse(.Step { by: -1, list_height: 100.0 })) }
+    assert session(m).selected == .Some("a")
+    assert session(m).list_offset == 0.0
+}
+
+test "copying a secret clears the clipboard later; copying a username does not" {
+    let m = three()
+    let _ = update(mut m, .Browse(.Open("a")))
+    assert update(mut m, .Browse(.CopyMain)) == [.Copy { text: "one", clear_after_seconds: .Some(90) }]
+    assert session(m).toast is .Some(t) && t.text == "Password copied"
+    assert update(mut m, .Browse(.CopyUsername)) == [.Copy { text: "mira", clear_after_seconds: .None }]
+    let _ = update(mut m, .Host(.Clock(NOW + 10)))
+    assert session(m).toast is .None
+}
+
+test "copying the one-time password gives the current code, never its secret" {
+    let m = three()
+    let _ = update(mut m, .Browse(.Open("a")))
+    assert update(mut m, .Browse(.CopyCode)).is_empty()
+    let _ = update(mut m, .Host(.Codes([OneTimeCode { item_id: "a", digits: "482913", seconds_left: 12, period: 30 }])))
+    assert update(mut m, .Browse(.CopyCode)) == [.Copy { text: "482913", clear_after_seconds: .Some(90) }]
+}
+
+test "an item that asks for the master password gives nothing before it is proven" {
+    let item = login("a", "Alder", "one")
+    item.reprompt = true
+    let m = opened([move item, login("b", "Birch", "two")])
+    let _ = update(mut m, .Browse(.Open("a")))
+    assert update(mut m, .Browse(.CopyMain)) == [.Focus(.ProofPassword)]
+    let _ = update(mut m, .Host(.ProofAccepted))
+    assert !(session(m).overlay is .None)
+    let _ = update(mut m, .Proof(.Password(typed("pw"))))
+    assert update(mut m, .Proof(.Submit)) == [.CheckProof(.Password("pw"))]
+    assert update(mut m, .Host(.ProofAccepted)) == [.Copy { text: "one", clear_after_seconds: .Some(90) }]
+    let _ = update(mut m, .Browse(.Open("b")))
+    let _ = update(mut m, .Browse(.Open("a")))
+    assert update(mut m, .Browse(.CopyMain)) == [.Focus(.ProofPassword)]
+}
+
+test "unsaved changes hold every way out until they are discarded" {
+    for way in [BrowseMsg.Open("b"), .Show(.Favorites), .Back, .Lock, .Create(.Card), .PickType, .FocusSearch] {
+        let m = three()
+        let _ = update(mut m, .Browse(.Open("a")))
+        let _ = update(mut m, .Browse(.Edit))
+        let _ = update(mut m, .Edit(.Type { slot: .Name, text: "Alder 2" }))
+        assert update(mut m, .Browse(way.clone())).is_empty()
+        assert session(m).overlay is .Discard(_)
+        let _ = update(mut m, .Browse(.CloseOverlay))
+        assert session(m).editor is .Some(e) && e.draft.name == "Alder 2"
+        let _ = update(mut m, .Browse(way.clone()))
+        let _ = update(mut m, .Browse(.ConfirmDiscard))
+        if way == .Lock { assert m.stage is .Locked(_) }
+        else { assert !(session(m).editor is .Some(e) && e.draft.name == "Alder 2") }
+    }
+}
+
+test "leaving an untouched editor asks nothing" {
+    let m = three()
+    let _ = update(mut m, .Browse(.Open("a")))
+    let _ = update(mut m, .Browse(.Edit))
+    let _ = update(mut m, .Browse(.Open("b")))
+    assert session(m).overlay is .None
+    assert session(m).selected == .Some("b")
+}
+
+test "after an item leaves the list the next one is selected, or the last" {
+    let m = three()
+    let _ = update(mut m, .Browse(.Open("b")))
+    assert update(mut m, .Browse(.Trash)) == [.Trash("b")]
+    assert session(m).selected == .Some("c")
+    assert update(mut m, .Browse(.Archive)) == [.Archive("c")]
+    assert session(m).selected == .Some("a")
+    assert names(session(m)) == ["Alder"]
+    let _ = update(mut m, .Browse(.Show(.Trash)))
+    let _ = update(mut m, .Browse(.Open("b")))
+    let _ = update(mut m, .Browse(.AskDelete))
+    assert update(mut m, .Browse(.ConfirmDelete)) == [.DeleteForever("b")]
+    assert names(session(m)).is_empty()
+    let _ = update(mut m, .Browse(.Show(.Archive)))
+    let _ = update(mut m, .Browse(.Open("c")))
+    assert update(mut m, .Browse(.Unarchive)) == [.Unarchive("c")]
+    let _ = update(mut m, .Browse(.Show(.All)))
+    assert names(session(m)) == ["Alder", "Cedar"]
+}
+
+test "a change the server refused is put back" {
+    let m = three()
+    let _ = update(mut m, .Browse(.Open("a")))
+    let _ = update(mut m, .Browse(.Trash))
+    let _ = update(mut m, .Host(.ChangeFailed { reason: "The server is not reachable.", item: login("a", "Alder", "one") }))
+    assert names(session(m)) == ["Alder", "Birch", "Cedar"]
+}
+
+fn saved_item(effects: Vec<Effect>) -> vault.Item {
+    for effect in effects {
+        if effect is .Save(item) { return item.clone() }
+    }
+    assert false
+    blank_item(.Login, .None)
+}
+
+fn every_kind() -> Vec<vault.Item> {
+    let items: Vec<vault.Item> = []
+    for kind in KINDS {
+        let item = if kind == .Login { login("login", "x", "one") } else { blank_item(kind, .None) }
+        item.id = kind.singular()
+        item.name = "Before"
+        item.organization_id = .Some("org")
+        item.folder_id = .Some("folder")
+        item.favorite = true
+        item.notes = "line one\nline two"
+        item.created_at = "2024-01-01T00:00:00Z"
+        item.revised_at = "2024-06-01T00:00:00Z"
+        item.password_history = [vault.PastPassword { password: "older", last_used_at: "2024-02-01T00:00:00Z" }]
+        item.fields = [
+            vault.Field { name: "text", value: .Text("a\nb") },
+            vault.Field { name: "hidden", value: .Hidden("s3cret") },
+            vault.Field { name: "box", value: .Checkbox(true) },
+            vault.Field { name: "linked", value: .Linked { id: 101, text: "raw" } },
+        ]
+        for g in content_groups(item.content) {
+            for e in g.entries { if e.value.is_empty() { write_slot(mut item, e.slot, "value of ${e.label}") } }
+        }
+        items.push(move item)
+    }
+    items
+}
+
+test "an edit changes what was typed and carries every other field through unchanged" {
+    for item in every_kind() {
+        let m = opened([item.clone()])
+        let _ = update(mut m, .Browse(.Open(item.id.clone())))
+        let _ = update(mut m, .Browse(.Edit))
+        let _ = update(mut m, .Edit(.Type { slot: .Name, text: "After" }))
+        let expected = item.clone()
+        expected.name = "After"
+        assert saved_item(update(mut m, .Edit(.Save))) == expected
+    }
+}
+
+test "typing in any field changes only that field" {
+    for item in every_kind() {
+        for g in content_groups(item.content) {
+            for e in g.entries {
+                let changed = item.clone()
+                write_slot(mut changed, e.slot, "new")
+                assert read_slot(changed, e.slot) == "new"
+                write_slot(mut changed, e.slot, e.value.clone())
+                assert changed == item
+            }
+        }
+    }
+}
+
+test "replacing a password keeps the old one in the history with the time" {
+    let m = three()
+    let _ = update(mut m, .Browse(.Open("a")))
+    let _ = update(mut m, .Browse(.Edit))
+    let _ = update(mut m, .Edit(.TypeSecret { slot: .Login(.Password), change: typed("brand new") }))
+    let item = saved_item(update(mut m, .Edit(.Save)))
+    let at = rfc3339_from_seconds(NOW)
+    assert read_slot(item, .Login(.Password)) == "brand new"
+    assert item.password_history == [vault.PastPassword { password: "one", last_used_at: at.clone() }]
+    assert item.content is .Login(l) && l.password_revised_at == .Some(at) && l.passkeys.len() == 1
+}
+
+test "a save that fails keeps the form, and one that works closes it" {
+    let m = three()
+    let _ = update(mut m, .Browse(.Create(.Login)))
+    assert update(mut m, .Edit(.Save)) == [.Focus(.ItemName)]
+    let _ = update(mut m, .Edit(.Type { slot: .Name, text: "Dogwood" }))
+    let item = saved_item(update(mut m, .Edit(.Save)))
+    let _ = update(mut m, .Edit(.Type { slot: .Name, text: "typed while saving" }))
+    let _ = update(mut m, .Host(.SaveFailed("The server is not reachable.")))
+    assert session(m).editor is .Some(e) && e.draft.name == "Dogwood"
+    let _ = update(mut m, .Edit(.Save))
+    item.id = "d"
+    let _ = update(mut m, .Host(.Saved(move item)))
+    assert session(m).editor is .None
+    assert session(m).selected == .Some("d")
+    assert names(session(m)) == ["Alder", "Birch", "Cedar", "Dogwood"]
+}
+
+test "a generated password reaches the form only when it is accepted" {
+    let m = three()
+    let _ = update(mut m, .Browse(.Create(.Login)))
+    assert update(mut m, .Edit(.ToggleGenerator)).len() == 1
+    let _ = update(mut m, .Host(.Generated("Xk2!generated")))
+    assert session(m).editor is .Some(e) && !e.is_dirty()
+    let recipe: Recipe = .Characters { length: LENGTH_MAX, uppercase: true, digits: true, symbols: true }
+    assert update(mut m, .Edit(.Generator(.Length(500)))) == [.Generate(recipe)]
+    let _ = update(mut m, .Edit(.Generator(.Accept)))
+    assert session(m).editor is .Some(e) && read_slot(e.draft, .Login(.Password)) == "Xk2!generated"
+}
+
+test "removing a custom field or a website removes that one" {
+    let item = every_kind()[0].clone()
+    let m = opened([item.clone()])
+    let _ = update(mut m, .Browse(.Open(item.id.clone())))
+    let _ = update(mut m, .Browse(.Edit))
+    let _ = update(mut m, .Edit(.RemoveField(0)))
+    let _ = update(mut m, .Edit(.TypeSecret { slot: .FieldText(0), change: typed("changed") }))
+    let _ = update(mut m, .Edit(.AddSite))
+    let _ = update(mut m, .Edit(.Type { slot: .Site(1), text: "https://second.example" }))
+    let _ = update(mut m, .Edit(.RemoveSite(0)))
+    let after = saved_item(update(mut m, .Edit(.Save)))
+    assert [f.name.clone() for f in after.fields] == ["hidden", "box", "linked"]
+    assert after.fields[0].value == .Hidden("changed")
+    assert after.content is .Login(l) && l.sites == [vault.Site { uri: "https://second.example", matching: .None }]
+}
+
+fn asking() -> Model {
+    let m = three()
+    let _ = update(mut m, .Host(.AgentsChanged(AgentAccess {
+        requests: [AgentRequest { id: "r1", agent: "Deploy bot", items: ["Alder"], reason: "Release", seconds: 900, reads_values: false, asked_at: NOW }]
+        leases: [Lease { id: "l1", agent: "Deploy bot", items: ["Birch"], reads_values: false, expires_at: NOW + 60 }]
+    })))
+    m
+}
+
+test "approving an agent needs a proof, and a wrong one approves nothing" {
+    let m = asking()
+    assert update(mut m, .Agents(.Approve("r1"))) == [.Focus(.ProofPassword)]
+    assert update(mut m, .Proof(.Submit)).is_empty()
+    let _ = update(mut m, .Proof(.Password(typed("pw"))))
+    assert update(mut m, .Proof(.Submit)) == [.Approve { request_id: "r1", proof: .Password("pw") }]
+    let _ = update(mut m, .Host(.ProofRefused("That password is not right.")))
+    assert session(m).agents.requests.len() == 1
+    let _ = update(mut m, .Proof(.Submit))
+    let _ = update(mut m, .Host(.ProofAccepted))
+    assert session(m).agents.requests.is_empty()
+}
+
+test "denying and revoking need no proof" {
+    let m = asking()
+    assert update(mut m, .Agents(.Deny("r1"))) == [.Deny("r1")]
+    assert update(mut m, .Agents(.Revoke("l1"))) == [.Revoke("l1")]
+}
+
+test "a sync keeps the place, the selection and the open form" {
+    let m = three()
+    let _ = update(mut m, .Browse(.Open("b")))
+    let _ = update(mut m, .Browse(.Edit))
+    let _ = update(mut m, .Edit(.Type { slot: .Name, text: "Birch 2" }))
+    assert update(mut m, .Browse(.Sync)) == [.Sync]
+    assert update(mut m, .Browse(.Sync)).is_empty()
+    let _ = update(mut m, .Host(.Synced(Contents { account: account(), items: [login("b", "Birch", "two")], folders: [], synced_at: .Some(NOW) })))
+    assert session(m).selected == .Some("b")
+    assert session(m).editor is .Some(e) && e.draft.name == "Birch 2"
+}
+
+test "locking forgets the vault" {
+    let m = three()
+    assert update(mut m, .Browse(.Lock)) == [.Lock]
+    assert m.stage is .Locked(l) && l.account == account() && l.password.is_empty()
+}

@@ -1,0 +1,254 @@
+namespace screens
+
+@derive(Copy, Eq)
+pub enum EditorMenu { None, Folder, NewField }
+
+@derive(Copy, Eq)
+pub enum FieldKind { Text, Hidden, Checkbox }
+
+pub enum Buffer {
+    Secret(SecretField)
+    Area(TextArea)
+}
+
+pub struct SlotBuffer { pub slot: Slot, pub buffer: Buffer }
+
+pub struct Editor {
+    pub original: vault.Item
+    pub draft: vault.Item
+    pub buffers: Vec<SlotBuffer>
+    pub menu: EditorMenu = .None
+    pub generator: Option<Generator> = .None
+    pub progress: Progress = .Idle
+}
+
+pub fn Editor.open(item: vault.Item) -> Editor {
+    Editor { original: item.clone(), draft: item.clone(), buffers: buffers_for(item) }
+}
+
+pub fn Editor.is_new(e: Editor) -> bool { e.original.id.is_empty() }
+
+pub fn Editor.is_dirty(e: Editor) -> bool { e.draft != e.original }
+
+priv fn buffers_for(item: vault.Item) -> Vec<SlotBuffer> {
+    let buffers: Vec<SlotBuffer> = [SlotBuffer { slot: .Notes, buffer: .Area(TextArea.from_text(item.notes)) }]
+    for g in content_groups(item.content) {
+        for e in g.entries {
+            if needs_area(e.look, e.value) { buffers.push(SlotBuffer { slot: e.slot, buffer: .Area(TextArea.from_text(e.value)) }) }
+            else if e.look.is_secret() { buffers.push(SlotBuffer { slot: e.slot, buffer: .Secret(SecretField.from_secret(e.value)) }) }
+        }
+    }
+    for ix in 0..item.fields.len() {
+        let slot: Slot = .FieldText(ix)
+        let text = field_text(item.fields[ix].value)
+        match item.fields[ix].value {
+            .Text(_) => if text.contains("\n") { buffers.push(SlotBuffer { slot, buffer: .Area(TextArea.from_text(text)) }) }
+            .Hidden(_) => {
+                let buffer: Buffer = if text.contains("\n") { .Area(TextArea.from_text(text)) } else { .Secret(SecretField.from_secret(text)) }
+                buffers.push(SlotBuffer { slot, buffer: move buffer })
+            }
+            .Checkbox(_) | .Linked { .. } => {}
+        }
+    }
+    buffers
+}
+
+priv fn needs_area(look: Look, value: str) -> bool {
+    look is .Block | .ConcealedBlock || value.contains("\n")
+}
+
+pub fn Editor.buffer_index(e: Editor, slot: Slot) -> Option<u64> {
+    for i in 0..e.buffers.len() {
+        if e.buffers[i].slot == slot { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Editor.write(mut e: Editor, slot: Slot, text: str) {
+    write_slot(mut e.draft, slot, text.clone())
+}
+
+pub fn Editor.type_secret(mut e: Editor, slot: Slot, change: ui.FieldChange) {
+    let .Some(i) = e.buffer_index(slot) else { return }
+    let buffer = std.mem.replace(mut e.buffers[i].buffer, Buffer.Secret(SecretField {}))
+    if move buffer is .Secret(field) {
+        field.change(change)
+        e.write(slot, field.secret())
+        e.buffers[i].buffer = .Secret(move field)
+    }
+}
+
+pub fn Editor.type_area(mut e: Editor, slot: Slot, move change: AreaChange) {
+    let .Some(i) = e.buffer_index(slot) else { return }
+    let buffer = std.mem.replace(mut e.buffers[i].buffer, Buffer.Secret(SecretField {}))
+    if move buffer is .Area(area) {
+        area.change(move change)
+        e.write(slot, area.text)
+        e.buffers[i].buffer = .Area(move area)
+    }
+}
+
+pub fn Editor.selected_text(e: Editor, slot: Slot) -> str {
+    let .Some(i) = e.buffer_index(slot) else { return "" }
+    match e.buffers[i].buffer {
+        .Area(area) => area.selected_text()
+        .Secret(_) => ""
+    }
+}
+
+pub fn Editor.toggle_reveal(mut e: Editor, slot: Slot) {
+    let .Some(i) = e.buffer_index(slot) else { return }
+    let buffer = std.mem.replace(mut e.buffers[i].buffer, Buffer.Secret(SecretField {}))
+    match move buffer {
+        .Secret(field) => {
+            field.toggle()
+            e.buffers[i].buffer = .Secret(move field)
+        }
+        .Area(area) => e.buffers[i].buffer = .Area(move area)
+    }
+}
+
+pub fn Editor.fill_secret(mut e: Editor, slot: Slot, text: str) {
+    e.write(slot, text)
+    let .Some(i) = e.buffer_index(slot) else { return }
+    e.buffers[i].buffer = .Secret(SecretField.from_secret(text))
+}
+
+pub fn Editor.toggle_checkbox(mut e: Editor, ix: u64) {
+    if ix < e.draft.fields.len() && e.draft.fields[ix].value is .Checkbox(on) {
+        e.draft.fields[ix].value = .Checkbox(!on)
+    }
+}
+
+pub fn Editor.add_field(mut e: Editor, kind: FieldKind) {
+    let value: vault.FieldValue = match kind {
+        .Text => .Text("")
+        .Hidden => .Hidden("")
+        .Checkbox => .Checkbox(false)
+    }
+    e.draft.fields.push(vault.Field { name: "", value: move value })
+    e.buffers = buffers_for(e.draft)
+}
+
+pub fn Editor.remove_field(mut e: Editor, ix: u64) {
+    if ix < e.draft.fields.len() {
+        let _ = e.draft.fields.remove(ix) catch { NotFound {} => return }
+        e.buffers = buffers_for(e.draft)
+    }
+}
+
+pub fn Editor.edit_sites(mut e: Editor, edit: (mut Vec<vault.Site>) -> ()) {
+    let content = std.mem.replace(mut e.draft.content, vault.Content.Note)
+    match move content {
+        .Login(l) => {
+            edit(mut l.sites)
+            e.draft.content = .Login(move l)
+        }
+        other => e.draft.content = move other
+    }
+}
+
+pub fn Editor.finished(e: Editor, now: i64) -> vault.Item {
+    let item = e.draft.clone()
+    item.name = item.name.trim()
+    let content = std.mem.replace(mut item.content, vault.Content.Note)
+    match move content {
+        .Login(l) => {
+            l.sites = [s.clone() for s in l.sites if !s.uri.trim().is_empty()]
+            let old = read_slot(e.original, .Login(.Password))
+            if old != l.password && !e.is_new() {
+                l.password_revised_at = .Some(rfc3339_from_seconds(now))
+                if !old.is_empty() { remember_password(mut item, old, now) }
+            }
+            item.content = .Login(move l)
+        }
+        other => item.content = move other
+    }
+    item
+}
+
+priv fn remember_password(mut item: vault.Item, old: str, now: i64) {
+    let history: Vec<vault.PastPassword> = [vault.PastPassword { password: old.clone(), last_used_at: rfc3339_from_seconds(now) }]
+    for past in item.password_history { history.push(past.clone()) }
+    item.password_history = move history
+}
+
+fn Editor.update(mut e: Editor, move msg: EditMsg, now: i64) -> Vec<Effect> {
+    if e.progress is .Refused(_) { e.progress = .Idle }
+    match move msg {
+        .Type { slot, text } => e.write(slot, text)
+        .TypeSecret { slot, change } => e.type_secret(slot, change)
+        .TypeArea { slot, change } => return e.type_area_with_clipboard(slot, move change)
+        .ToggleReveal(slot) => e.toggle_reveal(slot)
+        .ToggleCheckbox(ix) => e.toggle_checkbox(ix)
+        .AddSite => e.edit_sites { mut sites => sites.push(vault.Site { uri: "", matching: .None }) }
+        .RemoveSite(ix) => e.edit_sites { mut sites => sites = [sites[i].clone() for i in 0..sites.len() if i != ix] }
+        .AddField(kind) => {
+            e.add_field(kind)
+            e.menu = .None
+        }
+        .RemoveField(ix) => e.remove_field(ix)
+        .ToggleMenu(menu) => e.menu = if e.menu == menu { .None } else { menu }
+        .PickFolder(folder_id) => {
+            e.draft.folder_id = move folder_id
+            e.menu = .None
+        }
+        .ToggleFavorite => e.draft.favorite = !e.draft.favorite
+        .ToggleReprompt => e.draft.reprompt = !e.draft.reprompt
+        .ToggleGenerator => {
+            if e.generator is .Some(_) {
+                e.generator = .None
+                return []
+            }
+            let generator = Generator {}
+            let recipe = generator.recipe()
+            e.generator = .Some(move generator)
+            return [.Generate(recipe)]
+        }
+        .Generator(change) => return e.change_generator(change)
+        .Save => {
+            if e.draft.name.trim().is_empty() {
+                e.progress = .Refused("Give this item a name.")
+                return [.Focus(.ItemName)]
+            }
+            e.progress = .Working
+            return [.Save(e.finished(now))]
+        }
+        .Cancel => {}
+    }
+    []
+}
+
+priv fn Editor.type_area_with_clipboard(mut e: Editor, slot: Slot, move change: AreaChange) -> Vec<Effect> {
+    if change is .Paste { return [.Paste(slot)] }
+    if change is .Copy | .Cut {
+        let text = e.selected_text(slot)
+        if text.is_empty() { return [] }
+        e.type_area(slot, move change)
+        let secret = is_secret_part(e.draft, .Slot(slot))
+        return [.Copy { text: move text, clear_after_seconds: if secret { .Some(CLIPBOARD_SECONDS) } else { .None } }]
+    }
+    e.type_area(slot, move change)
+    []
+}
+
+priv fn Editor.change_generator(mut e: Editor, change: GeneratorMsg) -> Vec<Effect> {
+    let held = std.mem.take(mut e.generator)
+    if move held is .Some(g) {
+        match change {
+            .UseMode(mode) => g.mode = mode
+            .Length(n) => g.length = std.num.clamp(n, LENGTH_MIN, LENGTH_MAX)
+            .Words(n) => g.word_count = std.num.clamp(n, WORDS_MIN, WORDS_MAX)
+            .Toggle(option) => g.toggle(option)
+            .Again => {}
+            .Accept => {
+                if !g.value.is_empty() { e.fill_secret(.Login(.Password), g.value) }
+                return []
+            }
+        }
+        let recipe = g.recipe()
+        e.generator = .Some(move g)
+        return [.Generate(recipe)]
+    }
+    []
+}

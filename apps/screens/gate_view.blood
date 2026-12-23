@@ -1,0 +1,89 @@
+namespace screens
+
+pub fn draw_sign_in(mut v: ui.View<Msg>, form: SignIn, s: Skin) {
+    gate_frame(mut v, s) { mut v =>
+        match form.step {
+            .Credentials => draw_credentials(mut v, form, s)
+            .TwoFactor => draw_two_factor(mut v, form, s)
+        }
+    }
+}
+
+@inline
+priv fn gate_frame(mut v: ui.View<Msg>, s: Skin, body: (mut ui.View<Msg>) -> ()) {
+    v.col("gate", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: pad(24.0, 24.0), style: v.style(ui.Style { bg: .Some(s.list) }) }) { mut v =>
+        v.col("form", ui.Box { max_w: s.pt(340.0), gap: 12.0 }) { mut v => body(mut v) }
+    }
+}
+
+priv fn draw_mark(mut v: ui.View<Msg>, s: Skin, name: str) {
+    v.row("mark", ui.Box { w: px(56.0), h: px(56.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(s.accent_fill), radius: 15.0, squircle: true }) }) { mut v =>
+        v.decorative()
+        symbol(mut v, "icon", name, 32.0, 25.0, s.on_accent)
+    }
+}
+
+priv fn gate_title(mut v: ui.View<Msg>, title: str, detail: str, s: Skin) {
+    v.col("title", ui.Box { gap: 4.0, pad: ui.Insets { top: 6.0, bottom: 6.0 } }) { mut v =>
+        words(mut v, "name", title, s.words(22.0, s.text, ui.FACE_SEMIBOLD))
+        words(mut v, "detail", detail, s.words(13.0, s.muted))
+    }
+}
+
+priv fn draw_credentials(mut v: ui.View<Msg>, form: SignIn, s: Skin) {
+    draw_mark(mut v, s, "lock.fill")
+    gate_title(mut v, "Sign in to your vault", "Warden works with the Vaultwarden server you run.", s)
+    let tall = s.control_height()
+    well(mut v, "server", s, tall + 6.0) { mut v =>
+        v.field("input", "Server address", form.server, input_spec(mut v, s, Blank.of(form.server.is_empty()), tall), { move t => .Gate(.Server(move t)) })
+        v.on_key(.Enter, ui.Mods {}, .Gate(.Submit))
+    }
+    well(mut v, "email", s, tall + 6.0) { mut v =>
+        v.field("input", "Email", form.email, input_spec(mut v, s, Blank.of(form.email.is_empty()), tall), { move t => .Gate(.Email(move t)) })
+        v.on_key(.Enter, ui.Mods {}, .Gate(.Submit))
+    }
+    secret_well(mut v, "password", "Master password", form.password, s, .Gate(.Submit), .Gate(.ToggleReveal), { move c => .Gate(.Password(move c)) })
+    problem_line(mut v, "problem", form.progress, s)
+    submit_button(mut v, "Sign in", form.progress, s)
+    if form.previous is .Some(account) { button(mut v, "return", "Back to ${account.email}", .Quiet, s, .Gate(.ReturnToAccount), .Fill) }
+}
+
+priv fn draw_two_factor(mut v: ui.View<Msg>, form: SignIn, s: Skin) {
+    draw_mark(mut v, s, "number")
+    gate_title(mut v, "Enter your code", "Open your authenticator app and type the code for ${form.email}.", s)
+    let tall = s.pt(38.0)
+    well(mut v, "code", s, tall + 6.0) { mut v =>
+        v.field("input", "Code", form.code, input_spec(mut v, s, Blank.of(form.code.is_empty()), tall, ui.FACE_TABULAR_MONO, 22.0), { move t => .Gate(.Code(move t)) })
+        v.on_key(.Enter, ui.Mods {}, .Gate(.Submit))
+    }
+    problem_line(mut v, "problem", form.progress, s)
+    submit_button(mut v, "Continue", form.progress, s)
+    button(mut v, "back", "Back", .Quiet, s, .Gate(.BackToCredentials), .Fill)
+}
+
+priv fn submit_button(mut v: ui.View<Msg>, label: str, progress: Progress, s: Skin) {
+    let shown = if progress is .Working { "One moment…" } else { label.clone() }
+    button(mut v, "submit", shown, .Primary, s, .Gate(.Submit), .Fill)
+}
+
+pub fn draw_locked(mut v: ui.View<Msg>, form: Locked, biometrics: Biometrics, s: Skin) {
+    gate_frame(mut v, s) { mut v =>
+        draw_mark(mut v, s, "lock.fill")
+        gate_title(mut v, "Warden is locked", form.account.email, s)
+        secret_well(mut v, "password", "Master password", form.password, s, .Gate(.Submit), .Gate(.ToggleReveal), { move c => .Gate(.Password(move c)) })
+        problem_line(mut v, "problem", form.progress, s)
+        submit_button(mut v, "Unlock", form.progress, s)
+        if biometrics != .Unavailable {
+            button(mut v, "biometrics", biometrics.label(), .Plain, s, .Gate(.UseBiometrics), .Fill)
+        }
+        button(mut v, "other", "Use another account", .Quiet, s, .Gate(.UseAnotherAccount), .Fill)
+    }
+}
+
+pub fn Biometrics.label(b: Biometrics) -> str {
+    match b {
+        .Unavailable => ""
+        .TouchId => "Use Touch ID"
+        .FaceId => "Use Face ID"
+    }
+}

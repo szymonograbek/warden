@@ -1,0 +1,309 @@
+namespace screens
+
+const PAGE_WIDTH: f32 = 680.0
+const HIDDEN: str = "••••••••••"
+
+@derive(Copy)
+pub struct Page { pub s: Skin, pub shape: Shape, pub now: i64, pub utc_offset_seconds: i64 }
+
+pub fn draw_detail(mut v: ui.View<Msg>, m: Session, p: Page) {
+    v.col("detail", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(p.s.ground) }) }) { mut v =>
+        match m.editor {
+            .Some(editor) => draw_editor(mut v, editor, m, p)
+            .None => match m.selected_item() {
+                .Some(item) => draw_item_page(mut v, item, m, p)
+                .None => if !m.rows().is_empty() { draw_nothing_chosen(mut v, p.s) }
+            }
+        }
+    }
+}
+
+priv fn draw_nothing_chosen(mut v: ui.View<Msg>, s: Skin) {
+    v.col("nothing", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+        symbol(mut v, "icon", "lock.open", 44.0, 30.0, s.border)
+        words(mut v, "text", "Choose an item to see it here", s.words(13.0, s.faint))
+    }
+}
+
+priv fn draw_item_page(mut v: ui.View<Msg>, item: vault.Item, m: Session, p: Page) {
+    draw_actions(mut v, item, p)
+    v.scroll("page ${item.id}", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, right: 24.0, top: 4.0, bottom: 32.0 } }) { mut v =>
+        v.col("content", ui.Box { max_w: PAGE_WIDTH, gap: 16.0 }) { mut v =>
+            draw_header(mut v, item, m, p.s)
+            draw_main_groups(mut v, item, m, p)
+            if item.content is .Login(l) {
+                draw_sites(mut v, l, p.s)
+                draw_passkeys(mut v, l, p)
+            }
+            draw_custom_fields(mut v, item, m, p.s)
+            if !item.notes.is_empty() {
+                group_box(mut v, "notes", p.s) { mut v => draw_value(mut v, "notes", .Slot(.Notes), "notes", item.notes, .Block, m, p.s) }
+            }
+            draw_history(mut v, item, m, p)
+            draw_dates(mut v, item, p)
+        }
+    }
+}
+
+priv fn draw_actions(mut v: ui.View<Msg>, item: vault.Item, p: Page) {
+    let s = p.s
+    v.row("actions", ui.Box { h: px(BAR_HEIGHT), align: .Center, gap: 4.0, pad: pad(12.0, 0.0) }) { mut v =>
+        if p.shape == .Narrow { icon_button(mut v, "back", "Back to the list", "chevron.left", s, s.accent, .Browse(.Back)) }
+        v.space()
+        if item.deleted_at is .Some(_) {
+            button(mut v, "restore", "Restore", .Plain, s, .Browse(.Restore))
+            button(mut v, "delete", "Delete forever", .QuietDanger, s, .Browse(.AskDelete))
+        } else {
+            icon_button(mut v, "favorite", if item.favorite { "Remove from favorites" } else { "Add to favorites" }, if item.favorite { "star.fill" } else { "star" }, s, if item.favorite { s.star } else { s.muted }, .Browse(.ToggleFavorite))
+            if item.archived_at is .Some(_) { icon_button(mut v, "unarchive", "Move out of the archive", "tray.and.arrow.up", s, s.muted, .Browse(.Unarchive)) }
+            else { icon_button(mut v, "archive", "Archive", "archivebox", s, s.muted, .Browse(.Archive)) }
+            icon_button(mut v, "trash", "Move to trash", "trash", s, s.muted, .Browse(.Trash))
+            v.spacer("gap", px(4.0), px(1.0))
+            button(mut v, "edit", "Edit", if s.touch { .Quiet } else { .Plain }, s, .Browse(.Edit))
+        }
+    }
+}
+
+priv fn draw_header(mut v: ui.View<Msg>, item: vault.Item, m: Session, s: Skin) {
+    v.row("header", ui.Box { gap: 14.0, align: .Center, pad: ui.Insets { bottom: 4.0 } }) { mut v =>
+        tile(mut v, "tile", item, 52.0)
+        v.col("text", ui.Box { gap: 2.0 }) { mut v =>
+            words(mut v, "title", title_of(item), s.words(20.0, s.text, ui.FACE_SEMIBOLD))
+            let kind = kind_of(item.content).singular()
+            let place = if item.folder_id is .Some(id) { "$kind in ${m.folder_name(id)}" } else { kind }
+            words(mut v, "kind", place, s.words(12.5, s.muted))
+        }
+    }
+}
+
+priv fn draw_main_groups(mut v: ui.View<Msg>, item: vault.Item, m: Session, p: Page) {
+    let g: u64 = 0
+    for group in content_groups(item.content) {
+        let filled = [e.clone() for e in group.entries if !e.value.is_empty()]
+        g += 1
+        if filled.is_empty() { continue }
+        titled_group(mut v, "group $g", group.title, p.s) { mut v =>
+            for i in 0..filled.len() {
+                if i > 0 { divider(mut v, "rule $i", p.s, 14.0) }
+                let e = filled[i].clone()
+                if e.slot == .Login(.Totp) { draw_code(mut v, item, m, p.s) }
+                else { draw_value(mut v, "field $i", .Slot(e.slot), e.label, e.value, e.look, m, p.s) }
+            }
+        }
+    }
+}
+
+@inline
+pub fn titled_group(mut v: ui.View<Msg>, key: str, title: str, s: Skin, body: (mut ui.View<Msg>) -> ()) {
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        if !title.is_empty() {
+            v.row("title", ui.Box { pad: ui.Insets { left: 4.0 } }) { mut v => words(mut v, "text", title, s.words(12.5, s.muted, ui.FACE_SEMIBOLD)) }
+        }
+        group_box(mut v, "group", s) { mut v => body(mut v) }
+    }
+}
+
+priv fn draw_value(mut v: ui.View<Msg>, key: str, part: Part, label: str, value: str, look: Look, m: Session, s: Skin) {
+    let revealed = m.revealed.contains(part)
+    let secret = look.is_secret()
+    let press = Press { radius: 0.0, gap: 6.0, pad: ui.Insets { left: 14.0, right: 10.0, top: 8.0, bottom: 9.0 }, hover: s.hover, min_h: s.pt(46.0) }
+    pressable(mut v, key, "Copy $label", press, .Browse(.Copy(part))) { mut v =>
+        v.col("text", ui.Box { gap: 2.0 }) { mut v =>
+            words(mut v, "label", label, s.words(11.5, s.muted))
+            if secret && !revealed { words(mut v, "hidden", if look == .LastFour { last_four(value) } else { HIDDEN }, s.words(14.0, s.text)) }
+            else if secret { draw_secret(mut v, value, s) }
+            else { words(mut v, "value", value, s.words(14.0, s.text, if look == .Code { ui.FACE_MONO } else { ui.FACE_REGULAR })) }
+        }
+        copy_hint(mut v, s)
+        if secret { reveal_button(mut v, "reveal", revealed, s, .Browse(.ToggleReveal(part))) }
+    }
+}
+
+priv fn copy_hint(mut v: ui.View<Msg>, s: Skin) {
+    let style = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true, ..s.words(12.0, s.accent, ui.FACE_MEDIUM) })
+    v.text("copy", "Copy", style)
+    v.decorative()
+}
+
+priv const COLOURED_LIMIT: u64 = 36
+
+@derive(Copy, Eq)
+enum Glyph { Letter, Digit, Symbol }
+
+priv fn glyph_of(c: u32) -> Glyph {
+    if c >= '0' && c <= '9' { return .Digit }
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 128 || c == ' ' { return .Letter }
+    .Symbol
+}
+
+pub fn draw_secret(mut v: ui.View<Msg>, value: str, s: Skin, size: f32 = 14.0) {
+    if value.len() > COLOURED_LIMIT || value.contains("\n") {
+        words(mut v, "value", value, s.words(size, s.text, ui.FACE_MONO))
+        return
+    }
+    v.row("value", ui.Box {}) { mut v =>
+        let from: u64 = 0
+        while from < value.len() {
+            let first = std.text.decode_char(value, from)
+            let kind = glyph_of(first.c)
+            let to = from + first.len
+            while to < value.len() && glyph_of(std.text.decode_char(value, to).c) == kind { to += std.text.decode_char(value, to).len }
+            let colour = match kind {
+                .Letter => s.text
+                .Digit => s.digit
+                .Symbol => s.symbol
+            }
+            words(mut v, "run $from", value[from..to], s.words(size, colour, ui.FACE_MONO))
+            from = to
+        }
+    }
+}
+
+priv fn draw_code(mut v: ui.View<Msg>, item: vault.Item, m: Session, s: Skin) {
+    let press = Press { radius: 0.0, gap: 10.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 8.0, bottom: 9.0 }, hover: s.hover, min_h: s.pt(58.0) }
+    pressable(mut v, "code", "Copy one-time code", press, .Browse(.CopyCode)) { mut v =>
+        v.decorative()
+        let current = m.code_for(item.id)
+        v.col("text", ui.Box { gap: 1.0 }) { mut v =>
+            words(mut v, "label", "one-time code", s.words(11.5, s.muted))
+            match current {
+                .Some(code) => {
+                    let colour = if code.seconds_left <= 5 { s.warn } else { s.text }
+                    v.row("digits", ui.Box { gap: 9.0 }) { mut v =>
+                        let half = (code.digits.len() + 1) / 2
+                        words(mut v, "first", code.digits[..half], s.words(23.0, colour, ui.FACE_TABULAR_MONO))
+                        words(mut v, "second", code.digits[half..], s.words(23.0, colour, ui.FACE_TABULAR_MONO))
+                    }
+                }
+                .None => words(mut v, "waiting", "No code yet", s.words(14.0, s.faint))
+            }
+        }
+        copy_hint(mut v, s)
+        if current is .Some(code) { draw_ring(mut v, code, s) }
+    }
+}
+
+priv fn draw_ring(mut v: ui.View<Msg>, code: OneTimeCode, s: Skin) {
+    let side = s.pt(30.0)
+    let low = code.seconds_left <= 5
+    let share = if code.period == 0 { 0.0 } else { code.seconds_left.to_f32() / code.period.to_f32() }
+    v.stack("ring", ui.Box { w: px(side), h: px(side) }) { mut v =>
+        v.canvas_static("arc", ui.Size { w: side, h: side }) { mut c =>
+            let centre = ui.canvas.Pt.new(side / 2.0, side / 2.0)
+            let radius = side / 2.0 - 2.0
+            let top: f32 = -1.5707964
+            c.arc(centre, radius, 0.0, 6.2831855, ui.canvas.StrokeStyle { width: 2.5, ink: s.border })
+            if share > 0.0 { c.arc(centre, radius, top, top + 6.2831855 * share, ui.canvas.StrokeStyle { width: 2.5, ink: if low { s.warn } else { s.accent } }) }
+        }
+        v.row("seconds", ui.Box { w: px(side), h: px(side), align: .Center, justify: .Center }) { mut v =>
+            words(mut v, "left", "${code.seconds_left}", s.words(11.0, if low { s.warn } else { s.muted }, ui.FACE_MEDIUM))
+        }
+    }
+}
+
+priv fn draw_sites(mut v: ui.View<Msg>, l: vault.Login, s: Skin) {
+    let sites = [site.uri.clone() for site in l.sites if !site.uri.is_empty()]
+    if sites.is_empty() { return }
+    group_box(mut v, "sites", s) { mut v =>
+        for i in 0..sites.len() {
+            if i > 0 { divider(mut v, "rule $i", s, 14.0) }
+            let opens = opens_in_browser(sites[i])
+            let press = Press { radius: 0.0, gap: 6.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 8.0, bottom: 9.0 }, hover: s.hover, min_h: s.pt(46.0) }
+            let msg: BrowseMsg = if opens { .OpenSite(sites[i].clone()) } else { .Copy(.Slot(.Site(i))) }
+            pressable(mut v, "site $i", if opens { "Open ${sites[i]}" } else { "Copy website" }, press, .Browse(msg.clone())) { mut v =>
+                v.decorative()
+                v.col("text", ui.Box { gap: 2.0 }) { mut v =>
+                    words(mut v, "label", "website", s.words(11.5, s.muted))
+                    words(mut v, "uri", short_site(sites[i]), s.words(14.0, if opens { s.accent } else { s.text }))
+                }
+                if opens { symbol(mut v, "open", "arrow.up.forward.square", s.pt(18.0), s.pt(13.0), s.faint) }
+            }
+        }
+    }
+}
+
+pub fn short_site(uri: str) -> str {
+    let shown = uri.replace("https://", "").replace("http://", "")
+    if shown.ends_with("/") { shown[..shown.len() - 1].clone() } else { shown }
+}
+
+priv fn draw_passkeys(mut v: ui.View<Msg>, l: vault.Login, p: Page) {
+    if l.passkeys.is_empty() { return }
+    let s = p.s
+    group_box(mut v, "passkeys", s) { mut v =>
+        for i in 0..l.passkeys.len() {
+            if i > 0 { divider(mut v, "rule $i", s, 14.0) }
+            let key = l.passkeys[i].clone()
+            v.row("passkey $i", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets { left: 14.0, right: 14.0, top: 8.0, bottom: 9.0 } }) { mut v =>
+                v.col("text", ui.Box { gap: 2.0 }) { mut v =>
+                    words(mut v, "label", "passkey", s.words(11.5, s.muted))
+                    words(mut v, "site", if key.user_name.is_empty() { key.rp_id.clone() } else { "${key.user_name} on ${key.rp_id}" }, s.words(14.0, s.text))
+                    if !key.created_at.is_empty() { words(mut v, "created", "Created ${readable_date(key.created_at, p.utc_offset_seconds)}", s.words(12.0, s.muted)) }
+                }
+                symbol(mut v, "icon", "person.badge.key.fill", s.pt(24.0), s.pt(17.0), s.accent)
+            }
+        }
+    }
+}
+
+priv fn draw_custom_fields(mut v: ui.View<Msg>, item: vault.Item, m: Session, s: Skin) {
+    if item.fields.is_empty() { return }
+    titled_group(mut v, "fields", "More fields", s) { mut v =>
+        for i in 0..item.fields.len() {
+            if i > 0 { divider(mut v, "rule $i", s, 14.0) }
+            let field = item.fields[i].clone()
+            let label = if field.name.is_empty() { "field" } else { field.name.clone() }
+            let look: Look = if field.value is .Hidden(_) { .Concealed } else { .Plain }
+            let text = field_text(field.value)
+            if text.is_empty() { draw_blank(mut v, "field $i", label, s) }
+            else { draw_value(mut v, "field $i", .Slot(.FieldText(i)), label, text, look, m, s) }
+        }
+    }
+}
+
+priv fn draw_blank(mut v: ui.View<Msg>, key: str, label: str, s: Skin) {
+    v.col(key, ui.Box { gap: 2.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 8.0, bottom: 9.0 } }) { mut v =>
+        words(mut v, "label", label, s.words(11.5, s.muted))
+        words(mut v, "value", "Empty", s.words(14.0, s.faint))
+    }
+}
+
+priv fn draw_history(mut v: ui.View<Msg>, item: vault.Item, m: Session, p: Page) {
+    let count = item.password_history.len()
+    if count == 0 { return }
+    let s = p.s
+    group_box(mut v, "history", s) { mut v =>
+        let press = Press { radius: 0.0, gap: 8.0, h: px(s.pt(40.0)), pad: pad(14.0, 0.0), hover: s.hover }
+        pressable(mut v, "toggle", if m.history_open { "Hide password history" } else { "Show password history" }, press, .Browse(.ToggleHistory)) { mut v =>
+            v.decorative()
+            line(mut v, "title", "Password history", s.pt(18.0), s.words(13.0, s.text))
+            words(mut v, "count", "$count", s.words(12.0, s.faint))
+            symbol(mut v, "arrow", if m.history_open { "chevron.up" } else { "chevron.down" }, s.pt(16.0), s.pt(11.0), s.muted)
+        }
+        if m.history_open {
+            for i in 0..count {
+                divider(mut v, "rule $i", s, 14.0)
+                let past = item.password_history[i].clone()
+                let label = if past.last_used_at.is_empty() { "earlier password" } else { "used until ${readable_date(past.last_used_at, p.utc_offset_seconds)}" }
+                draw_value(mut v, "past $i", .PastPassword(i), label, past.password, .Concealed, m, s)
+            }
+        }
+    }
+}
+
+priv fn draw_dates(mut v: ui.View<Msg>, item: vault.Item, p: Page) {
+    let s = p.s
+    v.col("dates", ui.Box { gap: 2.0, pad: ui.Insets { left: 4.0, top: 2.0 } }) { mut v =>
+        draw_date(mut v, "edited", "Last edited", item.revised_at, p)
+        draw_date(mut v, "created", "Created", item.created_at, p)
+        if item.content is .Login(l) && l.password_revised_at is .Some(at) { draw_date(mut v, "password", "Password changed", at, p) }
+        if item.archived_at is .Some(at) { draw_date(mut v, "archived", "Archived", at, p) }
+        if item.deleted_at is .Some(at) { draw_date(mut v, "deleted", "Moved to trash", at, p) }
+        if item.reprompt { words(mut v, "reprompt", "Asks for your master password", s.words(12.0, s.faint)) }
+    }
+}
+
+priv fn draw_date(mut v: ui.View<Msg>, key: str, label: str, at: str, p: Page) {
+    if at.is_empty() { return }
+    words(mut v, key, "$label ${readable_date(at, p.utc_offset_seconds)}", p.s.words(12.0, p.s.faint))
+}

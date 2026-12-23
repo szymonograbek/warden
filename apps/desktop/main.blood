@@ -1,0 +1,46 @@
+namespace desktop
+
+@derive(Copy, Eq)
+enum Window { Main }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } { if std.os.args().contains("--shots") { render_all() } else { run() } }
+}
+
+priv fn seconds_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+pub fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Random } {
+    let args = std.os.args()
+    let dark = args.contains("--dark")
+    let theme: ui.tokens.Theme = if dark { .Dark } else { .Light }
+    let offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { std.sys.IoError { .. } => 0 }
+    let environment = screens.Environment { theme, biometrics: .TouchId, utc_offset_seconds: offset }
+    let sample = if args.contains("--many") { many_items(2000) } else { items() }
+    let demo = Demo.start(environment, move sample, seconds_now())
+    let runner = ui.app.Runner.open<Window, screens.Msg>()
+    defer runner.close()
+    let spec = ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.app.Size { w: 1120.0, h: 720.0 }, min: .Some(ui.app.Size { w: 360.0, h: 480.0 }) }
+        theme, screen_share_private: true, capacity: 4096
+    }
+    while runner.next(
+        mut demo,
+        { _, mut sh =>
+            sh.window_with(.Main, "Warden", spec)
+            sh.every("tick", std.time.seconds(1), .Host(.Clock(0)))
+        },
+        { _, d, mut v => screens.draw(d.model, mut v) },
+        { mut d, move msg, mut cmds =>
+            if msg is .Host(.Clock(_)) { d.tick(seconds_now()) } else { d.send(move msg) }
+            if std.mem.take(mut d.focus) is .Some(target) { cmds.focus(target.id()) }
+        },
+    ) {
+        let copied = std.mem.take(mut demo.copied)
+        let wanted = std.mem.take(mut demo.wants_paste)
+        let _ = runner.with_window(.Main) { mut w =>
+            if copied is .Some(text) { let _ = w.clipboard_write(text) }
+            if wanted is .Some(slot) && w.clipboard_read() is .Some(text) { demo.send(.Host(.Pasted { slot, text })) }
+        }
+    }
+    0
+}

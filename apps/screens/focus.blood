@@ -1,0 +1,18 @@
+namespace screens
+
+priv fn id_of(path: Vec<str>) -> ui.Id {
+    let id = ui.Id.root()
+    for name in path { id = id.child(name) }
+    id
+}
+
+pub fn FocusTarget.id(target: FocusTarget) -> ui.Id {
+    match target {
+        .Server => id_of(["root", "gate", "form", "server", "input"])
+        .Password => id_of(["root", "gate", "form", "password", "input"])
+        .TwoFactorCode => id_of(["root", "gate", "form", "code", "input"])
+        .Search => id_of(["root", "body", "list", "bar", "search", "input"])
+        .ItemName => id_of(["root", "body", "detail", "form", "page", "top", "name", "input"])
+        .ProofPassword => id_of(["root", "proof", "center", "panel", "password", "input"])
+    }
+}

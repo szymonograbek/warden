@@ -1,0 +1,210 @@
+namespace screens
+
+pub struct Model {
+    pub environment: Environment
+    pub now: i64 = 0
+    pub stage: Stage = .Starting
+}
+
+@derive(Copy)
+pub struct Environment {
+    pub theme: ui.tokens.Theme = .Light
+    pub input: InputStyle = .Pointer
+    pub biometrics: Biometrics = .Unavailable
+    pub insets: ui.Insets = ui.Insets {}
+    pub utc_offset_seconds: i64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum InputStyle { Pointer, Touch }
+
+@derive(Copy, Eq)
+pub enum Biometrics { Unavailable, TouchId, FaceId }
+
+pub enum Stage {
+    Starting
+    SignIn(SignIn)
+    Locked(Locked)
+    Open(Session)
+}
+
+@derive(Eq)
+pub struct Account {
+    pub server: str
+    pub email: str
+}
+
+@derive(Eq)
+pub enum Progress {
+    Idle
+    Working
+    Refused(str)
+}
+
+@derive(Copy, Eq)
+pub enum SignInStep { Credentials, TwoFactor }
+
+pub struct SignIn {
+    pub server: str = ""
+    pub email: str = ""
+    pub password: SecretField = SecretField {}
+    pub code: str = ""
+    pub step: SignInStep = .Credentials
+    pub progress: Progress = .Idle
+    pub previous: Option<Account> = .None
+}
+
+pub struct Locked {
+    pub account: Account
+    pub password: SecretField = SecretField {}
+    pub progress: Progress = .Idle
+}
+
+pub struct Session {
+    pub account: Account
+    pub catalog: Catalog
+    pub folders: Vec<vault.Folder>
+    pub sync: Sync
+    pub codes: Vec<OneTimeCode> = []
+    pub agents: AgentAccess = AgentAccess {}
+    pub place: Place = .All
+    pub query: str = ""
+    pub selected: Option<str> = .None
+    pub pane: Pane = .List
+    pub list_offset: f32 = 0.0
+    pub revealed: Vec<Part> = []
+    pub history_open: bool = false
+    pub proven_item: Option<str> = .None
+    pub editor: Option<Editor> = .None
+    pub overlay: Overlay = .None
+    pub toast: Option<Toast> = .None
+}
+
+@derive(Eq)
+pub enum Place {
+    All
+    Favorites
+    Type(Kind)
+    Folder(str)
+    Archive
+    Trash
+    Agents
+}
+
+@derive(Copy, Eq)
+pub enum Pane { Sidebar, List, Detail }
+
+@derive(Eq)
+pub struct Sync {
+    pub last_at: Option<i64> = .None
+    pub phase: SyncPhase = .Idle
+}
+
+@derive(Eq)
+pub enum SyncPhase {
+    Idle
+    Working
+    Offline
+    Failed(str)
+}
+
+@derive(Eq)
+pub struct OneTimeCode {
+    pub item_id: str
+    pub digits: str
+    pub seconds_left: u32
+    pub period: u32
+}
+
+@derive(Copy, Eq, Hash)
+pub enum Part {
+    Slot(Slot)
+    PastPassword(u64)
+}
+
+@derive(Eq)
+pub struct Toast {
+    pub text: str
+    pub detail: str = ""
+    pub tone: ToastTone = .Done
+    pub until: i64
+}
+
+@derive(Copy, Eq)
+pub enum ToastTone { Done, Problem }
+
+pub enum Overlay {
+    None
+    NewItem
+    Discard(Leave)
+    Delete { item_id: str, name: str }
+    Proof(ProofPrompt)
+}
+
+@derive(Eq)
+pub enum Leave {
+    Close
+    Show(Place)
+    Select(str)
+    Back
+    Search
+    PickType
+    Create(Kind)
+    Lock
+}
+
+pub struct ProofPrompt {
+    pub purpose: Purpose
+    pub password: SecretField = SecretField {}
+    pub progress: Progress = .Idle
+}
+
+@derive(Eq)
+pub enum Purpose {
+    Reveal { item_id: str, then: Guarded }
+    Approve { request_id: str, agent: str }
+}
+
+@derive(Copy, Eq)
+pub enum Guarded {
+    Reveal(Part)
+    Copy(Part)
+    Edit
+}
+
+pub struct AgentAccess {
+    pub requests: Vec<AgentRequest> = []
+    pub leases: Vec<Lease> = []
+    pub activity: Vec<Activity> = []
+}
+
+@derive(Eq)
+pub struct AgentRequest {
+    pub id: str
+    pub agent: str
+    pub items: Vec<str>
+    pub reason: str
+    pub seconds: i64
+    pub reads_values: bool
+    pub asked_at: i64
+}
+
+@derive(Eq)
+pub struct Lease {
+    pub id: str
+    pub agent: str
+    pub items: Vec<str>
+    pub reads_values: bool
+    pub expires_at: i64
+}
+
+@derive(Eq)
+pub struct Activity {
+    pub at: i64
+    pub agent: str
+    pub event: AgentEvent
+    pub items: Vec<str>
+}
+
+@derive(Copy, Eq)
+pub enum AgentEvent { Asked, Approved, Denied, Used, Refused, Revoked, Expired }

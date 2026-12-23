@@ -1,0 +1,128 @@
+namespace screens
+
+pub const LENGTH_MIN: u64 = 8
+pub const LENGTH_MAX: u64 = 64
+pub const WORDS_MIN: u64 = 3
+pub const WORDS_MAX: u64 = 10
+priv const WORD_BITS: f64 = 12.9
+
+@derive(Copy, Eq)
+pub enum GeneratorMode { Characters, Words }
+
+@derive(Copy, Eq)
+pub enum GeneratorOption { Uppercase, Digits, Symbols, CapitalWords, WordDigit }
+
+@derive(Copy, Eq)
+pub enum Recipe {
+    Characters { length: u64, uppercase: bool, digits: bool, symbols: bool }
+    Words { count: u64, capitals: bool, digit: bool }
+}
+
+pub struct Generator {
+    pub mode: GeneratorMode = .Characters
+    pub length: u64 = 20
+    pub uppercase: bool = true
+    pub digits: bool = true
+    pub symbols: bool = true
+    pub word_count: u64 = 4
+    pub capital_words: bool = true
+    pub word_digit: bool = false
+    pub value: str = ""
+}
+
+pub fn Generator.recipe(g: Generator) -> Recipe {
+    match g.mode {
+        .Characters => .Characters { length: g.length, uppercase: g.uppercase, digits: g.digits, symbols: g.symbols }
+        .Words => .Words { count: g.word_count, capitals: g.capital_words, digit: g.word_digit }
+    }
+}
+
+pub fn Generator.is_on(g: Generator, option: GeneratorOption) -> bool {
+    match option {
+        .Uppercase => g.uppercase
+        .Digits => g.digits
+        .Symbols => g.symbols
+        .CapitalWords => g.capital_words
+        .WordDigit => g.word_digit
+    }
+}
+
+pub fn Generator.toggle(mut g: Generator, option: GeneratorOption) {
+    match option {
+        .Uppercase => g.uppercase = !g.uppercase
+        .Digits => g.digits = !g.digits
+        .Symbols => g.symbols = !g.symbols
+        .CapitalWords => g.capital_words = !g.capital_words
+        .WordDigit => g.word_digit = !g.word_digit
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Strength { Weak, Fair, Good, Excellent }
+
+pub fn Strength.label(s: Strength) -> str {
+    match s {
+        .Weak => "Weak"
+        .Fair => "Fair"
+        .Good => "Good"
+        .Excellent => "Excellent"
+    }
+}
+
+pub fn Strength.level(s: Strength) -> u64 {
+    match s {
+        .Weak => 1
+        .Fair => 2
+        .Good => 3
+        .Excellent => 4
+    }
+}
+
+priv fn strength_of_bits(bits: f64) -> Strength {
+    if bits < 40.0 { return .Weak }
+    if bits < 60.0 { return .Fair }
+    if bits < 80.0 { return .Good }
+    .Excellent
+}
+
+pub fn Recipe.strength(recipe: Recipe) -> Strength {
+    match recipe {
+        .Characters { length, uppercase, digits, symbols } => {
+            let pool: u64 = 26 + (if uppercase { 26 } else { 0 }) + (if digits { 10 } else { 0 }) + (if symbols { 20 } else { 0 })
+            strength_of_bits(length.to_f64() * std.f64.log2(pool.to_f64()))
+        }
+        .Words { count, digit, .. } => strength_of_bits(count.to_f64() * WORD_BITS + (if digit { 3.3 } else { 0.0 }))
+    }
+}
+
+priv const COMMON: [str; 12] = [
+    "password", "qwerty", "letmein", "welcome", "admin", "iloveyou",
+    "monkey", "dragon", "haslo", "football", "abc123", "123456",
+]
+
+pub fn password_strength(password: str) -> Strength {
+    if password.is_empty() { return .Weak }
+    let lower = std.text.lower(password)
+    let has_lower = false
+    let has_upper = false
+    let has_digit = false
+    let has_other = false
+    let counted: f64 = 0.0
+    let previous: u32 = 0
+    for scalar in password.chars() {
+        let c: u32 = scalar
+        if c >= 'a' && c <= 'z' { has_lower = true }
+        else if c >= 'A' && c <= 'Z' { has_upper = true }
+        else if c >= '0' && c <= '9' { has_digit = true }
+        else { has_other = true }
+        let follows = c == previous || c == previous + 1
+        counted += if follows { 0.3 } else { 1.0 }
+        previous = c
+    }
+    for word in COMMON {
+        if lower.contains(word) { counted = counted - word.len().to_f64() + 1.0 }
+    }
+    let pool: u64 = (if has_lower { 26 } else { 0 }) + (if has_upper { 26 } else { 0 })
+        + (if has_digit { 10 } else { 0 }) + (if has_other { 32 } else { 0 })
+    strength_of_bits(counted * std.f64.log2(pool.to_f64()))
+}

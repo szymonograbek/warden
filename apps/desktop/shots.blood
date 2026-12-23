@@ -1,0 +1,175 @@
+namespace desktop
+
+struct Shot {
+    name: str
+    w: f32 = 1120.0
+    h: f32 = 720.0
+    input: screens.InputStyle = .Pointer
+    locked: bool = false
+    items: Vec<vault.Item> = items()
+    msgs: Vec<screens.Msg> = []
+    unanswered: Vec<screens.Msg> = []
+    hover: Option<ui.Size> = .None
+}
+
+priv fn typed(text: str) -> ui.FieldChange { ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } }
+
+priv fn opened(id: str) -> Vec<screens.Msg> { [.Browse(.Open(id.clone()))] }
+
+priv fn editing(id: str) -> Vec<screens.Msg> { [.Browse(.Open(id.clone())), .Browse(.Edit)] }
+
+priv const PHONE_W: f32 = 393.0
+priv const PHONE_H: f32 = 852.0
+
+priv fn gate_shots() -> Vec<Shot> {
+    let credentials: Vec<screens.Msg> = [
+        .Host(.NeedsSignIn), .Gate(.Server("vault.fernhill.example")), .Gate(.Email("nora@fernhill.example")), .Gate(.Password(typed("wrong password")))
+    ]
+    let refused = credentials.clone()
+    refused.push(.Gate(.Submit))
+    let two = credentials.clone()
+    two.push(.Host(.NeedsTwoFactor))
+    two.push(.Gate(.Code("482 913")))
+    [
+        Shot { name: "01-first-run", locked: true, w: 900.0, h: 640.0, msgs: [.Host(.NeedsSignIn)] }
+        Shot { name: "02-sign-in-refused", locked: true, w: 900.0, h: 640.0, msgs: move refused }
+        Shot { name: "03-two-factor", locked: true, w: 900.0, h: 640.0, msgs: move two }
+        Shot { name: "04-locked", locked: true, w: 900.0, h: 640.0 }
+    ]
+}
+
+priv fn browse_shots() -> Vec<Shot> {
+    let revealed = opened("larch")
+    revealed.push(.Browse(.ToggleReveal(.Slot(.Login(.Password)))))
+    let copied = opened("larch")
+    copied.push(.Browse(.CopyMain))
+    let proof = opened("harbour")
+    proof.push(.Browse(.ToggleReveal(.Slot(.Login(.Password)))))
+    [
+        Shot { name: "10-login", msgs: move revealed, hover: .Some(ui.Size { w: 760.0, h: 190.0 }) }
+        Shot { name: "11-login-tall", h: 1500.0, msgs: [.Browse(.Open("larch")), .Browse(.ToggleHistory), .Browse(.ToggleReveal(.PastPassword(0)))] }
+        Shot { name: "12-copied", msgs: move copied }
+        Shot { name: "13-nothing-chosen" }
+        Shot { name: "14-search", msgs: [.Browse(.Search("zab"))] }
+        Shot { name: "15-no-results", msgs: [.Browse(.Search("quartz"))] }
+        Shot { name: "16-note", msgs: opened("boiler") }
+        Shot { name: "17-card", msgs: opened("visa") }
+        Shot { name: "18-identity", h: 1000.0, msgs: opened("nora") }
+        Shot { name: "19-ssh-key", msgs: opened("deploy") }
+        Shot { name: "20-bank-account", h: 900.0, msgs: opened("savings") }
+        Shot { name: "21-passport", h: 960.0, msgs: opened("passport") }
+        Shot { name: "22-driver-license", h: 900.0, msgs: opened("driving") }
+        Shot { name: "23-many-fields", msgs: opened("harbour") }
+        Shot { name: "24-ask-password", msgs: move proof }
+        Shot { name: "25-long-title", msgs: opened("wordy") }
+        Shot { name: "26-archive", msgs: [.Browse(.Show(.Archive)), .Browse(.Open("gym"))] }
+        Shot { name: "27-trash", msgs: [.Browse(.Show(.Trash)), .Browse(.Open("old-forum"))] }
+        Shot { name: "28-delete", msgs: [.Browse(.Show(.Trash)), .Browse(.Open("old-forum")), .Browse(.AskDelete)] }
+        Shot { name: "29-empty-vault", items: [] }
+        Shot { name: "30-syncing", unanswered: [.Browse(.Sync)] }
+        Shot { name: "31-offline", msgs: [.Host(.SyncFailed(.Offline))] }
+        Shot { name: "32-sync-failed", msgs: [.Host(.SyncFailed(.Failed("The server answered with error 502.")))] }
+        Shot { name: "33-two-thousand", items: many_items(2000), msgs: [.Browse(.ScrollList { by: 40000.0, list_height: 600.0 })] }
+        Shot { name: "34-new-item", msgs: [.Browse(.PickType)] }
+    ]
+}
+
+priv fn edit_shots() -> Vec<Shot> {
+    let generating = editing("larch")
+    generating.push(.Edit(.ToggleGenerator))
+    let words = generating.clone()
+    words.push(.Edit(.Generator(.UseMode(.Words))))
+    let leaving = editing("larch")
+    leaving.push(.Edit(.Type { slot: .Name, text: "Larch Mail for work" }))
+    leaving.push(.Browse(.Open("atlas")))
+    let menus = editing("larch")
+    menus.push(.Edit(.ToggleMenu(.Folder)))
+    [
+        Shot { name: "40-edit-login", msgs: editing("larch") }
+        Shot { name: "41-edit-login-tall", h: 1700.0, msgs: move menus }
+        Shot { name: "42-generator", h: 960.0, msgs: move generating }
+        Shot { name: "43-generator-words", h: 960.0, msgs: move words }
+        Shot { name: "44-discard", msgs: move leaving }
+        Shot { name: "45-new-login", msgs: [.Browse(.Create(.Login)), .Edit(.Save)] }
+        Shot { name: "46-edit-note", msgs: editing("boiler") }
+        Shot { name: "47-edit-ssh-key", msgs: editing("deploy") }
+        Shot { name: "48-edit-identity", h: 1500.0, msgs: editing("nora") }
+        Shot { name: "49-edit-card", h: 900.0, msgs: editing("visa") }
+    ]
+}
+
+priv fn agent_shots() -> Vec<Shot> {
+    [
+        Shot { name: "60-agents", h: 1060.0, msgs: [.Browse(.Show(.Agents))] }
+        Shot { name: "61-approve", msgs: [.Browse(.Show(.Agents)), .Agents(.Approve("r1")), .Proof(.Password(typed("wrong"))), .Proof(.Submit)] }
+    ]
+}
+
+priv fn small_shots() -> Vec<Shot> {
+    [
+        Shot { name: "70-phone-list", w: PHONE_W, h: PHONE_H, input: .Touch }
+        Shot { name: "71-phone-login", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: opened("larch") }
+        Shot { name: "72-phone-sidebar", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: [.Browse(.ShowSidebar)] }
+        Shot { name: "73-phone-edit", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: editing("larch") }
+        Shot { name: "74-phone-agents", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: [.Browse(.Show(.Agents))] }
+        Shot { name: "75-phone-locked", w: PHONE_W, h: PHONE_H, input: .Touch, locked: true }
+        Shot { name: "80-popup-list", w: 380.0, h: 600.0 }
+        Shot { name: "81-popup-login", w: 380.0, h: 600.0, msgs: opened("larch") }
+        Shot { name: "82-popup-new", w: 380.0, h: 600.0, msgs: [.Browse(.PickType)] }
+        Shot { name: "83-popup-generator", w: 380.0, h: 600.0, msgs: [.Browse(.Create(.Login)), .Edit(.ToggleGenerator)] }
+        Shot { name: "90-medium", w: 760.0, h: 640.0, msgs: opened("larch") }
+        Shot { name: "91-wide", w: 1800.0, h: 900.0, msgs: opened("larch") }
+    ]
+}
+
+fn render_all() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+    let args = std.os.args()
+    let out = if args.len() > 1 { args[1].clone() } else { "out/shots" }
+    let only = if args.len() > 2 { args[2].clone() } else { "" }
+    std.sys.Fs.make_dir_all(out) catch { std.sys.IoError { .. } => return 2 }
+    let failed: u8 = 0
+    for shots in [gate_shots(), browse_shots(), edit_shots(), agent_shots(), small_shots()] {
+        for shot in shots {
+            if !shot.name.contains(only) { continue }
+            for theme in [ui.tokens.Theme.Light, .Dark] {
+                if !render_shot(shot, theme, out) { failed = 1 }
+            }
+        }
+    }
+    failed
+}
+
+priv fn render_shot(shot: Shot, theme: ui.tokens.Theme, out: str) -> bool needs { ui.WindowHost, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+    let phone = shot.input == .Touch
+    let insets = if phone { ui.Insets { top: 54.0, bottom: 24.0 } } else { ui.Insets {} }
+    let biometrics: screens.Biometrics = if phone { .FaceId } else { .TouchId }
+    let demo = Demo.start(screens.Environment { theme, input: shot.input, biometrics, insets }, shot.items.clone(), SAMPLE_NOW)
+    if !shot.locked {
+        demo.send(.Gate(.Password(typed(DEMO_PASSWORD))))
+        demo.send(.Gate(.Submit))
+    }
+    for msg in shot.msgs { demo.send(msg.clone()) }
+    for msg in shot.unanswered { let _ = screens.update(mut demo.model, msg.clone()) }
+    let scene = ui.Scene.open<screens.Msg>(4096, shot.w, shot.h)
+    scene.prefer(.Instant)
+    let window = ui.Window.open(shot.w, shot.h, "Warden", theme, .Headless { scale: .Retina2x })
+    defer window.close()
+    if !window.is_open() { return false }
+    let slowest: u64 = 0
+    for turn in 0..4 {
+        if turn == 1 && shot.hover is .Some(at) { move_pointer(mut scene, at.w, at.h, demo) }
+        scene.invalidate()
+        let from = std.sys.Clock.now()
+        let kind = scene.step_host_with(demo.model, mut window, screens.draw)
+        if turn > 1 { slowest = std.num.max(slowest, std.sys.Clock.now() - from) }
+        let _ = window.present_offscreen(mut scene, kind, false)
+    }
+    let mode = if theme is .Dark { "dark" } else { "light" }
+    std.sys.Stdio.eprintln("${shot.name} $mode ${slowest / 1000} us")
+    window.screenshot("$out/${shot.name}-$mode.png")
+}
+
+priv fn move_pointer(mut scene: ui.Scene<screens.Msg>, x: f32, y: f32, demo: Demo) {
+    let model = demo.model.clone()
+    scene.input_with(mut model, .Move { x, y }, screens.draw, { mut _m, move _msg, move sink => sink })
+}

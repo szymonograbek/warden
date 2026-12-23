@@ -1,0 +1,209 @@
+namespace screens
+
+pub fn pad(x: f32, y: f32) -> ui.Insets { ui.Insets.xy(x, y) }
+
+pub fn px(pt: f32) -> ui.Sizing { ui.Sizing.Fixed { pt } }
+
+pub fn words(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
+    v.text(key, text, v.style(style))
+}
+
+pub fn line(mut v: ui.View<Msg>, key: str, text: str, height: f32, style: ui.Style) {
+    v.text_box(key, text, .Fill, px(height), v.style(style))
+}
+
+pub fn symbol(mut v: ui.View<Msg>, key: str, name: str, box_pt: f32, size: f32, colour: ui.Color) {
+    v.system_symbol(key, name, box_pt, size, ui.FACE_MEDIUM, .Color { color: colour })
+}
+
+pub struct Press {
+    pub w: ui.Sizing = .Fill
+    pub h: ui.Sizing = .Hug
+    pub min_h: f32 = 0.0
+    pub radius: f32 = 6.0
+    pub fill: ui.Color = ui.Color.clear()
+    pub hover: ui.Color = ui.Color.clear()
+    pub pad: ui.Insets = ui.Insets {}
+    pub gap: f32 = 0.0
+    pub justify: ui.Justify = .Start
+}
+
+@inline
+pub fn pressable(mut v: ui.View<Msg>, key: str, label: str, p: Press, move msg: Msg, body: (mut ui.View<Msg>) -> ()) {
+    let style = v.style(ui.Style { radius: p.radius, bg: .Some(p.fill), hover_bg: .Some(p.hover), pressed_bg: .Some(p.hover) })
+    v.row(key, ui.Box { w: p.w, h: p.h, min_h: p.min_h, gap: p.gap, align: .Center, justify: p.justify, pad: p.pad, style }) { mut v =>
+        v.on_click(move msg)
+        v.describe(0, label)
+        body(mut v)
+    }
+}
+
+pub fn icon_button(mut v: ui.View<Msg>, key: str, label: str, name: str, s: Skin, colour: ui.Color, move msg: Msg) {
+    let side = s.icon_button()
+    pressable(mut v, key, label, Press { w: px(side), h: px(side), hover: s.hover, justify: .Center }, move msg) { mut v =>
+        symbol(mut v, "icon", name, 18.0, s.pt(14.0), colour)
+    }
+}
+
+@derive(Copy, Eq)
+pub enum ButtonTone { Primary, Plain, Danger, Quiet, QuietDanger, Link, DangerLink }
+
+priv fn Skin.link_style(s: Skin, colour: ui.Color, style: ui.Style) -> ui.Style {
+    let clear: Option<ui.Color> = .Some(ui.Color.clear())
+    ui.Style { bg: clear, hover_bg: clear, pressed_bg: clear, color: .Some(colour), hover_color: .Some(s.text), pressed_color: .Some(s.text), pad: ui.Insets { top: style.pad.top, bottom: style.pad.bottom }, ..style }
+}
+
+fn middle(height: f32, size: f32) -> f32 { (height - size * 1.2) / 2.0 }
+
+pub fn button(mut v: ui.View<Msg>, key: str, label: str, tone: ButtonTone, s: Skin, move msg: Msg, w: ui.Sizing = .Hug) {
+    let style = ui.Style { radius: 7.0, pad: pad(12.0, middle(s.control_height(), s.pt(13.0))), font: ui.Font.sized(s.pt(13.0), ui.FACE_MEDIUM), text_align: .Some(.Center) }
+    let painted = match tone {
+        .Primary => ui.Style { bg: .Some(s.accent_fill), hover_bg: .Some(s.accent_hover), pressed_bg: .Some(s.accent_hover), color: .Some(s.on_accent), ..style }
+        .Danger => ui.Style { bg: .Some(s.danger_fill), hover_bg: .Some(s.danger_fill.with_alpha(0.88)), pressed_bg: .Some(s.danger_fill.with_alpha(0.88)), color: .Some(s.on_accent), ..style }
+        .Plain => ui.Style { bg: .Some(s.group), hover_bg: .Some(s.hover), pressed_bg: .Some(s.hover), border_w: 1.0, border: .Some(s.border), color: .Some(s.text), ..style }
+        .Quiet => ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(s.accent_wash), pressed_bg: .Some(s.accent_wash), color: .Some(s.accent), ..style }
+        .QuietDanger => ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(s.danger_wash), pressed_bg: .Some(s.danger_wash), color: .Some(s.danger), ..style }
+        .Link => s.link_style(s.accent, style)
+        .DangerLink => s.link_style(s.danger, style)
+    }
+    v.button_box(key, label, w, px(s.control_height()), v.style(painted), move msg)
+}
+
+pub fn divider(mut v: ui.View<Msg>, key: str, s: Skin, inset: f32 = 0.0) {
+    v.row(key, ui.Box { h: px(1.0), pad: ui.Insets { left: inset } }) { mut v =>
+        v.rect("line", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(s.border) }) })
+    }
+}
+
+@inline
+pub fn group_box(mut v: ui.View<Msg>, key: str, s: Skin, body: (mut ui.View<Msg>) -> ()) {
+    v.col(key, ui.Box { style: v.style(ui.Style { bg: .Some(s.group), border_w: 1.0, border: .Some(s.border), radius: 10.0, clip_children: true }) }) { mut v => body(mut v) }
+}
+
+@inline
+pub fn well(mut v: ui.View<Msg>, key: str, s: Skin, height: f32, body: (mut ui.View<Msg>) -> ()) {
+    let field = v.scope_id().child(key).child("input")
+    let style = v.style(ui.Style { bg: .Some(s.well), border_w: 1.0, border: .Some(s.border), radius: 7.0, focus_for: field })
+    v.row(key, ui.Box { h: px(height), align: .Center, gap: 4.0, pad: pad(8.0, 0.0), style }) { mut v => body(mut v) }
+}
+
+@derive(Copy, Eq)
+pub enum Blank { Filled, Prompt, Silent }
+
+pub fn Blank.of(empty: bool, blank: Blank = .Prompt) -> Blank { if empty { blank } else { .Filled } }
+
+priv fn Blank.ink(b: Blank, s: Skin) -> ui.Color {
+    match b {
+        .Filled => s.text
+        .Prompt => s.faint
+        .Silent => ui.Color.clear()
+    }
+}
+
+pub fn input_spec(mut v: ui.View<Msg>, s: Skin, blank: Blank, height: f32, face: u8 = ui.FACE_REGULAR, size: f32 = 13.0) -> ui.FieldSpec {
+    let style = v.style(ui.Style {
+        pad: pad(0.0, middle(height, s.pt(size))), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear())
+        color: .Some(blank.ink(s)), caret_ink: .Some(s.accent), font: ui.Font.sized(s.pt(size), face)
+    })
+    ui.FieldSpec { h: px(height), style }
+}
+
+pub fn tile(mut v: ui.View<Msg>, key: str, item: vault.Item, side: f32) {
+    let kind = kind_of(item.content)
+    let title = title_of(item)
+    let colour = if kind == .Login { tile_colour(fold(title)) } else { kind.colour() }
+    let style = v.style(ui.Style { bg: .Some(colour), radius: side * 0.24, squircle: true })
+    v.row(key, ui.Box { w: px(side), h: px(side), align: .Center, justify: .Center, style }) { mut v =>
+        v.decorative()
+        if kind == .Login {
+            let face = v.style(ui.Style { font: ui.Font.sized(side * 0.38, ui.FACE_SEMIBOLD), color: .Some(rgb(0xFFFFFF)), text_align: .Some(.Center) })
+            v.text_box("initials", initials(title), .Fill, .Hug, face)
+        } else {
+            symbol(mut v, "icon", kind.icon(), side * 0.62, side * 0.44, rgb(0xFFFFFF))
+        }
+    }
+}
+
+pub fn initials(title: str) -> str {
+    let first = std.text.next_grapheme(title, 0)
+    let start = std.text.upper(title[..first])
+    let words = [w.clone() for w in title.split(" ") if !w.is_empty()]
+    if words.len() > 1 && first < title.len() {
+        let second = words[1].clone()
+        if starts_with_letter(fold(second)) { return "$start${std.text.upper(second[..std.text.next_grapheme(second, 0)])}" }
+    }
+    if first >= title.len() { return start }
+    let next = std.text.next_grapheme(title, first)
+    if title[first..next] == " " { return start }
+    "$start${title[first..next]}"
+}
+
+pub fn Kind.icon(kind: Kind) -> str {
+    match kind {
+        .Login => "key.fill"
+        .Note => "note.text"
+        .Card => "creditcard.fill"
+        .Identity => "person.fill"
+        .SshKey => "terminal.fill"
+        .BankAccount => "building.columns.fill"
+        .Passport => "globe.europe.africa.fill"
+        .DriversLicense => "car.fill"
+    }
+}
+
+pub fn Kind.colour(kind: Kind) -> ui.Color {
+    match kind {
+        .Login => rgb(0x2C7A6E)
+        .Note => rgb(0xA87614)
+        .Card => rgb(0x3E63A8)
+        .Identity => rgb(0x7A5195)
+        .SshKey => rgb(0x3C4745)
+        .BankAccount => rgb(0x4C7A3A)
+        .Passport => rgb(0x8C3F4D)
+        .DriversLicense => rgb(0x33718C)
+    }
+}
+
+pub fn problem_line(mut v: ui.View<Msg>, key: str, progress: Progress, s: Skin) {
+    if progress is .Refused(reason) {
+        v.row(key, ui.Box { gap: 6.0, align: .Start }) { mut v =>
+            symbol(mut v, "icon", "exclamationmark.circle.fill", s.pt(16.0), s.pt(12.0), s.danger)
+            words(mut v, "text", reason, s.words(12.5, s.danger))
+        }
+    }
+}
+
+@inline
+pub fn secret_well(mut v: ui.View<Msg>, key: str, label: str, field: SecretField, s: Skin, move submit: Msg, move toggle: Msg, send: (move ui.FieldChange) -> Msg, blank: Blank = .Prompt) {
+    well(mut v, key, s, s.control_height() + 6.0) { mut v =>
+        let face = if field.revealed && !field.is_empty() { ui.FACE_MONO } else { ui.FACE_REGULAR }
+        v.text_field("input", label, field.input, input_spec(mut v, s, Blank.of(field.is_empty(), blank), s.control_height(), face), { move c => send(move c) })
+        v.on_key(.Enter, ui.Mods {}, submit.clone())
+        reveal_button(mut v, "reveal", field.revealed, s, toggle.clone())
+    }
+}
+
+pub fn reveal_button(mut v: ui.View<Msg>, key: str, revealed: bool, s: Skin, move msg: Msg) {
+    icon_button(mut v, key, if revealed { "Hide" } else { "Show" }, if revealed { "eye.slash" } else { "eye" }, s, s.muted, move msg)
+}
+
+@inline
+pub fn dialog(mut v: ui.View<Msg>, key: str, label: str, s: Skin, width: f32, body: (mut ui.View<Msg>) -> ()) {
+    let scrim = v.style(ui.Style { overlay: true, bg: .Some(s.scrim) })
+    v.stack(key, ui.Box { h: .Fill, style: scrim }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Browse(.CloseOverlay))
+        v.button_box("away", "Close", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()) }), .Browse(.CloseOverlay))
+        v.decorative()
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: pad(16.0, 16.0) }) { mut v =>
+            let panel = v.style(ui.Style {
+                overlay: true, bg: .Some(s.ground), border_w: 1.0, border: .Some(s.border), radius: 14.0
+                shadow_blur: 40.0, shadow_dy: 12.0, shadow_alpha: 0.28
+            })
+            v.col("panel", ui.Box { w: .Fill, max_w: width, gap: 12.0, pad: ui.Insets.all(20.0), style: panel }) { mut v =>
+                v.describe_dialog()
+                words(mut v, "title", label, s.words(16.0, s.text, ui.FACE_SEMIBOLD))
+                body(mut v)
+            }
+        }
+    }
+}
