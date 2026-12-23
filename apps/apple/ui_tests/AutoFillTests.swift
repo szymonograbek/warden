@@ -135,7 +135,7 @@ final class AutoFillTests: WardenCase {
         button.tap()
     }
 
-    /// iOS 18 offers a sheet with a button, and later versions a suggestion above the keyboard.
+    /// iOS shows either a sheet with a button or a suggestion above the keyboard.
     private func fillSuggested() {
         let fill = safari.buttons["Fill Password"].firstMatch
         if fill.exists { fill.tap() } else { suggestion("apple@example.com").tap() }
@@ -157,13 +157,20 @@ final class AutoFillTests: WardenCase {
         XCTAssertTrue(answer.exists, "the page does not say \(text)")
     }
 
-    /// Suggestions are part of the keyboard, and Safari's first page in a new simulator can take the focus without showing one.
+    private func isReady(_ field: String) -> Bool {
+        let isFocused = safari.textFields[field].value(forKey: "hasKeyboardFocus") as? Bool ?? false
+        return isFocused && (safari.keyboards.firstMatch.exists || safari.buttons["Fill Password"].exists)
+    }
+
+    /// Safari can offer a password before any field is touched, and its first page in a new simulator can take the focus and show nothing.
     private func choose(_ field: String) {
-        for _ in 0..<3 where !safari.keyboards.firstMatch.exists {
+        if safari.buttons["Fill Password"].exists { safari.buttons["Close"].tap() }
+        _ = safari.buttons["Fill Password"].waitForNonExistence(timeout: 5)
+        for _ in 0..<3 where !isReady(field) {
             safari.textFields[field].tap()
-            _ = safari.keyboards.firstMatch.waitForExistence(timeout: 5)
+            for _ in 0..<10 where !isReady(field) { usleep(500_000) }
         }
-        XCTAssertTrue(safari.keyboards.firstMatch.exists, "no keyboard for \(field)")
+        XCTAssertTrue(isReady(field), "neither a keyboard nor a sheet for \(field)")
     }
 
     /// Warden's AutoFill ends with Safari, and stays unlocked for a while when Safari goes on.

@@ -99,7 +99,7 @@ TEST_RUNNER_WARDEN_SERVER=https://localhost:PORT xcodebuild test-without-buildin
 
 `test05Offline` expects the server to be out of reach, so run it by itself.
 
-`AutoFillTests` also needs the test page, with a certificate for `site.localhost` that the simulator trusts:
+`AutoFillTests` uses the account that `PhoneTests` signed in to, so run it after them, in its own command. It also needs the test page, with a certificate for `site.localhost` that the simulator trusts:
 
 ```sh
 python3 ui_tests/site/serve.py cert.pem key.pem
