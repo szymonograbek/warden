@@ -41,3 +41,55 @@ test "changing a password keeps the last five old ones" {
     assert kept == ["6", "5", "4", "3", "2"]
     assert with_password(item, "7", 0)?.password_history == item.password_history
 }
+
+priv fn unlocked_with(move items: Vec<vault.Item>) -> State needs { std.sys.Random } fails { std.os.Errno, session.Refusal } {
+    let state = locked()
+    let open = session.OpenVault.read(bitwarden.SymmetricKey.generate_cbc_hmac()?, "{\"profile\":{},\"folders\":[],\"ciphers\":[]}")?
+    open.items = move items
+    state.open = .Some(open)
+    state
+}
+
+priv fn shop_login() -> vault.Item {
+    let item = new_login("Shop", "https://shop.test", "me", "secret")
+    item.id = "1"
+    item
+}
+
+test "a frame from another site gets neither the list nor the secrets" {
+    provide { std.sys.Random.Live } {
+        let state = unlocked_with(move [shop_login()])?
+        assert ask(mut state, "{\"do\":\"fill\",\"id\":\"1\",\"address\":\"https://shop.test/\"}")?.get("password")?.as_str() == Option<str>.Some("secret")
+        let foreign = "\"address\":\"https://shop.test/\",\"top\":\"https://evil.net/\""
+        assert ask(mut state, "{\"do\":\"logins\",$foreign}")?.get("logins")?.len() == 0
+        assert error_in(ask(mut state, "{\"do\":\"fill\",\"id\":\"1\",$foreign}")?) == "wrong_site"
+    }
+}
+
+test "an item that asks for the master password is not used without it" {
+    provide { std.sys.Random.Live } {
+        let guarded = shop_login()
+        guarded.reprompt = true
+        let state = unlocked_with(move [guarded])?
+        assert error_in(ask(mut state, "{\"do\":\"fill\",\"id\":\"1\",\"address\":\"https://shop.test/\"}")?) == "asks_password"
+        assert error_in(ask(mut state, "{\"do\":\"save_login\",\"id\":\"1\",\"username\":\"me\",\"password\":\"new\"}")?) == "asks_password"
+    }
+}
+
+test "generated passwords have the length a field allows and never repeat" {
+    provide { std.sys.Random.Live } {
+        let state = locked()
+        let first = needed_text(ask(mut state, "{\"do\":\"generate_password\",\"length\":16}")?, "password")?
+        assert first.len() == 16
+        assert first != needed_text(ask(mut state, "{\"do\":\"generate_password\",\"length\":16}")?, "password")?
+        assert needed_text(ask(mut state, "{\"do\":\"generate_password\",\"length\":1}")?, "password")?.len() == 8
+    }
+}
+
+test "passkeys are listed only for an origin that may use them" {
+    provide { std.sys.Random.Live } {
+        let state = unlocked_with(move [shop_login()])?
+        assert error_in(ask(mut state, "{\"do\":\"passkeys\",\"rp_id\":\"shop.test\",\"origin\":\"https://evil.net\"}")?) == "wrong_site"
+        assert error_in(ask(mut state, "{\"do\":\"passkeys\",\"rp_id\":\"shop.test\",\"origin\":\"https://www.shop.test\"}")?).is_empty()
+    }
+}
