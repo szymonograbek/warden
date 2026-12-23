@@ -649,11 +649,15 @@ priv fn Agent.agent_of(agent: Agent, lease_id: str) -> str { if (try agent.lease
 priv fn Agent.record_refusal(mut agent: Agent, question: Question, message: str) {
     let refusal = AuditEntry { event: .Refused, requester: question.requester.chain.clone(), detail: message.clone() }
     match question.request {
-        .ReadFields { lease, .. } => {
+        .ReadFields { lease, fields, .. } => {
             refusal.lease = lease.clone()
             refusal.agent = question.requester.name.clone()
+            refusal.items = ["${wanted.item}/${wanted.field}" for wanted in fields]
         }
-        .RequestLease { .. } => refusal.agent = question.requester.name.clone()
+        .RequestLease { items, .. } => {
+            refusal.agent = question.requester.name.clone()
+            refusal.items = items.clone()
+        }
         .ApproveLease { lease, .. } | .RevokeLease { lease } | .DenyLease { lease } => refusal.lease = lease.clone()
         _ => return
     }

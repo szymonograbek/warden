@@ -15,19 +15,20 @@ pub layer NoAgent: Agent {
 
 /// The agent of the `warden` command. The app brings its own copy in `Warden.app/Contents/Helpers`:
 /// next to the app's program, `Warden` and `warden` would be the same file on most Macs.
-pub layer LocalAgent: Agent needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock } {
+pub layer LocalAgent(home: leases.Home): Agent needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } {
-        provide { std.sys.Unix.Live, std.sys.SystemEnv } { leases.ask_within(leases.Home.find()?, request, std.time.seconds(2))? }
+        provide { std.sys.Unix.Live } { leases.ask_within(home, request, std.time.seconds(2))? }
     }
     fn start() {
-        try {
-            let home = provide { std.sys.SystemEnv } { leases.Home.find()? }
-            let contents = std.path.parent(std.path.parent(std.sys.Process.self_path()?)?)?
-            let program = std.path.join(contents, "Helpers/warden")
-            let is_running = provide { std.sys.Unix.Live } { leases.is_agent_running(home) }
-            if !is_running && std.sys.Fs.exists(program)? { leases.launch_agent(home, program)? }
-        } catch { _ => return }
+        let _: Option<()> = try start_bundled(home)
     }
+}
+
+priv fn start_bundled(home: leases.Home) needs { std.sys.Fs, std.sys.Net, std.sys.Process } fails { std.sys.IoError, NotFound, leases.Trouble } {
+    let contents = std.path.parent(std.path.parent(std.sys.Process.self_path()?)?)?
+    let program = std.path.join(contents, "Helpers/warden")
+    let is_running = provide { std.sys.Unix.Live } { leases.is_agent_running(home) }
+    if !is_running && std.sys.Fs.exists(program)? { leases.launch_agent(home, program)? }
 }
 
 /// Whether the agent still has to get the vault's key after an unlock.
