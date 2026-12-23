@@ -20,6 +20,7 @@ pub enum Request {
     EditItem { item: str, edit: ItemEdit, password: str }
     TrashItem { item: str, password: str }
     RestoreItem { item: str, password: str }
+    DeleteForever { item: str, password: str }
     StoreValues { item: str, values: Vec<NamedValue>, password: Option<str> }
     RequestLease { items: Vec<str>, may_read: bool, reason: str, seconds: u64 }
     ListLeases

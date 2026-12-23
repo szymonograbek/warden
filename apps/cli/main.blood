@@ -83,6 +83,8 @@ pub enum Words {
     Delete {
         @cli.Command(positional: true, value_name: "ITEM", help: "Name or id")
         item: str,
+        @cli.Command(help: "Delete it for good, also from the trash. This cannot be undone")
+        forever: cli.Toggle,
     }
     /// Take an item out of the trash, after the master password
     Restore {
@@ -223,7 +225,7 @@ pub enum EnvWords {
 }
 
 /// Use the vault's keys with ssh and git
-@derive(cli.Command)
+@derive(Copy, cli.Command)
 pub enum SshWords {
     /// Print the lines to put in ~/.ssh/config
     Setup
@@ -232,11 +234,6 @@ pub enum SshWords {
 priv fn print_ssh_setup(home: Home) needs { std.sys.Stdio } fails { Trouble } {
     print("Host *\n    IdentityAgent \"${home.ssh_socket()}\"")?
     say("Put these lines in ~/.ssh/config. When ssh or git needs a key, run `warden lease approve` in another terminal within 60 seconds. A lease on the key's item covers it without asking each time.")
-}
-
-priv fn save_change(home: Home, request: Request) -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net } fails { Trouble } {
-    save(home, request)?
-    0
 }
 
 priv fn obey(home: Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, pty.PtySys, std.os.Libc, SystemCalls, DarwinProcesses } fails { Trouble } {
@@ -262,10 +259,10 @@ priv fn obey(home: Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.Env, st
             let .Items { items } = ask(home, .ListItems { query: query.clone() ?? "", in_trash: trash.on })? else { return 1 }
             print_items(items, json.on)?
         }
-        .Show { item, reveal, json } => show(home, item, reveal.on, json.on)?
+        .Show { item, reveal, json } => show(home, item, ShowOptions { is_revealing: reveal.on, as_json: json.on })?
         .Code { item } => print_code(home, item)?
         .Add { kind } => match kind {
-            .Login { name, username, url, generate, totp } => add_login(home, name, username, url, generate.on, totp.on)?
+            .Login { name, username, url, generate, totp } => add_login(home, NewLogin { name: name.clone(), username: username.clone(), urls: url.clone(), is_generated: generate.on, has_totp: totp.on })?
             .Note { name } => add_note(home, name)?
             .SshKey { name } => add_ssh_key(home, name)?
         }
@@ -280,7 +277,7 @@ priv fn obey(home: Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.Env, st
             set_fields: set_field.clone()
             remove_fields: remove_field.clone()
         })?
-        .Delete { item } => save(home, .TrashItem { item: item.clone(), password: type_master_password()? })?
+        .Delete { item, forever } => delete(home, item, forever.on)?
         .Restore { item } => save(home, .RestoreItem { item: item.clone(), password: type_master_password()? })?
         .Password { length, no_symbols } => print(new_password(length, !no_symbols.on)?)?
         .Lease { action } => return obey_lease(home, action)?
@@ -288,7 +285,7 @@ priv fn obey(home: Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.Env, st
         .Env { action } => match action {
             .Init { file } => init_env_file(file)?
             .Add { name, field, file } => add_to_env_file(home, file, name, field)?
-            .Import { names, item, file } => import_env_file(home, file, item.clone(), names)?
+            .Import { names, item, file } => import_env_file(home, file, item, names)?
         }
         .Ssh { .. } => print_ssh_setup(home)?
         .Mcp => serve_mcp(home)?
@@ -299,7 +296,7 @@ priv fn obey(home: Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.Env, st
 
 priv fn obey_lease(home: Home, action: LeaseWords) -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { Trouble } {
     match action {
-        .Request { items, reason, for_, read, wait, json } => return request_lease(home, items, reason, for_.seconds, read.on, wait.on, json.on)?
+        .Request { items, reason, for_, read, wait, json } => return request_lease(home, LeaseWish { items: items.clone(), reason: reason.clone(), seconds: for_.seconds, may_read: read.on, waits: wait.on, as_json: json.on })?
         .List { json } => list_leases(home, json.on)?
         .Wait { id, json } => return await_lease(home, id, json.on)?
         .Approve { id } => approve_lease(home, id)?
@@ -317,7 +314,7 @@ priv fn obey_lease(home: Home, action: LeaseWords) -> u8 needs { std.sys.Stdio, 
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, pty.PtySys, SystemCalls, DarwinProcesses } {
-        let _ = try forbid_core_dumps()
+        if (try forbid_core_dumps()).is_err() { say("warden: this computer did not let Warden turn off core dumps.") }
         cli.run_as<Words>("warden", VERSION) { words =>
             try { obey(Home.find()?, words)? } catch { problem => {
                 say("warden: ${problem.message}")

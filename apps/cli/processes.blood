@@ -12,7 +12,6 @@ pub struct ProcessInfo {
     pub parent: i32
 }
 
-@derive(Copy)
 @repr(C)
 priv struct BsdInfo {
     flags: u32
@@ -60,9 +59,9 @@ pub fn describe_process(pid: Option<i32>) -> str needs { std.sys.Fs, DarwinProce
 }
 
 priv fn process_info(pid: i32) -> Option<ProcessInfo> needs { std.sys.Fs, DarwinProcesses } {
-    if std.os.target() is .MacOs { darwin_process_info(pid) } else {
-        parse_process_stat(try { std.sys.Fs.read_text("/proc/$pid/stat")? } catch { _ => return .None })
-    }
+    if std.os.target() is .MacOs { return darwin_process_info(pid) }
+    let read: Option<str> = try std.sys.Fs.read_text("/proc/$pid/stat")
+    if read is .Some(stat) { parse_process_stat(stat) } else { .None }
 }
 
 pub fn parse_process_stat(stat: str) -> Option<ProcessInfo> {
@@ -72,7 +71,8 @@ pub fn parse_process_stat(stat: str) -> Option<ProcessInfo> {
     while close > open && bytes[close - 1] != ')' { close -= 1 }
     if close <= open + 1 { return .None }
     let after = stat[close..].trim().split(" ")
-    let parent = std.num.parse_i64(after.get(1) ?? "") catch { _ => return .None }
+    let parsed: Option<i64> = try std.num.parse_i64(after.get(1) ?? "")
+    let .Some(parent) = parsed else { return .None }
     .Some(ProcessInfo { name: stat[open + 1..close - 1].clone(), parent: parent.to_i32() })
 }
 

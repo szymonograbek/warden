@@ -69,9 +69,9 @@ priv fn wipe_job(move job: Job) {
     }
 }
 
-priv fn run_loop(home: Home, move agent: Agent) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc, std.tasks.Tasks, SystemCalls, DarwinProcesses } fails { std.sys.IoError, std.os.Errno } {
+priv fn run_loop(home: Home, move agent: Agent) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc, std.tasks.Tasks, SystemCalls, DarwinProcesses } fails { std.sys.IoError } {
     let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
-    defer std.sys.SignalWatcher.close(move signals) catch { _ => {} }
+    defer { let _ = try std.sys.SignalWatcher.close(move signals) }
     let clients = listen_at(home.agent_socket())?
     defer std.sys.Net.close_quiet(move clients)
     defer remove_if_present(home.agent_socket())
@@ -79,7 +79,7 @@ priv fn run_loop(home: Home, move agent: Agent) needs { std.sys.Fs, std.sys.Stdi
     defer std.sys.Net.close_quiet(move ssh_clients)
     defer remove_if_present(home.ssh_socket())
     let poller = std.sys.Poll.open()?
-    defer std.sys.Poll.close(mut poller) catch { _ => {} }
+    defer { let _ = try std.sys.Poll.close(mut poller) }
     let readable = std.sys.Interest.of(.Readable)
     std.sys.Poll.register_fd(mut poller, clients.borrow(), std.sys.Token { raw: AGENT_LISTENER }, readable)?
     std.sys.Poll.register_fd(mut poller, ssh_clients.borrow(), std.sys.Token { raw: SSH_LISTENER }, readable)?
@@ -174,8 +174,7 @@ priv fn Wire.read(mut wire: Wire, now: u64) needs { std.sys.Net } {
         wire.last_heard_at = now
         if wire.received.len() > MAX_REQUEST_BYTES + READ_BYTES { wire.is_finished = true }
     } catch {
-        std.sys.IoError { kind: .WouldBlock, .. } => {}
-        std.sys.IoError { .. } => wire.is_finished = true
+        error => wire.is_finished = !(error.kind is .WouldBlock)
     }
 }
 
@@ -205,10 +204,7 @@ priv fn answer_next(mut agent: Agent, mut wire: Wire, now: u64) needs { std.sys.
     }
 }
 
-priv fn new_lease_id() -> str needs { std.sys.Random } {
-    let random = std.sys.Random.bytes(8) catch { _ => return "" }
-    std.enc.hex_str(random)
-}
+priv fn new_lease_id() -> str needs { std.sys.Random } fails { std.os.Errno } { std.enc.hex_str(std.sys.Random.bytes(8)?) }
 
 priv fn ask_from_client(mut agent: Agent, mut wire: Wire, now: u64) -> bool needs { std.sys.Random } {
     let message = framed_message(wire.received, MAX_REQUEST_BYTES) catch { FrameTooLong {} => {
@@ -218,12 +214,13 @@ priv fn ask_from_client(mut agent: Agent, mut wire: Wire, now: u64) -> bool need
     let .Some(bytes) = message else { return false }
     wire.received.zeroize()
     wire.received.clear()
-    let request = try { std.json.decode<Request>(std.text.from_utf8_slice(bytes)?)? } catch { _ => {
-        wire.is_finished = true
-        return false
-    } }
-    std.mem.volatile_zero_slice(mut bytes)
-    agent.ask(Question { connection: wire.connection, requester: wire.requester.clone(), request }, now, new_lease_id())
+    defer std.mem.volatile_zero_slice(mut bytes)
+    let decoded = try std.json.decode<Request>(std.text.from_utf8_lossy(bytes))
+    wire.is_finished = true
+    let .Ok(request) = decoded else { return false }
+    let .Ok(lease_id) = (try new_lease_id()) else { return false }
+    wire.is_finished = false
+    agent.ask(Question { connection: wire.connection, requester: wire.requester.clone(), request }, now, lease_id)
     true
 }
 
@@ -236,8 +233,11 @@ priv fn ask_from_ssh(mut agent: Agent, mut wire: Wire, now: u64) -> bool needs {
             return false
         } }
         let .Some(request) = next else { return false }
-        agent.ask_ssh(wire.connection, wire.requester, request, now, new_lease_id())
-        return true
+        if (try new_lease_id()) is .Ok(lease_id) {
+            agent.ask_ssh(wire.connection, wire.requester, request, now, lease_id)
+            return true
+        }
+        wire.is_finished = true
     }
     false
 }
@@ -263,7 +263,7 @@ priv fn watch_for_writing(mut wires: Vec<Wire>, mut poller: std.sys.Poller) need
         if has_more != wire.is_watched_for_writing {
             let readable = std.sys.Interest.of(.Readable)
             let interest = if has_more { readable.with(.Writable) } else { readable }
-            let _ = try std.sys.Poll.modify_fd(mut poller, wire.socket.borrow(), std.sys.Token { raw: wire.connection }, interest)
+            if (try std.sys.Poll.modify_fd(mut poller, wire.socket.borrow(), std.sys.Token { raw: wire.connection }, interest)).is_err() { wire.is_finished = true }
             wire.is_watched_for_writing = has_more
         }
     }
@@ -295,5 +295,6 @@ priv fn write_audit(home: Home, mut agent: Agent, now: u64) needs { std.sys.Fs, 
     let lines = ""
     for entry in agent.take_audit() { lines.push(entry.to_line(time_text(now))) }
     if lines.is_empty() { return }
-    home.append_audit(lines) catch { _ => std.sys.Stdio.eprintln("Warden could not write ${home.audit_file()}.") }
+    let written: Option<()> = try home.append_audit(lines)
+    if written.is_none() { std.sys.Stdio.eprintln("Warden could not write ${home.audit_file()}.") }
 }

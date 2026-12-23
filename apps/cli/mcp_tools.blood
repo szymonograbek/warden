@@ -42,6 +42,12 @@ priv fn number_argument(arguments: std.json.Value, name: str, otherwise: u64, mo
     std.num.min(number, most)
 }
 
+priv fn switch_argument(arguments: std.json.Value, name: str) -> bool fails { Trouble } {
+    let .Some(value) = arguments.get_view(name) else { return false }
+    let .Some(is_on) = value.as_bool() else { fail bad_argument(name, "true or false") }
+    is_on
+}
+
 priv fn list_argument(arguments: std.json.Value, name: str) -> Vec<str> fails { Trouble } {
     let .Some(.List { items }) = arguments.get_view(name) else { fail bad_argument(name, "a list of texts") }
     let texts: Vec<str> = []
@@ -70,7 +76,7 @@ pub fn parse_tool_call(name: str, arguments: std.json.Value) -> ToolCall fails {
         "list_items" => .ListItems { query: optional_text(arguments, "query")? ?? "" }
         "request_lease" => {
             let .Some(seconds) = parse_seconds(optional_text(arguments, "duration")? ?? "1h") else { fail bad_argument("duration", "a duration such as 15m or 1h") }
-            let may_read = if arguments.get_view("may_read") is .Some(value) { value.as_bool() ?? false } else { false }
+            let may_read = switch_argument(arguments, "may_read")?
             .RequestLease { items: list_argument(arguments, "items")?, reason: text_argument(arguments, "reason")?, seconds, may_read }
         }
         "check_lease" => .CheckLease { lease: text_argument(arguments, "lease_id")?, wait_seconds: number_argument(arguments, "wait_seconds", 0, LONGEST_MCP_WAIT_SECONDS)? }

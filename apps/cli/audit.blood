@@ -20,10 +20,10 @@ pub enum AuditEvent {
 
 pub struct AuditEntry {
     pub event: AuditEvent
-    pub requester: str
-    pub items: str
-    pub lease: str
-    pub detail: str
+    pub requester: str = ""
+    pub items: str = ""
+    pub lease: str = ""
+    pub detail: str = ""
 }
 
 pub fn AuditEntry.to_line(entry: AuditEntry, time: str) -> str {

@@ -11,10 +11,16 @@ pub fn print_items(items: [ItemSummary], as_json: bool) needs { std.sys.Stdio } 
     if items.is_empty() { say("No items match.") }
 }
 
-pub fn show(home: Home, item: str, is_revealing: bool, as_json: bool) needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net } fails { Trouble } {
-    let request: Request = if is_revealing { .RevealItem { item: item.clone(), password: type_master_password()? } } else { .ShowItem { item: item.clone() } }
+@derive(Copy)
+pub struct ShowOptions {
+    pub is_revealing: bool
+    pub as_json: bool
+}
+
+pub fn show(home: Home, item: str, options: ShowOptions) needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net } fails { Trouble } {
+    let request: Request = if options.is_revealing { .RevealItem { item: item.clone(), password: type_master_password()? } } else { .ShowItem { item: item.clone() } }
     let .Item { item: summary, fields } = ask(home, request)? else { return }
-    if as_json {
+    if options.as_json {
         print(std.json.encode(ShownItem { item: summary, fields }))?
         return
     }
@@ -23,7 +29,7 @@ pub fn show(home: Home, item: str, is_revealing: bool, as_json: bool) needs { st
     for field in fields {
         if field.value is .Some(value) { print("${on_one_line(field.name, 80)}: $value")? } else { print("${on_one_line(field.name, 80)}: (hidden)")? }
     }
-    if !is_revealing { say("Add --reveal to see the hidden values.") }
+    if !options.is_revealing { say("Add --reveal to see the hidden values.") }
 }
 
 @derive(std.Json)
@@ -38,10 +44,18 @@ pub fn print_code(home: Home, item: str) needs { std.sys.Stdio, std.sys.Tty, std
     say("Valid for $seconds_left more seconds.")
 }
 
-pub fn add_login(home: Home, name: str, username: str, urls: [str], is_generated: bool, has_totp: bool) needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Random } fails { Trouble } {
-    let password = if is_generated { new_password(DEFAULT_PASSWORD_LENGTH, true)? } else { type_new_secret("Password")? }
-    let totp = if has_totp { type_totp()? } else { "" }
-    save(home, .AddItem { draft: ItemDraft { name: name.clone(), notes: "", content: .Login { username: username.clone(), password, totp, urls: urls.to_vec() }, fields: [] } })?
+pub struct NewLogin {
+    pub name: str
+    pub username: str
+    pub urls: Vec<str>
+    pub is_generated: bool
+    pub has_totp: bool
+}
+
+pub fn add_login(home: Home, login: NewLogin) needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Random } fails { Trouble } {
+    let password = if login.is_generated { new_password(DEFAULT_PASSWORD_LENGTH, true)? } else { type_new_secret("Password")? }
+    let totp = if login.has_totp { type_totp()? } else { "" }
+    save(home, .AddItem { draft: ItemDraft { name: login.name.clone(), notes: "", content: .Login { username: login.username.clone(), password, totp, urls: login.urls.clone() }, fields: [] } })?
 }
 
 pub fn add_note(home: Home, name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net } fails { Trouble } {
@@ -106,7 +120,13 @@ pub fn save(home: Home, request: Request) needs { std.sys.Stdio, std.sys.Unix, s
     let done = match request {
         .TrashItem { .. } => "Moved to the trash"
         .RestoreItem { .. } => "Restored"
+        .DeleteForever { .. } => "Deleted for good"
         _ => "Saved"
     }
     say("$done: ${on_one_line(item.name, 200)} (${item.id})")
+}
+
+pub fn delete(home: Home, item: str, is_forever: bool) needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net } fails { Trouble } {
+    let password = type_master_password()?
+    save(home, if is_forever { .DeleteForever { item: item.clone(), password } } else { .TrashItem { item: item.clone(), password } })?
 }

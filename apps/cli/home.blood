@@ -7,7 +7,10 @@ pub struct Home {
 }
 
 pub fn Home.find() -> Home needs { std.sys.Env } fails { Trouble } {
-    if std.sys.Env.var("WARDEN_HOME") is .Some(chosen) && !chosen.is_empty() { return Home { directory: chosen } }
+    if std.sys.Env.var("WARDEN_HOME") is .Some(chosen) && !chosen.is_empty() {
+        if !chosen.starts_with("/") { fail trouble(.Other, "WARDEN_HOME must be a full path that starts with /.") }
+        return Home { directory: chosen }
+    }
     let .Some(user_home) = std.sys.Env.var("HOME") else { fail trouble(.Other, "HOME is not set, so Warden cannot find its files.") }
     Home { directory: std.path.join(user_home, ".config/warden") }
 }

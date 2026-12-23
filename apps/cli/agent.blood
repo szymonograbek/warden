@@ -138,7 +138,7 @@ pub fn Agent.lock(mut agent: Agent, why: str) {
     }
     agent.queue = kept
     agent.is_running_outdated = agent.running.is_some()
-    if was_unlocked { agent.record(.Locked, "", "", "", why) }
+    if was_unlocked { agent.audit.push(AuditEntry { event: .Locked, detail: why.clone() }) }
 }
 
 priv fn locked_reply() -> Reply { .Failed { problem: .Locked, message: LOCKED.clone() } }
@@ -146,7 +146,7 @@ priv fn locked_reply() -> Reply { .Failed { problem: .Locked, message: LOCKED.cl
 priv fn Request.needs_work(request: Request) -> bool {
     match request {
         .SignIn { .. } | .Unlock { .. } | .Sync | .RevealItem { .. } | .OneTimeCode { .. } | .AddItem { .. } => true
-        .EditItem { .. } | .TrashItem { .. } | .RestoreItem { .. } | .StoreValues { .. } | .ApproveLease { .. } => true
+        .EditItem { .. } | .TrashItem { .. } | .RestoreItem { .. } | .DeleteForever { .. } | .StoreValues { .. } | .ApproveLease { .. } => true
         .Status | .Lock | .Stop | .ListItems { .. } | .ShowItem { .. } | .RequestLease { .. } | .ListLeases => false
         .AwaitLease { .. } | .DenyLease { .. } | .RevokeLease { .. } | .ReadFields { .. } => false
     }
@@ -155,7 +155,7 @@ priv fn Request.needs_work(request: Request) -> bool {
 priv fn Request.password(request: Request) -> Option<str> {
     match request {
         .Unlock { password, .. } | .RevealItem { password, .. } | .OneTimeCode { password, .. } | .EditItem { password, .. } => .Some(password.clone())
-        .TrashItem { password, .. } | .RestoreItem { password, .. } | .ApproveLease { password, .. } => .Some(password.clone())
+        .TrashItem { password, .. } | .RestoreItem { password, .. } | .DeleteForever { password, .. } | .ApproveLease { password, .. } => .Some(password.clone())
         .StoreValues { password, .. } => password.clone()
         _ => .None
     }
@@ -240,6 +240,13 @@ priv fn Agent.item(agent: Agent, wanted: str) -> vault.Item fails { Trouble } {
     find_item(items_in(items, false), wanted) catch { problem => fail trouble(.Other, problem.explain()) }
 }
 
+priv fn Agent.item_or_trashed(agent: Agent, wanted: str) -> vault.Item fails { Trouble } {
+    match (try agent.item(wanted)) {
+        .Ok(item) => item
+        .Err(problem) => find_item(items_in(agent.items()?, true), wanted) catch { _ => fail problem.clone() }
+    }
+}
+
 priv fn Agent.item_refs(agent: Agent, wanted: [str]) -> Vec<ItemRef> fails { Trouble } {
     let refs: Vec<ItemRef> = []
     for name in wanted {
@@ -281,13 +288,14 @@ priv fn Agent.read_fields(mut agent: Agent, requester: str, lease: str, fields: 
         if !used.contains(label) { used.push(label) }
     }
     let detail = if purpose is .Read { "read into the caller" } else { "ran ${on_one_line(program, 100)}" }
-    agent.record(.Used, requester, std.text.join(used, ", "), lease, detail)
+    agent.audit.push(AuditEntry { event: .Used, requester: requester.clone(), items: std.text.join(used, ", "), lease: lease.clone(), detail: detail.clone() })
     values
 }
 
 pub fn Agent.next_job(mut agent: Agent, now: u64, today: str) -> Option<Job> {
-    while agent.running.is_none() && agent.queue.len() > 0 {
-        let question = agent.queue.remove(0) catch { NotFound {} => return .None }
+    while agent.running.is_none() && !agent.queue.is_empty() {
+        let question = agent.queue[0].clone()
+        agent.queue = agent.queue[1..].to_vec()
         match (try agent.prepared_job(question, now, today)) {
             .Ok(.Some(job)) => {
                 agent.running = .Some(question)
@@ -324,6 +332,7 @@ priv fn Agent.prepared_job(mut agent: Agent, question: Question, now: u64, today
         .EditItem { item, edit, .. } => .Update(agent.edited(item, edit, today)?)
         .TrashItem { item, .. } => .Trash(agent.item(item)?.id)
         .RestoreItem { item, .. } => .Restore((find_item(items_in(held.open.items, true), item) catch { problem => fail trouble(.Other, problem.explain()) }).id)
+        .DeleteForever { item, .. } => .DeleteForever(agent.item_or_trashed(item)?.id)
         .StoreValues { item, values, password } => {
             let .Some(change) = agent.stored_change(question.connection, item, values, password.is_some())? else { return .None }
             change
@@ -399,7 +408,7 @@ priv fn Agent.finished(mut agent: Agent, question: Question, move result: JobRes
         .PasswordIsWrong => {
             agent.attempts = agent.attempts.after_failure(now)
             let wait = agent.attempts.seconds_to_wait(now)
-            agent.record(.WrongPassword, question.requester, "", "", "")
+            agent.audit.push(AuditEntry { event: .WrongPassword, requester: question.requester.clone() })
             fail trouble(.WrongPassword, if wait > 0 { "That is not the master password. Try again in ${describe_seconds(wait)}." } else { "That is not the master password." })
         }
         .PasswordIsRight => {
@@ -417,13 +426,13 @@ priv fn Agent.after_password(mut agent: Agent, question: Question, now: u64) -> 
     match question.request {
         .RevealItem { item, .. } => {
             let found = agent.item(item)?
-            agent.record(.Revealed, question.requester, found.name, "", "all fields")
+            agent.audit.push(AuditEntry { event: .Revealed, requester: question.requester.clone(), items: found.name.clone(), detail: "all fields" })
             .Item { item: summary_of(found), fields: shown_fields(found, true) }
         }
         .OneTimeCode { item, .. } => {
             let found = agent.item(item)?
             let code = one_time_code(found, now) catch { problem => fail trouble(.Other, problem.explain()) }
-            agent.record(.Revealed, question.requester, found.name, "", "one-time code")
+            agent.audit.push(AuditEntry { event: .Revealed, requester: question.requester.clone(), items: found.name.clone(), detail: "one-time code" })
             .Code { text: code.text, seconds_left: code.seconds_left }
         }
         .ApproveLease { lease, .. } => {
@@ -444,17 +453,18 @@ priv fn Agent.opened(mut agent: Agent, question: Question, move live: session.Se
         }
         _ => if agent.unlocked is .Some(held) { held.locks_at } else { now }
     }
+    let before = try agent.saved_item(item_id)
     agent.account = .Some(live.account.clone())
     agent.unlocked = .Some(Unlocked { live: move live, open: move open, locks_at })
     match question.request {
         .SignIn { .. } => {
             agent.sync_at = now + SYNC_EVERY_SECONDS
-            agent.record(.SignedIn, question.requester, "", "", "")
+            agent.audit.push(AuditEntry { event: .SignedIn, requester: question.requester.clone() })
             .Status { status: agent.status()? }
         }
         .Unlock { .. } => {
             agent.sync_at = now
-            agent.record(.Unlocked, question.requester, "", "", "")
+            agent.audit.push(AuditEntry { event: .Unlocked, requester: question.requester.clone() })
             .Status { status: agent.status()? }
         }
         .Sync => {
@@ -464,8 +474,14 @@ priv fn Agent.opened(mut agent: Agent, question: Question, move live: session.Se
         .StoreValues { values, .. } => agent.stored_reply(question.requester, item_id, values)?
         .AddItem { .. } | .EditItem { .. } | .TrashItem { .. } | .RestoreItem { .. } => {
             let saved = agent.saved_item(item_id)?
-            agent.record(.Changed, question.requester, saved.name, "", question.request.change_name())
+            agent.audit.push(AuditEntry { event: .Changed, requester: question.requester.clone(), items: saved.name.clone(), detail: question.request.change_name() })
             .Stored { item: ItemRef { id: saved.id.clone(), name: saved.name.clone() }, field_names: field_names(saved) }
+        }
+        .DeleteForever { .. } => {
+            if (try agent.saved_item(item_id)).is_ok() { fail trouble(.Other, "The server did not delete the item.") }
+            let deleted = before?
+            agent.audit.push(AuditEntry { event: .Changed, requester: question.requester.clone(), items: deleted.name.clone(), detail: question.request.change_name() })
+            .Stored { item: ItemRef { id: deleted.id, name: deleted.name }, field_names: [] }
         }
         _ => .Done
     }
@@ -479,6 +495,7 @@ priv fn Request.change_name(request: Request) -> str {
         .EditItem { .. } => "edited"
         .TrashItem { .. } => "moved to the trash"
         .RestoreItem { .. } => "restored from the trash"
+        .DeleteForever { .. } => "deleted for good"
         _ => ""
     }
 }
@@ -492,7 +509,7 @@ priv fn Agent.stored_reply(mut agent: Agent, requester: str, item_id: str, value
     let saved = agent.saved_item(item_id)?
     let stored = with_stored_values(saved, values)
     if stored.is_changed { fail trouble(.Other, "The server did not keep every value, so your file was left as it was.") }
-    agent.record(.Changed, requester, saved.name, "", "stored values")
+    agent.audit.push(AuditEntry { event: .Changed, requester: requester.clone(), items: saved.name.clone(), detail: "stored values" })
     .Stored { item: ItemRef { id: saved.id.clone(), name: saved.name.clone() }, field_names: stored.field_names }
 }
 
@@ -511,15 +528,15 @@ pub fn Agent.ask_ssh(mut agent: Agent, connection: u64, requester: str, request:
 }
 
 priv fn Agent.sign_or_wait(mut agent: Agent, connection: u64, requester: str, wanted: ssh.SignRequest, now: u64, new_id: str) -> Option<ssh.AgentReply> {
-    let items = agent.items() catch { _ => return .Some(.Failure) }
+    let .Ok(items) = (try agent.items()) else { return .Some(.Failure) }
     let .Some(identity) = identity_for(items_in(items, false), wanted.key_blob) else { return .Some(.Failure) }
     let reason = signing_reason(wanted, agent.sessions_of(connection))
     if agent.leases.signing_lease(identity.item.id) is .Some(lease) {
-        agent.record(.Used, requester, identity.item.name, lease, reason)
+        agent.audit.push(AuditEntry { event: .Used, requester: requester.clone(), items: identity.item.name.clone(), lease: lease.clone(), detail: reason.clone() })
         return .Some(signed_reply(identity, wanted))
     }
     let request = LeaseRequest { items: [identity.item], access: .SignOnce, reason, requester: requester.clone(), seconds: SIGNATURE_SECONDS }
-    let lease = agent.request_lease(request, new_id, now) catch { _ => return .Some(.Failure) }
+    let .Ok(lease) = (try agent.request_lease(request, new_id, now)) else { return .Some(.Failure) }
     agent.waiting.push(Waiting { connection, lease: lease.id, until: now + SIGNATURE_SECONDS, signature: .Some(wanted.clone()) })
     .None
 }
@@ -552,9 +569,9 @@ priv fn Agent.settle(mut agent: Agent, now: u64) {
 
 priv fn Agent.approved_signature(mut agent: Agent, lease: Lease, wanted: ssh.SignRequest) -> ssh.AgentReply {
     if !(lease.state is .Active { .. }) { return .Failure }
-    let items = agent.items() catch { _ => return .Failure }
+    let .Ok(items) = (try agent.items()) else { return .Failure }
     let .Some(identity) = identity_for(items_in(items, false), wanted.key_blob) else { return .Failure }
-    agent.leases.mark_used(lease.id) catch { _ => return .Failure }
+    if (try agent.leases.mark_used(lease.id)).is_err() { return .Failure }
     agent.record_lease(.Used, lease, lease.requester, lease.reason)
     signed_reply(identity, wanted)
 }
@@ -563,12 +580,8 @@ priv fn Agent.reply(mut agent: Agent, connection: u64, reply: Reply) {
     if connection != NO_CONNECTION { agent.answers.push(Answer { connection, reply: .Client(reply.clone()) }) }
 }
 
-priv fn Agent.record(mut agent: Agent, event: AuditEvent, requester: str, items: str, lease: str, detail: str) {
-    agent.audit.push(AuditEntry { event, requester: requester.clone(), items: items.clone(), lease: lease.clone(), detail: detail.clone() })
-}
-
 priv fn Agent.record_lease(mut agent: Agent, event: AuditEvent, lease: Lease, requester: str, detail: str) {
-    agent.record(event, requester, lease.item_names(), lease.id, detail)
+    agent.audit.push(AuditEntry { event, requester: requester.clone(), items: lease.item_names(), lease: lease.id.clone(), detail: detail.clone() })
 }
 
 priv fn Agent.record_refusal(mut agent: Agent, question: Question, message: str) {
@@ -577,5 +590,5 @@ priv fn Agent.record_refusal(mut agent: Agent, question: Question, message: str)
         .RequestLease { .. } => ""
         _ => return
     }
-    agent.record(.Refused, question.requester, "", lease, message)
+    agent.audit.push(AuditEntry { event: .Refused, requester: question.requester.clone(), lease: lease.clone(), detail: message.clone() })
 }

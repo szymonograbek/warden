@@ -116,6 +116,17 @@ test "the vault locks by itself, also while a change is being saved" {
     assert status.locks_at.is_none() && status.active_leases == 0 && status.waiting_leases == 0
 }
 
+test "deleting for good needs the password and reaches items in the trash" {
+    let trashed = login_named("1", "GitHub")
+    trashed.deleted_at = .Some("2026-01-01T00:00:00Z")
+    let agent = unlocked_agent([trashed])?
+    agent.asked(PERSON, .DeleteForever { item: "GitHub", password: "typed" })
+    let .Some(.Change { password, change, .. }) = agent.next_job(NOW, "") else { fail NotFound {} }
+    assert password is .Some("typed") && change is .DeleteForever("1")
+    agent.finish(.PasswordIsWrong, NOW)
+    assert agent.only_reply()? is .Failed { problem: .WrongPassword, .. }
+}
+
 test "the audit log names items and never holds a value" {
     let agent = unlocked_agent([login_named("1", "GitHub")])?
     agent.asked(PROGRAM, request_github(true))

@@ -41,18 +41,27 @@ pub fn approval_text(lease: Lease) -> str {
     std.text.join(lines, "\n")
 }
 
-pub fn request_lease(home: Home, items: [str], reason: str, seconds: u64, may_read: bool, waits: bool, as_json: bool) -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { Trouble } {
-    let .Lease { lease } = ask(home, .RequestLease { items: items.to_vec(), may_read, reason: reason.clone(), seconds })? else { return 1 }
-    if !waits {
-        if as_json { print(std.json.encode(lease))? } else { print(lease.id)? }
+pub struct LeaseWish {
+    pub items: Vec<str>
+    pub reason: str
+    pub seconds: u64
+    pub may_read: bool
+    pub waits: bool
+    pub as_json: bool
+}
+
+pub fn request_lease(home: Home, wish: LeaseWish) -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net } fails { Trouble } {
+    let .Lease { lease } = ask(home, .RequestLease { items: wish.items.clone(), may_read: wish.may_read, reason: wish.reason.clone(), seconds: wish.seconds })? else { return 1 }
+    if !wish.waits {
+        if wish.as_json { print(std.json.encode(lease))? } else { print(lease.id)? }
         say("A person has to approve it with `warden lease approve ${lease.id}`.")
         return 0
     }
     say("Waiting for a person to run `warden lease approve ${lease.id}`.")
-    await_lease(home, lease.id, as_json)?
+    await_lease(home, lease.id, wish.as_json)?
 }
 
-pub fn await_lease(home: Home, id: str, as_json: bool) -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { Trouble } {
+pub fn await_lease(home: Home, id: str, as_json: bool) -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net } fails { Trouble } {
     let .Lease { lease } = ask(home, .AwaitLease { lease: id.clone(), seconds: APPROVAL_SECONDS })? else { return 1 }
     if as_json { print(std.json.encode(lease))? } else { print(lease.id)? }
     say("The lease ${lease.state.describe()}.")
@@ -69,7 +78,7 @@ pub fn list_leases(home: Home, as_json: bool) needs { std.sys.Stdio, std.sys.Uni
     if leases.is_empty() { say("There are no leases.") }
 }
 
-pub fn approve_lease(home: Home, chosen: Option<str>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { Trouble } {
+pub fn approve_lease(home: Home, chosen: Option<str>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net } fails { Trouble } {
     let .Leases { leases } = ask(home, .ListLeases)? else { return }
     let lease = waiting_lease(leases, chosen)?
     say(approval_text(lease))
