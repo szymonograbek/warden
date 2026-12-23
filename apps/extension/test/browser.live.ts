@@ -522,19 +522,23 @@ await step('the menu unlocks a locked vault and comes back', () => visit('/login
   check('it lists the login', menu !== null);
 }, undefined, 'dark'));
 
-await step('locks when Chrome reports a locked system', () => visit('/login', async () => {
+await step('locks after two unused days, and using it starts them again', () => visit('/login', async (page) => {
   const worker = await tester.worker();
   const isUnlocked = (): Promise<boolean> => worker.evaluate(async () => Boolean((await chrome.storage.session.get('key'))['key']));
-  const report = (state: 'active' | 'locked'): Promise<void> => worker.evaluate((reported) => {
-    chrome.idle.queryState = async () => reported;
-    (chrome.idle.onStateChanged as unknown as { dispatch(state: string): void }).dispatch(reported);
-  }, state);
-  await report('active');
-  await Bun.sleep(300);
-  check('a present person stays unlocked', await isUnlocked());
-  await report('locked');
+  const unusedFor = (minutes: number): Promise<void> => worker.evaluate(async (ago) => {
+    await chrome.storage.session.set({ usedAt: Date.now() - ago * 60_000 });
+    await chrome.alarms.create('sync', { when: Date.now(), periodInMinutes: 5 });
+  }, minutes);
+  const twoDays = 2 * 24 * 60;
+  await unusedFor(twoDays - 1);
+  await Bun.sleep(1000);
+  check('almost two days keep it unlocked', await isUnlocked());
+  await page.click('input[name=email]');
+  await tester.overlay(page, 'menu');
+  const usedAt = await worker.evaluate(async () => (await chrome.storage.session.get<{ usedAt: number }>('usedAt')).usedAt);
+  check('opening the menu counts as use', Date.now() - usedAt < 30_000, usedAt);
+  await unusedFor(twoDays);
   await waitFor('the key to be gone', async () => !(await isUnlocked()));
-  return 'headless Chrome never reports idleness itself, so its report is simulated';
 }));
 
 await tester.close();

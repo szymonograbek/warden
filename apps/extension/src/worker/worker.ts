@@ -3,7 +3,7 @@ import { contentRequests, type ContentReplies, type ContentRequests, type Overla
 import { BadMessage, type Parser } from '../shared/parse.ts';
 import { CLIPBOARD_ALARM, clearClipboard } from './clipboard.ts';
 import { frameOf, ownPage, type Frame } from './frames.ts';
-import { idleLimitMinutes, lockWhenAway } from './locking.ts';
+import { lockWhenUnused, markUsed } from './locking.ts';
 import { chooseInMenu, menuState, openMenu } from './menus.ts';
 import { askForPasskey, choosePasskey, passkeyState } from './passkeys.ts';
 import { PopupFill, popupHandlers, type Handlers } from './popup.ts';
@@ -85,7 +85,9 @@ async function answerContent<Kind extends keyof ContentRequests>(vault: Vault, f
 async function answer(message: { kind: string; input: unknown }, sender: chrome.runtime.MessageSender): Promise<unknown> {
   const vault = await restored;
   const page = ownPage(sender);
+  await lockWhenUnused(vault);
   if (page) {
+    await markUsed();
     const handlers: Record<string, (input: never, sender: chrome.runtime.MessageSender) => Promise<unknown>> = page === 'popup' ? popupHandlers(vault, popupFill) : overlayHandlers(vault);
     const handler = isKnown(handlers, message.kind) ? handlers[message.kind] : undefined;
     if (!handler) throw new BadMessage(`Warden's ${page} may not ask for ${message.kind}`);
@@ -109,12 +111,8 @@ chrome.runtime.onMessage.addListener((message: { kind: string; input: unknown },
 chrome.alarms.onAlarm.addListener(async ({ name }) => {
   if (name === CLIPBOARD_ALARM) return clearClipboard();
   const vault = await restored;
-  await lockWhenAway(vault);
+  await lockWhenUnused(vault);
   await vault.sync();
-});
-
-chrome.idle.onStateChanged.addListener(async (state) => {
-  if (state !== 'active') await lockWhenAway(await restored);
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
@@ -127,7 +125,6 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 async function start(): Promise<void> {
-  chrome.idle.setDetectionInterval((await idleLimitMinutes()) * 60);
   if (!(await chrome.alarms.get(SYNC_ALARM))) await chrome.alarms.create(SYNC_ALARM, { periodInMinutes: SYNC_MINUTES });
   await showVault(await restored);
 }

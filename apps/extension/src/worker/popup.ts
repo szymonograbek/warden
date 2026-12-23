@@ -2,7 +2,7 @@ import { CommandFailed } from '../bridge.ts';
 import type { FillValues, PopupRequests, PopupState } from '../shared/messages.ts';
 import { clearClipboardLater } from './clipboard.ts';
 import { siteName, type Frame } from './frames.ts';
-import { idleLimitMinutes, setIdleLimit } from './locking.ts';
+import { lockAfterMinutes, setLockAfter } from './locking.ts';
 import { only } from './menus.ts';
 import { pageInFront, tell, tellTab } from './tabs.ts';
 import type { Vault } from './vault.ts';
@@ -54,7 +54,7 @@ async function popupState(vault: Vault): Promise<PopupState> {
   const email = status.email ?? '';
   if (!status.unlocked) return { kind: 'locked', server: status.server ?? '', email };
   const page = await pageInFront();
-  const lockMinutes = await idleLimitMinutes();
+  const lockMinutes = await lockAfterMinutes();
   const unreadable = status.unreadable ?? 0;
   if (!page) return { kind: 'unlocked', email, site: null, logins: [], lockMinutes, unreadable };
   const { logins } = await vault.run({ do: 'logins', address: page.address, top: page.address });
@@ -110,7 +110,7 @@ export const popupHandlers = (vault: Vault, fill: PopupFill): Handlers<PopupRequ
     return null;
   },
   set_lock_minutes: async ({ minutes }) => {
-    await setIdleLimit(minutes);
+    await setLockAfter(minutes);
     return null;
   },
 });

@@ -9,7 +9,12 @@ const isOwnWindow = (await chrome.windows.getCurrent()).type === 'popup';
 type Unlocked = Extract<PopupState, { kind: 'unlocked' }>;
 
 const SEARCH_AFTER_MS = 80;
-const LOCK_CHOICES = [1, 5, 15, 30, 60, 240];
+const LOCK_CHOICES = [
+  { minutes: 15, name: '15 min' },
+  { minutes: 60, name: '1 hour' },
+  { minutes: 8 * 60, name: '8 hours' },
+  { minutes: 2 * 24 * 60, name: '2 days' },
+];
 const COPIED: Record<Secret, string> = { username: 'Username copied', password: 'Password copied', code: 'Code copied' };
 
 const status = h('p', { class: 'toast', role: 'status' });
@@ -136,8 +141,8 @@ const group = (title: string, logins: LoginSummary[], canFill: boolean, nothing:
 ];
 
 function lockMenu(minutes: number): HTMLElement {
-  const select = h('select', { 'aria-label': 'Lock when away for' });
-  for (const choice of LOCK_CHOICES) select.append(new Option(choice < 60 ? `${choice} min` : `${choice / 60} h`, String(choice), false, choice === minutes));
+  const select = h('select', { 'aria-label': 'Lock when unused for' });
+  for (const choice of LOCK_CHOICES) select.append(new Option(choice.name, String(choice.minutes), false, choice.minutes === minutes));
   select.addEventListener('change', () => void ask('set_lock_minutes', { minutes: Number(select.value) }));
   return h('label', { class: 'setting' }, 'Lock after', select);
 }

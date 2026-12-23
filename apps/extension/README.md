@@ -34,7 +34,7 @@ After a rebuild, press the reload button on Warden's card and reload the open pa
 
 ## What protects the vault
 
-- The encrypted account is in `chrome.storage.local`. The vault key is only in `chrome.storage.session`, which Chrome keeps in memory and content scripts cannot read. Locking, an idle or locked system, and closing the browser remove it.
+- The encrypted account is in `chrome.storage.local`. The vault key is only in `chrome.storage.session`, which Chrome keeps in memory and content scripts cannot read. Locking, two days without use, and closing the browser remove it. The popup can set a shorter time. Opening the popup or a menu and filling count as use.
 - The worker takes a page's address from Chrome, never from a message. A frame from another site than the page around it gets only the logins that fit both. Passkeys are answered only when every frame shares one origin.
 - Overlays are Warden's own pages in iframes, in a closed shadow root in the top layer. Each works only with a ticket for the document that opened it. A choice counts only when `IntersectionObserver` v2 says that nothing covers or fades the overlay, and it has neither appeared nor moved in the last 250 ms. This answers [DOM-based extension clickjacking](https://marektoth.com/blog/dom-based-extension-clickjacking/).
 - A menu opens for a press on the field or a key. It opens by itself only on the next step of a login the person just filled.
@@ -46,7 +46,7 @@ After a rebuild, press the reload button on Warden's card and reload the open pa
 |---|---|
 | all `http` and `https` sites | fields can be on any page, and the vault can be on any server |
 | `storage`, `unlimitedStorage` | the encrypted vault can be larger than the usual 10 MB |
-| `alarms`, `idle` | syncing every five minutes and locking |
+| `alarms` | syncing every five minutes and locking when unused |
 | `clipboardWrite`, `clipboardRead`, `offscreen` | a copied secret is removed after a minute, only if it is still on the clipboard |
 
 ## Test
