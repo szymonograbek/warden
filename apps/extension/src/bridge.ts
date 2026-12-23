@@ -1,4 +1,4 @@
-// Runs the Blood vault core, compiled to WebAssembly, behind a typed command interface.
+import type { Commands } from './commands.ts';
 
 export type Problem = { error: string; message: string };
 type Outgoing = { ticket: number; method: string; url: string; headers: Record<string, string>; body?: string };
@@ -37,31 +37,29 @@ export class Bridge {
   }
 
   static async open(module: WebAssembly.Module, device: { platform: string; name: string; id: string }, save: (account: string) => Promise<void>): Promise<Bridge> {
-    let memory: WebAssembly.Memory;
     const instance = await WebAssembly.instantiate(module, {
       env: {
         getentropy(pointer: number, length: number): number {
-          crypto.getRandomValues(new Uint8Array(memory.buffer, pointer, length));
+          crypto.getRandomValues(new Uint8Array(exports.memory.buffer, pointer, length));
           return 0;
         },
       },
     });
     const exports = instance.exports as unknown as Exports;
-    memory = exports.memory;
     exports.__wasm_call_ctors?.();
-    const parts = [device.platform, device.name, device.id].map((text) => encoder.encode(text));
-    const handle = withBuffers(exports, parts, ([a, b, c]) => exports.warden_open(a, parts[0].length, b, parts[1].length, c, parts[2].length));
+    const parts = [encoder.encode(device.platform), encoder.encode(device.name), encoder.encode(device.id)] as const;
+    const handle = withBuffers(exports, parts, ([platform, name, id]) => exports.warden_open(...platform, ...name, ...id));
     if (handle === 0n) throw new Error(`The vault core does not know the platform ${device.platform}`);
     return new Bridge(exports, handle, save);
   }
 
   /** Runs a command to its end, making the network requests it asks for. */
-  async run<Result = Record<string, unknown>>(command: { do: string } & Record<string, unknown>): Promise<Result> {
+  async run<Name extends keyof Commands>(command: { do: Name } & Commands[Name][0]): Promise<Commands[Name][1]> {
     let reply = this.#call(command);
     while (reply.send) reply = this.#call({ do: 'reply', ...(await exchange(reply.send)) });
     if (reply.save) await this.#save(reply.save);
     if (reply.then) await this.#finish(reply.then);
-    return reply as Result;
+    return reply as Commands[Name][1];
   }
 
   async #finish(pending: Reply): Promise<void> {
@@ -72,7 +70,7 @@ export class Bridge {
 
   #call(command: Record<string, unknown>): Reply {
     const request = encoder.encode(JSON.stringify(command));
-    const length = withBuffers(this.#exports, [request], ([pointer]) => this.#exports.warden_call(this.#handle, BigInt(Date.now()), pointer, request.length)) >>> 0;
+    const length = withBuffers(this.#exports, [request], ([text]) => this.#exports.warden_call(this.#handle, BigInt(Date.now()), ...text)) >>> 0;
     const pointer = this.#exports.blood_alloc(length, 16) >>> 0;
     try {
       this.#exports.warden_reply(this.#handle, pointer, length);
@@ -93,22 +91,27 @@ function checked(reply: Reply): Reply {
 
 async function exchange(request: Outgoing): Promise<{ ticket: number; status: number; body: string }> {
   try {
-    const response = await fetch(request.url, { method: request.method, headers: request.headers, body: request.body, credentials: 'omit', cache: 'no-store', redirect: 'error' });
+    const response = await fetch(request.url, { method: request.method, headers: request.headers, body: request.body ?? null, credentials: 'omit', cache: 'no-store', redirect: 'error' });
     return { ticket: request.ticket, status: response.status, body: await response.text() };
   } catch {
     throw new CommandFailed({ error: 'offline', message: 'The server did not answer. Check the address and your connection.' });
   }
 }
 
-function withBuffers<Result>(exports: Exports, parts: Uint8Array[], use: (pointers: number[]) => Result): Result {
-  const pointers = parts.map((part) => exports.blood_alloc(Math.max(part.length, 1), 16) >>> 0);
+type Buffer = [pointer: number, length: number];
+
+function withBuffers<const Parts extends readonly Uint8Array[], Result>(exports: Exports, parts: Parts, use: (buffers: { [Index in keyof Parts]: Buffer }) => Result): Result {
+  const buffers = parts.map((part): Buffer => {
+    const pointer = exports.blood_alloc(Math.max(part.length, 1), 16) >>> 0;
+    new Uint8Array(exports.memory.buffer, pointer, part.length).set(part);
+    return [pointer, part.length];
+  });
   try {
-    parts.forEach((part, i) => new Uint8Array(exports.memory.buffer, pointers[i], part.length).set(part));
-    return use(pointers);
+    return use(buffers as { [Index in keyof Parts]: Buffer });
   } finally {
-    parts.forEach((part, i) => {
-      new Uint8Array(exports.memory.buffer, pointers[i], part.length).fill(0);
-      exports.blood_free(pointers[i], Math.max(part.length, 1));
-    });
+    for (const [pointer, length] of buffers) {
+      new Uint8Array(exports.memory.buffer, pointer, length).fill(0);
+      exports.blood_free(pointer, Math.max(length, 1));
+    }
   }
 }

@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Warden",
+  "version": "0.1.0",
+  "description": "Fills logins, one-time codes and passkeys from your own Vaultwarden vault.",
+  "minimum_chrome_version": "127",
+  "icons": { "16": "icons/unlocked-16.png", "32": "icons/unlocked-32.png", "48": "icons/unlocked-48.png", "128": "icons/unlocked-128.png" },
+  "action": {
+    "default_title": "Warden",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/locked-16.png", "32": "icons/locked-32.png", "48": "icons/locked-48.png" }
+  },
+  "commands": { "_execute_action": { "suggested_key": { "default": "Ctrl+Shift+X", "mac": "Command+Shift+X" } } },
+  "background": { "service_worker": "worker.js", "type": "module" },
+  "permissions": ["alarms", "clipboardRead", "clipboardWrite", "idle", "offscreen", "storage", "unlimitedStorage"],
+  "host_permissions": ["https://*/*", "http://*/*"],
+  "content_scripts": [
+    { "matches": ["https://*/*", "http://*/*"], "js": ["page.js"], "run_at": "document_start", "all_frames": true, "world": "MAIN" },
+    { "matches": ["https://*/*", "http://*/*"], "js": ["content.js"], "run_at": "document_start", "all_frames": true }
+  ],
+  "web_accessible_resources": [
+    { "resources": ["menu.html", "save.html", "passkey.html"], "matches": ["https://*/*", "http://*/*"], "use_dynamic_url": true }
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' https:; base-uri 'none'; form-action 'none'"
+  }
+}

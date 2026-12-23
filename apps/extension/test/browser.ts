@@ -1,0 +1,114 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import puppeteer, { type Browser, type Extension, type Frame, type Page } from 'puppeteer-core';
+
+export async function waitFor<Value>(what: string, look: () => Promise<Value | null | undefined | false>, within = 5000): Promise<Value> {
+  const end = Date.now() + within;
+  while (Date.now() < end) {
+    const found = await look().catch(() => null);
+    if (found) return found;
+    await Bun.sleep(40);
+  }
+  throw new Error(`Waited ${within} ms for ${what}`);
+}
+
+export type Theme = 'light' | 'dark';
+export type OverlayName = 'menu' | 'save' | 'passkey';
+
+/** A separate Chrome with its own empty profile, in which test hosts reach this machine. */
+export class TestBrowser {
+  readonly browser: Browser;
+  readonly extension: Extension;
+
+  private constructor(browser: Browser, extension: Extension) {
+    this.browser = browser;
+    this.extension = extension;
+  }
+
+  static async open(chrome: string, extensionPath: string): Promise<TestBrowser> {
+    const profile = mkdtempSync(`${tmpdir()}/warden-ext-`);
+    console.log(`Chrome's profile for this run is ${profile}`);
+    const browser = await puppeteer.launch({
+      executablePath: chrome,
+      userDataDir: profile,
+      enableExtensions: true,
+      pipe: true,
+      defaultViewport: null,
+      args: ['--no-sandbox', '--ignore-certificate-errors', '--host-resolver-rules=MAP *.test 127.0.0.1, MAP *.example.com 127.0.0.1', '--window-size=1000,740', '--force-device-scale-factor=2'],
+    });
+    return new TestBrowser(browser, await browser.installExtension(extensionPath));
+  }
+
+  close(): Promise<void> {
+    return this.browser.close();
+  }
+
+  async page(theme: Theme = 'light'): Promise<Page> {
+    const page = await this.browser.newPage();
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]);
+    return page;
+  }
+
+  /** Opens the real toolbar popup over the page. */
+  async popup(page: Page, theme: Theme = 'light'): Promise<Page> {
+    await page.bringToFront();
+    await page.triggerExtensionAction(this.extension);
+    return this.openedPopup(theme);
+  }
+
+  async openedPopup(theme: Theme = 'light'): Promise<Page> {
+    const target = await this.browser.waitForTarget((candidate) => candidate.url().endsWith('/popup.html'), { timeout: 5000 });
+    const popup = await target.asPage();
+    await popup.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]);
+    await popup.waitForSelector('main > *');
+    return popup;
+  }
+
+  async stopWorker(): Promise<void> {
+    const target = await this.browser.waitForTarget((candidate) => candidate.type() === 'service_worker');
+    const worker = await target.worker();
+    await worker?.close();
+    await waitFor('the worker to stop', async () => !this.browser.targets().some((candidate) => candidate.type() === 'service_worker'));
+  }
+
+  async overlay(page: Page, name: OverlayName, within?: number): Promise<Frame> {
+    const frame = await waitFor(`the ${name} overlay`, async () => page.frames().find((candidate) => candidate.url().includes(`/${name}.html`)), within);
+    await waitFor(`the ${name} overlay's content`, () => frame.$('main > *'));
+    return frame;
+  }
+
+  hasOverlay(page: Page, name: OverlayName): boolean {
+    return page.frames().some((candidate) => candidate.url().includes(`/${name}.html`));
+  }
+}
+
+/** Where something inside an overlay is on the page, for clicks with the real mouse. */
+export async function placeOf(overlay: Frame, selector: string): Promise<{ x: number; y: number }> {
+  const inside = await overlay.$eval(selector, (element) => {
+    const box = element.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  });
+  let x = inside.x + 1;
+  let y = inside.y + 1;
+  let around = overlay.parentFrame();
+  const host = await around?.evaluate(() => {
+    const box = [...document.querySelectorAll('[popover=manual]')].at(-1)?.getBoundingClientRect();
+    return { x: box?.x ?? 0, y: box?.y ?? 0 };
+  });
+  x += host?.x ?? 0;
+  y += host?.y ?? 0;
+  while (around?.parentFrame()) {
+    const box = await (await around.frameElement())?.boundingBox();
+    x += box?.x ?? 0;
+    y += box?.y ?? 0;
+    around = null;
+  }
+  return { x, y };
+}
+
+export async function clickIn(page: Page, overlay: Frame, selector: string): Promise<void> {
+  const { x, y } = await placeOf(overlay, selector);
+  await page.mouse.move(x - 4, y - 2);
+  await Bun.sleep(450);
+  await page.mouse.click(x, y);
+}
