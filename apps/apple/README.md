@@ -87,7 +87,7 @@ An MCP client can point straight into the app:
 { "mcpServers": { "warden": { "command": "/Applications/Warden.app/Contents/Helpers/warden", "args": ["mcp"] } } }
 ```
 
-Requests show up as a number in the menu bar, as a notification if you allow it, and under Agent access. `apps/cli/README.md` describes the command.
+Requests show up as a number in the menu bar, or on the Dock icon while "Show in Menu Bar" in the Warden menu is off, as a notification if you allow it, and under Agent access. `apps/cli/README.md` describes the command.
 
 ## Test
 

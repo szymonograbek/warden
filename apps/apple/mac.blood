@@ -9,6 +9,7 @@ pub shareable extern service NativeMac {
     fn keep_sidebar_width(width: f32) = "warden_keep_sidebar_width"
     fn is_visible(title: [u8]) -> bool = "warden_is_visible"
     fn set_waiting(count: u32) = "warden_set_waiting"
+    fn switch_menu_bar_icon() = "warden_switch_menu_bar_icon"
     fn notify(id: [u8], title: [u8], text: [u8]) = "warden_notify"
     fn withdraw(id: [u8]) = "warden_withdraw"
     fn quit() = "warden_quit"

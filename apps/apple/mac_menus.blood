@@ -2,7 +2,7 @@ namespace apple.mac
 
 @derive(Copy, Eq)
 enum Command {
-    Open, Quick, Lock, NewItem, Save, Search, Sync, Edit, Favorite, Archive, Trash, CopyMain, CopyUsername, CopyCode, Agents, Quit
+    Open, Quick, Lock, NewItem, Save, Search, Sync, Edit, Favorite, Archive, Trash, CopyMain, CopyUsername, CopyCode, Agents, SwitchMenuBarIcon, Quit
     ThemeChanged, BecameActive
 }
 
@@ -16,7 +16,7 @@ struct MenuItem { menu: str, title: str, key: u32 = 0, mods: u32 = 0, needs: Sta
 const SHIFT: u32 = 1
 const OPTION: u32 = 2
 
-const MENU_ITEMS: [MenuItem; 28] = [
+const MENU_ITEMS: [MenuItem; 29] = [
     MenuItem { menu: "Warden", title: "Quick Access", key: ' ', mods: SHIFT, command: .Quick }
     MenuItem { menu: "Warden", title: "Lock", key: 'l', needs: .VaultOpen, command: .Lock }
     MenuItem { menu: "Warden", title: "" }
@@ -43,6 +43,7 @@ const MENU_ITEMS: [MenuItem; 28] = [
     MenuItem { menu: "", title: "" }
     MenuItem { menu: "", title: "Lock", needs: .VaultOpen, command: .Lock }
     MenuItem { menu: "", title: "" }
+    MenuItem { menu: "", title: "Hide from Menu Bar", command: .SwitchMenuBarIcon }
     MenuItem { menu: "", title: "Quit Warden", command: .Quit }
     MenuItem { menu: "Warden", title: "Quit Warden", key: 'q', command: .Quit }
 ]
@@ -85,7 +86,7 @@ fn Desk.standing(d: Desk) -> u32 {
     standing.rank()
 }
 
-fn Desk.obey(mut d: Desk, command: Command) needs { std.sys.Clock, apple.NativeSys } {
+fn Desk.obey(mut d: Desk, command: Command) needs { std.sys.Clock, apple.NativeSys, NativeMac } {
     let in_quick = d.app.model.quick is .Some(_)
     let acts: Vec<apple.Act> = match command {
         .Open => [.ShowApp]
@@ -103,6 +104,10 @@ fn Desk.obey(mut d: Desk, command: Command) needs { std.sys.Clock, apple.NativeS
         .CopyUsername => d.app.send(if in_quick { .Quick(.CopyUsername) } else { .Browse(.CopyUsername) })
         .CopyCode => d.app.send(if in_quick { .Quick(.CopyCode) } else { .Browse(.CopyCode) })
         .Agents => d.app.show_agents()
+        .SwitchMenuBarIcon => {
+            NativeMac.switch_menu_bar_icon()
+            []
+        }
         .Quit => {
             d.quit_by = .Some(apple.seconds_now() + QUIT_WAIT_SECONDS)
             []

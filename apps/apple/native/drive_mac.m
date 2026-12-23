@@ -65,6 +65,22 @@ static void choose(NSString *title) {
     }
 }
 
+static void report_icon(void) {
+    for (NSWindow *window in NSApp.windows)
+        if ([window.className isEqualToString:@"NSStatusBarWindow"]) NSLog(@"icon shown=%d frame=%@", [[window valueForKey:@"statusItem"] isVisible], NSStringFromRect(window.frame));
+    NSLog(@"dock badge='%@' switch=%ld", NSApp.dockTile.badgeLabel, [NSApp.mainMenu.itemArray[0].submenu itemWithTitle:@"Show in Menu Bar"].state);
+}
+
+static void choose_in_icon(NSString *title) {
+    for (NSWindow *window in NSApp.windows) {
+        if (![window.className isEqualToString:@"NSStatusBarWindow"]) continue;
+        NSMenu *menu = [[window valueForKey:@"statusItem"] menu];
+        NSLog(@"icon menu: %@", [[menu.itemArray valueForKey:@"title"] componentsJoinedByString:@" | "]);
+        NSMenuItem *item = [menu itemWithTitle:title];
+        [NSApp sendAction:item.action to:item.target from:item];
+    }
+}
+
 static void obey(NSString *line) {
     NSRange space = [line rangeOfString:@" "];
     NSString *verb = space.location == NSNotFound ? line : [line substringToIndex:space.location];
@@ -99,6 +115,8 @@ static void obey(NSString *line) {
         press(mods & NSEventModifierFlagShift ? typed.uppercaseString : typed, known ? [known[1] unsignedShortValue] : 0, mods);
     }
     if ([verb isEqualToString:@"menu"]) choose(rest);
+    if ([verb isEqualToString:@"iconmenu"]) choose_in_icon(rest);
+    if ([verb isEqualToString:@"icon"]) report_icon();
     if ([verb isEqualToString:@"hotkey"]) press_hotkey();
     if ([verb isEqualToString:@"board"]) NSLog(@"pasteboard types=%@ length=%lu", NSPasteboard.generalPasteboard.types, [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString].length);
     if ([verb isEqualToString:@"shot"]) shoot(front(), rest);
