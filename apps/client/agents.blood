@@ -1,0 +1,177 @@
+namespace client
+
+/// The Warden agent on this computer, which lends items to programs. It can be missing or busy, so neither call waits long.
+pub shareable service Agent {
+    fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble };
+    /// Starts the agent that came with this app, unless one runs already.
+    fn start();
+}
+
+/// For an iPhone, which has no agent.
+pub layer NoAgent: Agent {
+    fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } { fail leases.trouble(.NoAgent, "This device has no agent.") }
+    fn start() {}
+}
+
+/// The agent of the `warden` command. The app brings its own copy in `Warden.app/Contents/Helpers`:
+/// next to the app's program, `Warden` and `warden` would be the same file on most Macs.
+pub layer LocalAgent: Agent needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock } {
+    fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } {
+        provide { std.sys.Unix.Live, std.sys.SystemEnv } { leases.ask_within(leases.Home.find()?, request, std.time.seconds(2))? }
+    }
+    fn start() {
+        try {
+            let home = provide { std.sys.SystemEnv } { leases.Home.find()? }
+            let contents = std.path.parent(std.path.parent(std.sys.Process.self_path()?)?)?
+            let program = std.path.join(contents, "Helpers/warden")
+            let is_running = provide { std.sys.Unix.Live } { leases.is_agent_running(home) }
+            if !is_running && std.sys.Fs.exists(program)? { leases.launch_agent(home, program)? }
+        } catch { _ => return }
+    }
+}
+
+/// Whether the agent still has to get the vault's key after an unlock.
+@derive(Copy, Eq)
+priv enum Handover {
+    Settled
+    Due
+    WaitingForAgent
+}
+
+priv const AGENT_UNLOCK_SECONDS: i64 = 8 * 60 * 60
+
+priv fn is_same_account(status: leases.AgentStatus, saved: session.SavedAccount) -> bool {
+    status.server == saved.server && std.text.eq_ignore_ascii_case(status.email, saved.email)
+}
+
+/// What changed about agents since the last call, or nothing. Call it every second or two, and after each effect:
+/// the first call after an unlock also starts the agent and unlocks it.
+pub fn Client.agents_changed(mut client: Client, now: i64) -> Option<screens.HostMsg> needs { Agent } {
+    if client.open is .None { return .None }
+    if client.handover != .Settled { client.hand_over(now) }
+    let overview = client.overview()
+    if overview == client.shown_overview { return .None }
+    client.shown_overview = overview.clone()
+    .Some(.AgentsChanged(if overview is .Some(current) { access_in(current) } else { screens.AgentAccess {} }))
+}
+
+/// What agents ask for and hold, or nothing when no agent runs for this account.
+pub fn Client.agent_access(client: Client) -> Option<screens.AgentAccess> needs { Agent } {
+    if client.overview() is .Some(overview) { .Some(access_in(overview)) } else { .None }
+}
+
+priv fn Client.overview(client: Client) -> Option<leases.Overview> needs { Agent } {
+    let .Some(saved) = client.saved else { return .None }
+    if (try Agent.ask(.Overview)) is .Ok(.Overview { overview }) && is_same_account(overview.status, saved) { .Some(overview.clone()) } else { .None }
+}
+
+priv fn Client.hand_over(mut client: Client, now: i64) needs { Agent } {
+    if client.handover == .Due { Agent.start() }
+    client.handover = .Settled
+    let .Some(open) = client.open else { return }
+    let key = encoded_key(open.live.user_key)
+    defer std.text.zeroize(mut key)
+    match (try Agent.ask(.Status)) {
+        .Ok(.Status { status }) => {
+            if !is_same_account(status, open.live.account) { return }
+            let left = if status.locks_at is .Some(until) { until.to_i64() - now } else { 0 }
+            let _ = try Agent.ask(.Unlock { proof: .UserKey { base64: key.clone() }, seconds: std.num.max(left, AGENT_UNLOCK_SECONDS).to_u64() })
+        }
+        .Err(leases.Trouble { problem: .NotSignedIn, .. }) => {
+            let account = open.live.account.clone()
+            account.sync = EMPTY_SYNC.clone()
+            let _ = try Agent.ask(.UseAccount { account: account.to_text(), key: key.clone(), seconds: AGENT_UNLOCK_SECONDS.to_u64() })
+        }
+        .Err(leases.Trouble { problem: .NoAgent, .. }) => client.handover = .WaitingForAgent
+        _ => {}
+    }
+}
+
+/// The agent reads the vault from the server itself. A whole vault can be longer than the agent accepts.
+priv const EMPTY_SYNC: str = "{\"profile\":{},\"folders\":[],\"ciphers\":[]}"
+
+priv fn encoded_key(user_key: bitwarden.SymmetricKey) -> str {
+    let encoded = user_key.to_encoded()
+    defer std.mem.volatile_zero_slice(mut encoded)
+    std.enc.base64_str(encoded, .Standard)
+}
+
+fn Client.lock_agent(client: Client) needs { Agent } {
+    let .Some(open) = client.open else { return }
+    if (try Agent.ask(.Status)) is .Ok(.Status { status }) && is_same_account(status, open.live.account) { let _ = try Agent.ask(.Lock) }
+}
+
+/// Approves with the key that the proof itself opened, so the agent does not have to trust this app's word.
+fn Client.approve(mut client: Client, request_id: str, proof: screens.Proof, now: i64) -> Answer needs { Agent, KeyStore } {
+    match client.proven_key(proof, "let an agent use your vault") {
+        .Err(refusal) => answer(move refusal)
+        .Ok(key) => {
+            defer std.mem.volatile_zero_slice(mut key)
+            let approval = leases.Request.ApproveLease { lease: request_id.clone(), proof: .UserKey { base64: std.enc.base64_str(key, .Standard) } }
+            let reply: screens.HostMsg = match (try Agent.ask(approval)) {
+                .Ok(_) => .ProofAccepted
+                .Err(trouble) => .ProofRefused(explain_agent(trouble))
+            }
+            client.with_agents(move reply, now)
+        }
+    }
+}
+
+/// The screens take a request away before the agent has answered, so what the agent holds is always sent back.
+fn Client.tell_agent(mut client: Client, request: leases.Request, now: i64) -> Answer needs { Agent } {
+    let _ = try Agent.ask(request)
+    client.shown_overview = .None
+    match client.agents_changed(now) {
+        .Some(changed) => answer(changed)
+        .None => nothing()
+    }
+}
+
+priv fn Client.with_agents(mut client: Client, move reply: screens.HostMsg, now: i64) -> Answer needs { Agent } {
+    let replies: Vec<screens.HostMsg> = [move reply]
+    client.shown_overview = .None
+    if client.agents_changed(now) is .Some(changed) { replies.push(changed) }
+    Answer { replies, sync_next: false }
+}
+
+priv fn explain_agent(trouble: leases.Trouble) -> str {
+    match trouble.problem {
+        .LeaseRefused => "This request was already answered, or it waited too long."
+        .NoAgent => "Warden's agent isn't running any more. The program has to ask again."
+        .Locked => "Warden's agent is locked. Lock Warden, unlock it, and let the program ask again."
+        _ => leases.on_one_line(trouble.message, 300)
+    }
+}
+
+priv fn access_in(overview: leases.Overview) -> screens.AgentAccess {
+    let access = screens.AgentAccess {}
+    for lease in overview.leases {
+        let id = lease.id.clone()
+        let agent = leases.on_one_line(lease.agent, 60)
+        let items = [leases.on_one_line(item.name, 200) for item in lease.items]
+        let reads_values = lease.access == .Read
+        match lease.state {
+            .Waiting { .. } => access.requests.push(screens.AgentRequest { id, agent, items, reason: leases.on_one_line(lease.reason, 500), seconds: lease.seconds.to_i64(), reads_values, asked_at: lease.asked_at.to_i64() })
+            .Active { until } => access.leases.push(screens.Lease { id, agent, items, reads_values, expires_at: until.to_i64() })
+            _ => {}
+        }
+    }
+    for back in 1..=overview.activity.len() {
+        let done = overview.activity[overview.activity.len() - back]
+        if shown_event(done.event) is .Some(event) { access.activity.push(screens.Activity { at: done.at.to_i64(), agent: leases.on_one_line(done.agent, 60), event, items: [leases.on_one_line(name, 200) for name in done.items] }) }
+    }
+    access
+}
+
+priv fn shown_event(event: leases.AuditEvent) -> Option<screens.AgentEvent> {
+    match event {
+        .Requested => .Some(.Asked)
+        .Approved => .Some(.Approved)
+        .Denied => .Some(.Denied)
+        .Used => .Some(.Used)
+        .Refused => .Some(.Refused)
+        .Revoked => .Some(.Revoked)
+        .Expired | .Unanswered => .Some(.Expired)
+        .SignedIn | .Unlocked | .Locked | .WrongPassword | .Revealed | .Changed => .None
+    }
+}

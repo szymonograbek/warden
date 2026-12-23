@@ -49,7 +49,7 @@ priv fn note(name: str) -> vault.Item {
     }
 }
 
-priv fn signed_in() -> Client needs { session.Server, KeyStore, std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+priv fn signed_in() -> Client needs { session.Server, KeyStore, Agent, std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     let client = Client.start("/warden", .Mac, "Mac")?
     let _ = client.perform(.SignIn { account: account(), password: PASSWORD, two_factor_code: .None }, 100)
     let _ = client.perform(.SignIn { account: account(), password: PASSWORD, two_factor_code: .Some("123456") }, 100)
@@ -57,7 +57,7 @@ priv fn signed_in() -> Client needs { session.Server, KeyStore, std.sys.Fs, std.
 }
 
 test "a new device asks for a sign-in, then for the second step, then opens" {
-    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore } {
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore, NoAgent } {
         let client = Client.start("/warden", .Mac, "Mac")?
         assert client.greeting() is .NeedsSignIn
         let first = client.perform(.SignIn { account: account(), password: PASSWORD, two_factor_code: .None }, 100)
@@ -68,7 +68,7 @@ test "a new device asks for a sign-in, then for the second step, then opens" {
 }
 
 test "a signed-in device unlocks again without a connection and says it is offline" {
-    provide { std.sys.Random.Live, std.sys.MemFs, NoKeyStore } {
+    provide { std.sys.Random.Live, std.sys.MemFs, NoKeyStore, NoAgent } {
         provide { OneAccount } { let _ = signed_in()? }
         provide { Unreachable } {
             let client = Client.start("/warden", .Mac, "Mac")?
@@ -83,7 +83,7 @@ test "a signed-in device unlocks again without a connection and says it is offli
 }
 
 test "a saved item comes back with the server's ID, and a failed change puts the item back" {
-    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore } {
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore, NoAgent } {
         let client = signed_in()?
         let saved = client.perform(.Save(note("Shop")), 100)
         assert saved.replies[0] is .Saved(item) && item.id == "7" && item.name == "Shop"
@@ -94,7 +94,7 @@ test "a saved item comes back with the server's ID, and a failed change puts the
 }
 
 test "a locked vault gives nothing away" {
-    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore } {
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore, NoAgent } {
         let client = signed_in()?
         let _ = client.perform(.Lock, 100)
         assert client.perform(.Save(note("Shop")), 100).replies[0] is .SaveFailed(_)
@@ -104,7 +104,7 @@ test "a locked vault gives nothing away" {
 }
 
 test "the key behind Touch ID unlocks the vault and proves the person is there" {
-    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount } {
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoAgent } {
         let key = provide { NoKeyStore } { signed_in()?.kept_key() }
         provide { FixedKey(key) } {
             let client = Client.start("/warden", .Mac, "Mac")?
@@ -131,7 +131,7 @@ test "each login with a one-time password shows its current code" {
 }
 
 test "saving again after a conflict replaces the other version, but only for the same edit" {
-    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore } {
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore, NoAgent } {
         let client = signed_in()?
         let _ = client.perform(.Save(note("Shop")), 100)
         let old_edit = vault.Item { id: "7", revised_at: "2026-01-01T00:00:00Z", ..note("Mine") }
@@ -141,5 +141,98 @@ test "saving again after a conflict replaces the other version, but only for the
         assert client.perform(.Save(older_edit), 100).replies[0] is .SaveFailed(_)
         assert client.perform(.Save(old_edit.clone()), 100).replies[0] is .SaveFailed(_)
         assert client.perform(.Save(old_edit), 100).replies[0] is .Saved(item) && item.name == "Mine"
+    }
+}
+
+priv const AGENT_LEASE: str = "lease-1"
+
+/// An agent for this account that notes what it is asked and holds one request.
+priv layer Listening(asked: std.sync.Sink<leases.Request>, signed_in: bool): Agent {
+    fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } {
+        let _ = asked.send(request.clone())
+        let status = leases.AgentStatus { server: "https://vault.example.com", email: ACCOUNT_EMAIL.clone(), locks_at: .None, items: 1, unreadable: 0, waiting_leases: 1, active_leases: 0 }
+        match request {
+            .Status => if signed_in { .Status { status } } else { fail leases.trouble(.NotSignedIn, "") }
+            .Overview => .Overview { overview: leases.Overview { status, leases: [waiting_lease()], activity: [leases.Activity { at: 90, event: .Requested, agent: "claude", items: ["Shop"] }, leases.Activity { at: 95, event: .Unanswered, agent: "codex", items: ["Bank"] }] } }
+            .ApproveLease { lease, .. } if lease != AGENT_LEASE => fail leases.trouble(.LeaseRefused, "gone")
+            _ => .Done
+        }
+    }
+    fn start() {}
+}
+
+priv fn waiting_lease() -> leases.Lease {
+    leases.Lease { id: AGENT_LEASE, items: [leases.ItemRef { id: "7", name: "Shop\u{202e}" }], access: .Read, reason: "buy\nmilk", requester: "claude (7)", agent: "claude", asked_at: 90, seconds: 600, state: .Waiting { until: 690 } }
+}
+
+priv fn heard(asked: std.sync.Channel<leases.Request>) -> Vec<leases.Request> {
+    let all: Vec<leases.Request> = []
+    while asked.try_recv() is .Ok(request) { if !(request is .Status | .Overview) { all.push(request) } }
+    all
+}
+
+test "unlocking unlocks the agent once, and what agents ask for reaches the screens" {
+    let asked = std.sync.Channel.unbounded<leases.Request>()
+    defer std.sync.Channel.release(move asked)
+    let sink = asked.sink()
+    defer std.sync.Sink.release(move sink)
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore, Listening(sink, true) } {
+        let client = signed_in()?
+        let key = std.enc.base64_str(client.kept_key(), .Standard)
+        assert heard(asked).is_empty()
+        let .Some(.AgentsChanged(access)) = client.agents_changed(100) else { fail NotFound {} }
+        assert heard(asked) == [leases.Request.Unlock { proof: .UserKey { base64: key }, seconds: 28800 }]
+        assert access.requests.len() == 1 && access.leases.is_empty() && access.requests[0].reads_values && access.requests[0].asked_at == 90
+        assert !access.requests[0].reason.contains("\n") && !access.requests[0].items[0].contains("\u{202e}")
+        assert access.activity.len() == 2 && access.activity[0].agent == "codex" && access.activity[0].event == .Expired
+        assert client.agents_changed(101).is_none() && heard(asked).is_empty()
+        let _ = client.perform(.Lock, 102)
+        assert heard(asked) == [leases.Request.Lock]
+        assert client.agents_changed(103).is_none()
+    }
+}
+
+test "an approval reaches the agent only after a proof, with the key that the proof opened" {
+    let asked = std.sync.Channel.unbounded<leases.Request>()
+    defer std.sync.Channel.release(move asked)
+    let sink = asked.sink()
+    defer std.sync.Sink.release(move sink)
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore, Listening(sink, true) } {
+        let client = signed_in()?
+        let proof = leases.Proof.UserKey { base64: std.enc.base64_str(client.kept_key(), .Standard) }
+        let _ = client.agents_changed(100)
+        let _ = heard(asked)
+        let refused = client.perform(.Approve { request_id: AGENT_LEASE, proof: .Password("wrong") }, 100)
+        assert refused.replies[0] is .ProofRefused(_) && heard(asked).is_empty()
+        let approved = client.perform(.Approve { request_id: AGENT_LEASE, proof: .Password(PASSWORD) }, 100)
+        assert approved.replies[0] is .ProofAccepted && approved.replies[1] is .AgentsChanged(_)
+        assert heard(asked) == [leases.Request.ApproveLease { lease: AGENT_LEASE, proof: proof.clone() }]
+        let gone = client.perform(.Approve { request_id: "lease-0", proof: .Password(PASSWORD) }, 100)
+        assert gone.replies[0] is .ProofRefused(_)
+        let _ = heard(asked)
+        assert client.perform(.Deny(AGENT_LEASE), 100).replies[0] is .AgentsChanged(_)
+        let _ = client.perform(.Revoke(AGENT_LEASE), 100)
+        assert heard(asked) == [leases.Request.DenyLease { lease: AGENT_LEASE }, .RevokeLease { lease: AGENT_LEASE }]
+    }
+}
+
+test "an agent without an account gets this one, and a missing agent changes nothing" {
+    let asked = std.sync.Channel.unbounded<leases.Request>()
+    defer std.sync.Channel.release(move asked)
+    let sink = asked.sink()
+    defer std.sync.Sink.release(move sink)
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore } {
+        provide { Listening(sink, false) } {
+            let client = signed_in()?
+            let _ = client.agents_changed(100)
+            let sent = heard(asked)
+            assert sent.len() == 1 && sent[0] is .UseAccount { account, .. } && session.SavedAccount.from_text(account)?.email == ACCOUNT_EMAIL
+        }
+        provide { NoAgent } {
+            let client = signed_in()?
+            assert client.agents_changed(100).is_none() && client.agent_access().is_none()
+            assert client.perform(.Deny("x"), 100).replies.is_empty()
+            assert client.perform(.Approve { request_id: "x", proof: .Password(PASSWORD) }, 100).replies[0] is .ProofRefused(_)
+        }
     }
 }
