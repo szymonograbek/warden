@@ -1,7 +1,7 @@
 namespace warden
 
-priv fn lease_named(id: str, state: LeaseState) -> Lease {
-    Lease { id: id.clone(), items: [ItemRef { id: "item-1", name: "Bank\nItems:\n  Harmless" }], access: .Read, reason: "deploy\u{1b}[2J", requester: "claude (7)", seconds: 3600, state }
+priv fn lease_named(id: str, state: leases.LeaseState) -> leases.Lease {
+    leases.Lease { id: id.clone(), items: [leases.ItemRef { id: "item-1", name: "Bank\nItems:\n  Harmless" }], access: .Read, reason: "deploy\u{1b}[2J", requester: "claude (7)", agent: "claude", asked_at: 0, seconds: 3600, state }
 }
 
 test "the approval text says that values are read and stays honest about odd names" {
@@ -11,7 +11,7 @@ test "the approval text says that values are read and stays honest about odd nam
 }
 
 test "approving without an id works only when one request waits" {
-    let waiting = LeaseState.Waiting { until: 100 }
+    let waiting = leases.LeaseState.Waiting { until: 100 }
     assert waiting_lease([lease_named("a", waiting), lease_named("b", .Denied)], .None)?.id == "a"
     assert (try waiting_lease([lease_named("a", waiting), lease_named("b", waiting)], .None)).is_err()
     assert (try waiting_lease([lease_named("b", .Denied)], .None)).is_err()

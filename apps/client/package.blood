@@ -1,11 +1,12 @@
 Package {
     name: "client"
     version: "0.1.0"
-    caps: [.Fs, .Random]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random]
     deps: [
         Dep { name: "screens", allow_ffi: true }
         Dep { name: "session", caps: [.Random] }
         Dep { name: "bitwarden", caps: [.Random] }
+        Dep { name: "leases", caps: [.Clock, .Env, .Fs, .Net, .Process] }
         Dep { name: "vault" }
         Dep { name: "otp" }
         Dep { name: "generator", caps: [.Random] }

@@ -7,53 +7,11 @@ priv const MAX_WAITING_LEASES: u64 = 50
 priv const MAX_ENDED_LEASES: u64 = 100
 priv const MAX_REASON_BYTES: u64 = 500
 
-@derive(Eq, Show, std.Json)
-pub struct ItemRef {
-    pub id: str
-    pub name: str
-}
-
-@derive(Copy, Eq, Show, std.Json)
-pub enum Access {
-    Run
-    Read
-    SignOnce
-}
-
-@derive(Copy, Eq, Show, std.Json)
-pub enum Purpose {
-    Run
-    Read
-    Sign
-}
-
-@derive(Copy, Eq, Show, std.Json)
-pub enum LeaseState {
-    Waiting { until: u64 }
-    Active { until: u64 }
-    Denied
-    Revoked
-    Expired
-    Unanswered
-    Used
-}
-
-@derive(Eq, Show, std.Json)
-pub struct Lease {
-    pub id: str
-    pub items: Vec<ItemRef>
-    pub access: Access
-    pub reason: str
-    pub requester: str
-    pub seconds: u64
-    pub state: LeaseState
-}
-
 pub struct LeaseRequest {
-    pub items: Vec<ItemRef>
-    pub access: Access
+    pub items: Vec<leases.ItemRef>
+    pub access: leases.Access
     pub reason: str
-    pub requester: str
+    pub requester: Requester
     pub seconds: u64
 }
 
@@ -65,33 +23,35 @@ pub enum LeaseRefusal {
     BadDuration
     TooManyWaiting
     Unknown { id: str }
-    NotWaiting { state: LeaseState }
-    NotActive { state: LeaseState }
+    NotWaiting { state: leases.LeaseState }
+    NotActive { state: leases.LeaseState }
     ItemNotCovered { item: str }
     RunOnly
 }
 
 pub struct LeaseBook {
-    priv leases: Vec<Lease>
+    priv leases: Vec<leases.Lease>
 }
 
 pub fn LeaseBook.new() -> LeaseBook { LeaseBook { leases: [] } }
 
-pub fn LeaseBook.leases(book: LeaseBook) -> [Lease] from { book } { book.leases.view_of() }
+pub fn LeaseBook.leases(book: LeaseBook) -> [leases.Lease] from { book } { book.leases.view_of() }
 
-pub fn LeaseBook.request(mut book: LeaseBook, request: LeaseRequest, id: str, now: u64) -> Lease fails { LeaseRefusal } {
+pub fn LeaseBook.request(mut book: LeaseBook, request: LeaseRequest, id: str, now: u64) -> leases.Lease fails { LeaseRefusal } {
     if request.items.is_empty() { fail .NoItems }
     if request.reason.trim().is_empty() { fail .NoReason }
     if request.reason.len() > MAX_REASON_BYTES { fail .ReasonTooLong }
     if request.seconds == 0 || request.seconds > MAX_LEASE_SECONDS { fail .BadDuration }
     if book.waiting_count() >= MAX_WAITING_LEASES { fail .TooManyWaiting }
     let answer_within = if request.access is .SignOnce { SIGNATURE_SECONDS } else { APPROVAL_SECONDS }
-    let lease = Lease {
+    let lease = leases.Lease {
         id: id.clone()
         items: request.items.clone()
         access: request.access
         reason: request.reason.trim()
-        requester: request.requester.clone()
+        requester: request.requester.chain.clone()
+        agent: request.requester.name.clone()
+        asked_at: now
         seconds: request.seconds
         state: .Waiting { until: now + answer_within }
     }
@@ -100,28 +60,28 @@ pub fn LeaseBook.request(mut book: LeaseBook, request: LeaseRequest, id: str, no
     lease
 }
 
-pub fn LeaseBook.get(book: LeaseBook, id: str) -> Lease fails { LeaseRefusal } { book.leases[book.index_of(id)?].clone() }
+pub fn LeaseBook.get(book: LeaseBook, id: str) -> leases.Lease fails { LeaseRefusal } { book.leases[book.index_of(id)?].clone() }
 
-pub fn LeaseBook.approve(mut book: LeaseBook, id: str, now: u64) -> Lease fails { LeaseRefusal } {
+pub fn LeaseBook.approve(mut book: LeaseBook, id: str, now: u64) -> leases.Lease fails { LeaseRefusal } {
     let at = book.waiting_index(id)?
     book.leases[at].state = .Active { until: now + book.leases[at].seconds }
     book.leases[at].clone()
 }
 
-pub fn LeaseBook.deny(mut book: LeaseBook, id: str) -> Lease fails { LeaseRefusal } {
+pub fn LeaseBook.deny(mut book: LeaseBook, id: str) -> leases.Lease fails { LeaseRefusal } {
     let at = book.waiting_index(id)?
     book.leases[at].state = .Denied
     book.leases[at].clone()
 }
 
-pub fn LeaseBook.revoke(mut book: LeaseBook, id: str) -> Lease fails { LeaseRefusal } {
+pub fn LeaseBook.revoke(mut book: LeaseBook, id: str) -> leases.Lease fails { LeaseRefusal } {
     let at = book.index_of(id)?
     if !book.leases[at].is_live() { fail .NotActive { state: book.leases[at].state } }
     book.leases[at].state = .Revoked
     book.leases[at].clone()
 }
 
-pub fn LeaseBook.check_use(book: LeaseBook, id: str, item: ItemRef, purpose: Purpose) fails { LeaseRefusal } {
+pub fn LeaseBook.check_use(book: LeaseBook, id: str, item: leases.ItemRef, purpose: leases.Purpose) fails { LeaseRefusal } {
     let lease = book.get(id)?
     if !(lease.state is .Active { .. }) { fail .NotActive { state: lease.state } }
     if !lease.names(item.id) { fail .ItemNotCovered { item: item.name.clone() } }
@@ -130,7 +90,7 @@ pub fn LeaseBook.check_use(book: LeaseBook, id: str, item: ItemRef, purpose: Pur
 
 pub fn LeaseBook.signing_lease(book: LeaseBook, item_id: str) -> Option<str> {
     for lease in book.leases {
-        if lease.state is .Active { .. } && lease.names(item_id) && lease.access != Access.SignOnce { return .Some(lease.id.clone()) }
+        if lease.state is .Active { .. } && lease.names(item_id) && lease.access != leases.Access.SignOnce { return .Some(lease.id.clone()) }
     }
     .None
 }
@@ -140,10 +100,10 @@ pub fn LeaseBook.mark_used(mut book: LeaseBook, id: str) fails { LeaseRefusal } 
     book.leases[at].state = .Used
 }
 
-pub fn LeaseBook.end_overdue(mut book: LeaseBook, now: u64) -> Vec<Lease> {
-    let ended: Vec<Lease> = []
+pub fn LeaseBook.end_overdue(mut book: LeaseBook, now: u64) -> Vec<leases.Lease> {
+    let ended: Vec<leases.Lease> = []
     for lease in mut book.leases {
-        let next: Option<LeaseState> = match lease.state {
+        let next: Option<leases.LeaseState> = match lease.state {
             .Waiting { until } if until <= now => .Some(.Unanswered)
             .Active { until } if until <= now => .Some(.Expired)
             _ => .None
@@ -164,8 +124,8 @@ pub fn LeaseBook.next_deadline(book: LeaseBook) -> Option<u64> {
     soonest
 }
 
-pub fn LeaseBook.end_all(mut book: LeaseBook) -> Vec<Lease> {
-    let ended: Vec<Lease> = []
+pub fn LeaseBook.end_all(mut book: LeaseBook) -> Vec<leases.Lease> {
+    let ended: Vec<leases.Lease> = []
     for lease in book.leases {
         if lease.is_live() { ended.push(lease.clone()) }
     }
@@ -173,33 +133,16 @@ pub fn LeaseBook.end_all(mut book: LeaseBook) -> Vec<Lease> {
     ended
 }
 
-pub fn Lease.is_waiting(lease: Lease) -> bool { lease.state is .Waiting { .. } }
-
-pub fn Lease.is_live(lease: Lease) -> bool { lease.state.deadline().is_some() }
-
-priv fn LeaseState.deadline(state: LeaseState) -> Option<u64> {
-    match state {
-        .Waiting { until } | .Active { until } => .Some(until)
-        .Denied | .Revoked | .Expired | .Unanswered | .Used => .None
-    }
-}
-
-pub fn Lease.item_names(lease: Lease) -> str {
-    let names: Vec<str> = []
-    for item in lease.items { names.push(item.name.clone()) }
-    std.text.join(names, ", ")
-}
-
-priv fn Lease.names(lease: Lease, item_id: str) -> bool {
+priv fn leases.Lease.names(lease: leases.Lease, item_id: str) -> bool {
     for item in lease.items { if item.id == item_id { return true } }
     false
 }
 
-priv fn Access.allows(access: Access, purpose: Purpose) -> bool {
+priv fn leases.Access.allows(access: leases.Access, purpose: leases.Purpose) -> bool {
     match access {
         .Read => true
-        .Run => purpose != Purpose.Read
-        .SignOnce => purpose == Purpose.Sign
+        .Run => purpose != leases.Purpose.Read
+        .SignOnce => purpose == leases.Purpose.Sign
     }
 }
 
@@ -225,7 +168,7 @@ priv fn LeaseBook.forget_oldest_ended(mut book: LeaseBook) {
     for lease in book.leases { if lease.is_live() { live += 1 } }
     let ended = book.leases.len() - live
     let excess = if ended > MAX_ENDED_LEASES { ended - MAX_ENDED_LEASES } else { 0 }
-    let kept: Vec<Lease> = []
+    let kept: Vec<leases.Lease> = []
     for lease in book.leases {
         if !lease.is_live() && excess > 0 {
             excess -= 1

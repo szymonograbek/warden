@@ -9,6 +9,8 @@ pub struct Client {
     priv second_step: session.SecondStep
     /// The edit that was refused because another device had changed the item. Saving it again replaces that version.
     priv refused_edit: Option<Edit>
+    priv handover: Handover
+    priv shown_overview: Option<leases.Overview>
 }
 
 @derive(Eq)
@@ -47,7 +49,7 @@ pub fn Client.start(folder: str, platform: session.Platform, device_name: str) -
     let saved = (try read_account(account_file)).ok()
     let id = if saved is .Some(account) { account.device_id.clone() } else { random_id()? }
     let device = session.Device { platform, name: device_name.clone(), id }
-    Client { device, account_file, saved, open: .None, second_step: .Authenticator, refused_edit: .None }
+    Client { device, account_file, saved, open: .None, second_step: .Authenticator, refused_edit: .None, handover: .Settled, shown_overview: .None }
 }
 
 /// A missing or damaged file means the person signs in again.
@@ -67,12 +69,13 @@ pub fn Client.greeting(client: Client) -> screens.HostMsg {
 }
 
 /// `now` is in Unix seconds. Effects that belong to the window, such as copying, are answered with nothing.
-pub fn Client.perform(mut client: Client, effect: screens.Effect, now: i64) -> Answer needs { session.Server, KeyStore, std.sys.Fs, std.sys.Random } {
+pub fn Client.perform(mut client: Client, effect: screens.Effect, now: i64) -> Answer needs { session.Server, KeyStore, Agent, std.sys.Fs, std.sys.Random } {
     match effect {
         .SignIn { account, password, two_factor_code } => client.sign_in(account, password, two_factor_code, now)
         .Unlock { password } => client.unlock(password)
         .UnlockWithBiometrics => client.unlock_with_biometrics()
         .Lock => {
+            client.lock_agent()
             client.lock()
             nothing()
         }
@@ -86,14 +89,18 @@ pub fn Client.perform(mut client: Client, effect: screens.Effect, now: i64) -> A
         .DeleteForever(id) => client.move_item(id, session.delete_forever(id))
         .Generate(recipe) => generate(recipe)
         .CheckProof(proof) => client.check_proof(proof)
-        .Approve { proof, .. } => client.check_proof(proof)
-        .Deny(_) | .Revoke(_) | .Copy { .. } | .Paste(_) | .OpenSite(_) | .Focus(_) => nothing()
+        .Approve { request_id, proof } => client.approve(request_id, proof, now)
+        .Deny(id) => client.tell_agent(.DenyLease { lease: id.clone() }, now)
+        .Revoke(id) => client.tell_agent(.RevokeLease { lease: id.clone() }, now)
+        .Copy { .. } | .Paste(_) | .OpenSite(_) | .Focus(_) => nothing()
     }
 }
 
 /// Wipes the keys and forgets the readable vault.
 pub fn Client.lock(mut client: Client) {
     client.refused_edit = .None
+    client.handover = .Settled
+    client.shown_overview = .None
     let .Some(open) = std.mem.replace(mut client.open, .None) else { return }
     let Open { live, vault } = move open
     session.OpenVault.lock(move vault)
@@ -114,7 +121,7 @@ priv fn Client.sign_in(mut client: Client, account: screens.Account, password: s
         .None => .None
     }
     let outcome = try { session.sign_in(account.server, account.email, password, client.device, second_step)? } catch {
-        session.Offline { .. } => return answer(.Refused(explain(.Offline)))
+        session.Offline { detail } => return answer(.Refused(detail))
         session.Refusal.SignedOut => return answer(.Refused("The server refused this sign-in."))
         session.Refusal.OutOfDate | session.Refusal.Unreadable => return answer(.Refused(explain(trouble_from(.Unreadable))))
         session.Refusal.Refused { message } => return answer(.Refused(message))
@@ -153,6 +160,7 @@ priv fn Client.opened(mut client: Client, move live: session.Session, synced_at:
     let shown = contents(live.account, vault, synced_at)
     client.lock()
     client.open = .Some(Open { live, vault })
+    client.handover = .Due
     Answer { replies: [.Opened(shown)], sync_next }
 }
 
@@ -292,22 +300,31 @@ priv fn generate(recipe: screens.Recipe) -> Answer needs { std.sys.Random } {
 }
 
 priv fn Client.check_proof(client: Client, proof: screens.Proof) -> Answer needs { KeyStore } {
-    match proof {
-        .Biometrics => {
-            let key = try { KeyStore.release("show a protected item")? } catch {
-                KeyStoreError.Unavailable | KeyStoreError.Refused => return answer(.ProofRefused("Not recognized. Try again or enter your master password."))
-            }
+    match client.proven_key(proof, "show a protected item") {
+        .Err(refusal) => answer(move refusal)
+        .Ok(key) => {
             std.mem.volatile_zero_slice(mut key)
             answer(.ProofAccepted)
         }
+    }
+}
+
+/// The vault's key, opened by what the person just did. `reason` completes the system's sentence "Warden is trying to".
+fn Client.proven_key(client: Client, proof: screens.Proof, reason: str) -> Result<Vec<u8>, screens.HostMsg> needs { KeyStore } {
+    match proof {
+        .Biometrics => match (try KeyStore.release(reason)) {
+            .Ok(key) => .Ok(key)
+            .Err(_) => .Err(.ProofRefused("Not recognized. Try again or enter your master password."))
+        }
         .Password(typed) => {
-            let .Some(saved) = client.saved else { return answer(.NeedsSignIn) }
+            let .Some(saved) = client.saved else { return .Err(.NeedsSignIn) }
             match (try saved.unlock(typed)) {
                 .Ok(key) => {
+                    let encoded = key.to_encoded()
                     bitwarden.SymmetricKey.wipe(move key)
-                    answer(.ProofAccepted)
+                    .Ok(encoded)
                 }
-                .Err(_) => answer(.ProofRefused("That master password isn't right."))
+                .Err(_) => .Err(.ProofRefused("That master password isn't right."))
             }
         }
     }

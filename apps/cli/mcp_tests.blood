@@ -2,7 +2,7 @@ namespace warden
 
 priv fn arguments(text: str) -> std.json.Value fails { std.json.Bad } { std.json.decode<std.json.Value>(text)? }
 
-priv fn answer_to(line: str) -> str needs { std.sys.Host } { answer_line(Home { directory: "/nowhere" }, line) ?? "" }
+priv fn answer_to(line: str) -> str needs { std.sys.Host } { answer_line(leases.Home { directory: "/nowhere" }, line) ?? "" }
 
 test "the server introduces itself in a version the client speaks" {
     provide { std.sys.Host } {

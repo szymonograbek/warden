@@ -11,7 +11,7 @@ pub const NOT_FOUND: u8 = 127
 pub struct Launch {
     pub program: str
     pub arguments: Vec<str>
-    pub variables: Vec<NamedValue>
+    pub variables: Vec<leases.NamedValue>
     pub hidden: Vec<HiddenValue>
 }
 
@@ -23,7 +23,7 @@ pub struct Captured {
     pub is_timed_out: bool
 }
 
-priv fn environment(variables: [NamedValue]) -> Vec<str> needs { std.sys.Env } {
+priv fn environment(variables: [leases.NamedValue]) -> Vec<str> needs { std.sys.Env } {
     let entries: Vec<str> = []
     for inherited in std.sys.Env.vars_bytes() {
         if (try inherited.key.to_str()) is .Ok(name) && (try inherited.value.to_str()) is .Ok(value) && !sets(variables, name) { entries.push("$name=$value") }
@@ -32,15 +32,15 @@ priv fn environment(variables: [NamedValue]) -> Vec<str> needs { std.sys.Env } {
     entries
 }
 
-priv fn sets(variables: [NamedValue], name: str) -> bool {
+priv fn sets(variables: [leases.NamedValue], name: str) -> bool {
     for variable in variables { if variable.name == name { return true } }
     false
 }
 
-priv fn spawn_failure(program: str, error: std.sys.IoError) -> Trouble {
+priv fn spawn_failure(program: str, error: std.sys.IoError) -> leases.Trouble {
     match error.kind {
-        .NotFound => trouble(.CommandNotFound, "There is no program called \"${on_one_line(program, 200)}\".")
-        _ => trouble(.Other, "\"${on_one_line(program, 200)}\" could not be started.")
+        .NotFound => leases.trouble(.CommandNotFound, "There is no program called \"${leases.on_one_line(program, 200)}\".")
+        _ => leases.trouble(.Other, "\"${leases.on_one_line(program, 200)}\" could not be started.")
     }
 }
 
@@ -74,8 +74,8 @@ priv fn read_piece(mut child: std.sys.IoChild, is_error_stream: bool, mut pipe: 
     .Some(pipe.redactor.push(piece))
 }
 
-pub fn run_piped(launch: Launch, is_interactive: bool) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { Trouble } {
-    let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { std.sys.IoError { .. } => fail trouble(.Other, "Warden could not listen for signals.") }
+pub fn run_piped(launch: Launch, is_interactive: bool) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { leases.Trouble } {
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { std.sys.IoError { .. } => fail leases.trouble(.Other, "Warden could not listen for signals.") }
     defer { let _ = try std.sys.SignalWatcher.close(move signals) }
     let command = std.sys.command(launch.program)
     command.args = launch.arguments.clone()
@@ -113,7 +113,7 @@ pub fn run_piped(launch: Launch, is_interactive: bool) -> u8 needs { std.sys.Env
     exit_status(exit)
 }
 
-pub fn run_captured(launch: Launch, directory: str, longest_output: u64, timeout_seconds: u64) -> Captured needs { std.sys.Env, std.sys.Process, std.sys.Clock } fails { Trouble } {
+pub fn run_captured(launch: Launch, directory: str, longest_output: u64, timeout_seconds: u64) -> Captured needs { std.sys.Env, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
     let command = std.sys.command(launch.program)
     command.args = launch.arguments.clone()
     command.cwd = directory.clone()
@@ -152,7 +152,7 @@ pub fn run_captured(launch: Launch, directory: str, longest_output: u64, timeout
 
 priv fn readable_text(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
 
-pub fn run_in_terminal(launch: Launch) -> u8 needs { std.sys.Tty, std.sys.Stdio, std.sys.Poll, std.sys.Signals, pty.PtySys, std.os.Libc } fails { Trouble } {
+pub fn run_in_terminal(launch: Launch) -> u8 needs { std.sys.Tty, std.sys.Stdio, std.sys.Poll, std.sys.Signals, pty.PtySys, std.os.Libc } fails { leases.Trouble } {
     let variables: Vec<(str, str)> = []
     for variable in launch.variables { variables.push((variable.name.clone(), variable.value.clone())) }
     let size = terminal_size() ?? pty.WinSize.new(24, 80)
@@ -167,7 +167,7 @@ pub fn run_in_terminal(launch: Launch) -> u8 needs { std.sys.Tty, std.sys.Stdio,
         relay(terminal, mut child, Redactor.new(launch.hidden), size)?
     } catch { _ => {
         let _ = pty.Pty.kill_and_close(move child)
-        fail trouble(.Other, "The terminal could not be connected to \"${on_one_line(launch.program, 200)}\".")
+        fail leases.trouble(.Other, "The terminal could not be connected to \"${leases.on_one_line(launch.program, 200)}\".")
     } }
     let ended = pty.Pty.close(move child)
     match if status is .Some(known) { known } else { ended } {

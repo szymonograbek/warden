@@ -20,7 +20,7 @@ priv struct Wire {
     connection: u64
     socket: std.os.Fd
     kind: WireKind
-    requester: str
+    requester: Requester
     received: std.bytes.Bytes
     to_send: std.bytes.Bytes
     sent: u64
@@ -34,12 +34,12 @@ pub fn unix_now() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u6
 
 pub fn time_text(now: u64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: (now * SECOND_NS).to_i64() }) }
 
-pub fn serve(home: Home) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc, std.tasks.Tasks, SystemCalls, DarwinProcesses } fails { Trouble } {
+pub fn serve(home: leases.Home) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc, std.tasks.Tasks, SystemCalls, DarwinProcesses } fails { leases.Trouble } {
     home.prepare()?
-    let lock = std.os.lock_file(home.lock_file()) catch { _ => fail trouble(.Other, "Another Warden agent is already running.") }
+    let lock = std.os.lock_file(home.lock_file()) catch { _ => fail leases.trouble(.Other, "Another Warden agent is already running.") }
     defer std.os.close_quiet(move lock)
-    let account = home.saved_account()?
-    try { run_loop(home, Agent.new(account))? } catch { _ => fail trouble(.Other, "The agent could not use its sockets in ${home.directory}.") }
+    let account = saved_account(home)?
+    try { run_loop(home, Agent.new(account, recent_activity(home)))? } catch { _ => fail leases.trouble(.Other, "The agent could not use its sockets in ${home.directory}.") }
 }
 
 priv fn listen_at(path: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix, std.sys.Net, SystemCalls } fails { std.sys.IoError } {
@@ -52,7 +52,7 @@ priv fn listen_at(path: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix, std.
     listener
 }
 
-priv fn work(jobs: std.sync.Channel<Job>, results: std.sync.Channel<JobResult>, waker: std.sys.Waker, home: Home) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc } {
+priv fn work(jobs: std.sync.Channel<Job>, results: std.sync.Channel<JobResult>, waker: std.sys.Waker, home: leases.Home) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc } {
     while (try jobs.recv()) is .Ok(job) {
         let result = perform(job, home)
         wipe_job(move job)
@@ -63,13 +63,16 @@ priv fn work(jobs: std.sync.Channel<Job>, results: std.sync.Channel<JobResult>, 
 
 priv fn wipe_job(move job: Job) {
     match move job {
-        .SignIn { password, .. } | .Unlock { password, .. } | .CheckPassword { password, .. } => std.text.zeroize(mut password)
+        .SignIn { password, .. } | .CheckPassword { password, .. } => std.text.zeroize(mut password)
+        .Unlock { proof: .Password { text }, .. } => std.text.zeroize(mut text)
+        .Unlock { proof: .UserKey { base64 }, .. } => std.text.zeroize(mut base64)
+        .UseAccount { key, .. } => std.text.zeroize(mut key)
         .Change { password: .Some(password), .. } => std.text.zeroize(mut password)
         .Change { .. } | .Sync { .. } => {}
     }
 }
 
-priv fn run_loop(home: Home, move agent: Agent) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc, std.tasks.Tasks, SystemCalls, DarwinProcesses } fails { std.sys.IoError } {
+priv fn run_loop(home: leases.Home, move agent: Agent) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc, std.tasks.Tasks, SystemCalls, DarwinProcesses } fails { std.sys.IoError } {
     let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
     defer { let _ = try std.sys.SignalWatcher.close(move signals) }
     let clients = listen_at(home.agent_socket())?
@@ -172,7 +175,7 @@ priv fn Wire.read(mut wire: Wire, now: u64) needs { std.sys.Net } {
         let count = std.sys.Net.recv_upto(wire.socket, mut wire.received, READ_BYTES)?
         if count == 0 { wire.is_finished = true }
         wire.last_heard_at = now
-        if wire.received.len() > MAX_REQUEST_BYTES + READ_BYTES { wire.is_finished = true }
+        if wire.received.len() > leases.MAX_REQUEST_BYTES + READ_BYTES { wire.is_finished = true }
     } catch {
         error => wire.is_finished = !(error.kind is .WouldBlock)
     }
@@ -207,7 +210,7 @@ priv fn answer_next(mut agent: Agent, mut wire: Wire, now: u64) needs { std.sys.
 priv fn new_lease_id() -> str needs { std.sys.Random } fails { std.os.Errno } { std.enc.hex_str(std.sys.Random.bytes(8)?) }
 
 priv fn ask_from_client(mut agent: Agent, mut wire: Wire, now: u64) -> bool needs { std.sys.Random } {
-    let message = framed_message(wire.received, MAX_REQUEST_BYTES) catch { FrameTooLong {} => {
+    let message = leases.framed_message(wire.received, leases.MAX_REQUEST_BYTES) catch { leases.FrameTooLong {} => {
         wire.is_finished = true
         return false
     } }
@@ -215,7 +218,7 @@ priv fn ask_from_client(mut agent: Agent, mut wire: Wire, now: u64) -> bool need
     wire.received.zeroize()
     wire.received.clear()
     defer std.mem.volatile_zero_slice(mut bytes)
-    let decoded = try std.json.decode<Request>(std.text.from_utf8_lossy(bytes))
+    let decoded = try std.json.decode<leases.Request>(std.text.from_utf8_lossy(bytes))
     wire.is_finished = true
     let .Ok(request) = decoded else { return false }
     let .Ok(lease_id) = (try new_lease_id()) else { return false }
@@ -247,7 +250,7 @@ priv fn deliver(mut agent: Agent, mut wires: Vec<Wire>) needs { std.sys.Net } {
         for wire in mut wires {
             if wire.connection == answer.connection {
                 match answer.reply {
-                    .Client(reply) => wire.to_send.push_bytes(frame(std.json.encode(reply)))
+                    .Client(reply) => wire.to_send.push_bytes(leases.frame(std.json.encode(reply)))
                     .Ssh(reply) => wire.to_send.push_bytes(reply.encode())
                 }
                 wire.is_waiting_for_answer = false
@@ -291,10 +294,10 @@ priv fn close_wire(move wire: Wire) needs { std.sys.Net } {
     std.sys.Net.close_quiet(move socket)
 }
 
-priv fn write_audit(home: Home, mut agent: Agent, now: u64) needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {
+priv fn write_audit(home: leases.Home, mut agent: Agent, now: u64) needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {
     let lines = ""
-    for entry in agent.take_audit() { lines.push(entry.to_line(time_text(now))) }
+    for entry in agent.take_audit(now) { lines.push(entry.to_line(time_text(now))) }
     if lines.is_empty() { return }
-    let written: Option<()> = try home.append_audit(lines)
+    let written: Option<()> = try append_audit(home, lines)
     if written.is_none() { std.sys.Stdio.eprintln("Warden could not write ${home.audit_file()}.") }
 }

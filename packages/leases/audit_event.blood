@@ -1,0 +1,19 @@
+namespace leases
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum AuditEvent {
+    SignedIn
+    Unlocked
+    Locked
+    WrongPassword
+    Revealed
+    Changed
+    Requested
+    Approved
+    Denied
+    Revoked
+    Expired
+    Unanswered
+    Used
+    Refused
+}

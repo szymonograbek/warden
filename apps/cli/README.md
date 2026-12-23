@@ -10,6 +10,12 @@ warden items
 
 `warden --help` lists every command. `login` and `unlock` start a background agent that keeps the vault unlocked for 8 hours, or for as long as `--for` says. Showing a value, changing an item and approving a lease each need the master password, typed at the terminal.
 
+## With the Warden app on a Mac
+
+Unlocking the app unlocks `warden` too, and starts its agent. If `warden` isn't signed in, it uses the app's account. Requests from agents show up in the app under Agent access, where Touch ID approves them. Locking the app locks `warden`.
+
+The app starts its own copy of this program, at `Warden.app/Contents/Helpers/warden`. To use that copy in a terminal, link to it from a folder in your `PATH`.
+
 ## Lend items to an agent
 
 ```sh
@@ -39,11 +45,13 @@ warden run -- npm start     # reads .env and asks for the master password
 
 ## Files
 
-`~/.config/warden`, or `$WARDEN_HOME`, holds the saved account (encrypted vault data), the device id, both sockets and `audit.log`. Only the user can open it.
+`~/.config/warden`, or `$WARDEN_HOME`, holds the saved account (encrypted vault data), the device id, both sockets and `audit.log`. Only the user can open it. The protocol for `agent.sock` is in `packages/leases`.
 
 ## Limits
 
 - A run lease stops secrets from ending up in a transcript by accident. A hostile command can still send them elsewhere, or print them in a form that Warden does not know.
 - Any process of the same user can use an approved lease if it knows the id, and a process that can debug others can read the agent's memory.
 - The requester's name on an approval comes from the operating system and shows who asks. It proves nothing.
+- After an update, an agent that is already running stays on the old version until `warden stop`.
+- Wrong passwords and wrong keys share one limit, so another process that guesses can delay your approval by up to 5 minutes.
 - For SSH, the purpose is what ssh says. Warden does not verify the host key's signature.

@@ -3,7 +3,7 @@ namespace warden
 test "importing leaves comments, order and other lines alone, and running it again finds nothing" {
     let document = read_env_text("# database\nDATABASE_URL=\"postgres://a:b@c/d\" # main\n\nEMPTY=\nTOKEN=warden://GitHub/token\nKEY=abc\n", ".env")?
     let values = values_to_import(document, [])?
-    assert values == [NamedValue { name: "DATABASE_URL", value: "postgres://a:b@c/d" }, NamedValue { name: "KEY", value: "abc" }].to_vec()
+    assert values == [leases.NamedValue { name: "DATABASE_URL", value: "postgres://a:b@c/d" }, leases.NamedValue { name: "KEY", value: "abc" }].to_vec()
     let changed = with_references(document, values, "app .env", ["DATABASE_URL", "KEY_2"])?
     assert changed.to_text() == "# database\nDATABASE_URL=warden://app%20.env/DATABASE_URL # main\n\nEMPTY=\nTOKEN=warden://GitHub/token\nKEY=warden://app%20.env/KEY_2\n"
     assert values_to_import(changed, [])?.is_empty()
@@ -11,7 +11,7 @@ test "importing leaves comments, order and other lines alone, and running it aga
 
 test "only named values are imported, and unclear files are refused" {
     let document = read_env_text("A=1\nB=2\n", ".env")?
-    assert values_to_import(document, ["B"].to_vec())? == [NamedValue { name: "B", value: "2" }].to_vec()
+    assert values_to_import(document, ["B"].to_vec())? == [leases.NamedValue { name: "B", value: "2" }].to_vec()
     assert (try values_to_import(document, ["C"].to_vec())).is_err()
     assert (try values_to_import(read_env_text("A=1\nA=2\n", ".env")?, [])).is_err()
 }
@@ -19,13 +19,13 @@ test "only named values are imported, and unclear files are refused" {
 test "later variables replace earlier ones and references are told apart from plain text" {
     let wanted = wanted_in_document(read_env_text("A=1\nB=warden://My%2Fitem/password\nA=3\n", ".env")?)?
     assert wanted.len() == 2 && wanted[1].name == "A" && wanted[1].value == "3" && wanted[1].reference.is_none()
-    assert wanted[0].reference == Option<FieldRef>.Some(FieldRef { item: "My/item", field: "password" })
+    assert wanted[0].reference == Option<leases.FieldRef>.Some(leases.FieldRef { item: "My/item", field: "password" })
     assert referenced_items(wanted) == ["My/item"].to_vec()
     assert (try wanted_variable("A", "warden://only-item")).is_err()
 }
 
 test "an item and field can be written with or without the scheme" {
-    let expected = FieldRef { item: "My/item", field: "password" }
+    let expected = leases.FieldRef { item: "My/item", field: "password" }
     assert field_from_argument("My/item/password")? == expected
     assert field_from_argument("warden://My%2Fitem/password")? == expected
     assert (try field_from_argument("password")).is_err()

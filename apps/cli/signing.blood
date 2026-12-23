@@ -1,7 +1,7 @@
 namespace warden
 
 pub struct SshIdentity {
-    pub item: ItemRef
+    pub item: leases.ItemRef
     pub key: ssh.PrivateKey
 }
 
@@ -9,7 +9,7 @@ pub fn ssh_identities(items: [vault.Item]) -> Vec<SshIdentity> {
     let identities: Vec<SshIdentity> = []
     for item in items {
         if item.content is .SshKey(stored) && (try ssh.PrivateKey.parse(stored.private_key)) is .Ok(key) {
-            identities.push(SshIdentity { item: ItemRef { id: item.id.clone(), name: item.name.clone() }, key })
+            identities.push(SshIdentity { item: leases.ItemRef { id: item.id.clone(), name: item.name.clone() }, key })
         }
     }
     identities
@@ -53,14 +53,14 @@ priv fn rsa_reply(key: ssh.RsaKey, request: ssh.SignRequest) -> ssh.AgentReply {
 pub fn signing_reason(request: ssh.SignRequest, sessions: [ssh.SessionBind]) -> str {
     match request.purpose() {
         .Login { user, service, session_id } => "${login_reason(user, service)}, ${described_server(session_id, sessions)}"
-        .File { signature_namespace } => "Sign a file or message for \"${on_one_line(signature_namespace, 60)}\""
+        .File { signature_namespace } => "Sign a file or message for \"${leases.on_one_line(signature_namespace, 60)}\""
         .Unknown => "Sign data that Warden does not recognise"
     }
 }
 
 priv fn login_reason(user: str, service: str) -> str {
-    let shown_user = on_one_line(user, 60)
-    if service == "ssh-connection" { "Log in over SSH as \"$shown_user\"" } else { "Log in as \"$shown_user\" to the service \"${on_one_line(service, 60)}\"" }
+    let shown_user = leases.on_one_line(user, 60)
+    if service == "ssh-connection" { "Log in over SSH as \"$shown_user\"" } else { "Log in as \"$shown_user\" to the service \"${leases.on_one_line(service, 60)}\"" }
 }
 
 priv fn described_server(session_id: [u8], sessions: [ssh.SessionBind]) -> str {

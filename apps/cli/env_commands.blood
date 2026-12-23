@@ -2,7 +2,7 @@ namespace warden
 
 priv const NEW_ENV_FILE: str = "# Values such as warden://GitHub/password are filled in by `warden run -- COMMAND`.\n# Add one with `warden env add NAME ITEM/FIELD`.\n"
 
-pub fn init_env_file(path: str) needs { std.sys.Stdio, std.sys.Fs, std.os.Libc } fails { Trouble } {
+pub fn init_env_file(path: str) needs { std.sys.Stdio, std.sys.Fs, std.os.Libc } fails { leases.Trouble } {
     if std.sys.Fs.exists(path) ?? false {
         say("$path is already there. Move its secrets into the vault with `warden env import`.")
         return
@@ -11,18 +11,18 @@ pub fn init_env_file(path: str) needs { std.sys.Stdio, std.sys.Fs, std.os.Libc }
     say("Made $path.")
 }
 
-pub fn add_to_env_file(home: Home, path: str, name: str, field: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.os.Libc } fails { Trouble } {
+pub fn add_to_env_file(home: leases.Home, path: str, name: str, field: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.os.Libc } fails { leases.Trouble } {
     let wanted = field_from_argument(field)?
-    let .Item { item, .. } = ask(home, .ShowItem { item: wanted.item.clone() })? else { return }
-    if !item.fields.contains(wanted.field) { fail trouble(.Other, LookupProblem.NoField { item: item.name, wanted: wanted.field.clone(), names: item.fields }.explain()) }
+    let .Item { item, .. } = leases.ask(home, .ShowItem { item: wanted.item.clone() })? else { return }
+    if !item.fields.contains(wanted.field) { fail leases.trouble(.Other, LookupProblem.NoField { item: item.name, wanted: wanted.field.clone(), names: item.fields }.explain()) }
     let document = if std.sys.Fs.exists(path) ?? false { read_env_text(read_text_file(path)?, path)? } else { dotenv.Document.new() }
     let reference = dotenv.Reference { item: wanted.item, field: wanted.field }.to_text(REFERENCE_SCHEME)
-    document.set(name, reference) catch { dotenv.InvalidKey {} => fail trouble(.Other, "\"$name\" is not a valid variable name.") }
+    document.set(name, reference) catch { dotenv.InvalidKey {} => fail leases.trouble(.Other, "\"$name\" is not a valid variable name.") }
     write_env_file(path, document.to_text())?
     say("$name=$reference in $path")
 }
 
-pub fn import_env_file(home: Home, path: str, item_name: Option<str>, chosen: Vec<str>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Unix, std.sys.Net, std.os.Libc } fails { Trouble } {
+pub fn import_env_file(home: leases.Home, path: str, item_name: Option<str>, chosen: Vec<str>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Unix, std.sys.Net, std.os.Libc } fails { leases.Trouble } {
     let text = read_text_file(path)?
     let document = read_env_text(text, path)?
     let values = values_to_import(document, chosen)?
@@ -34,34 +34,34 @@ pub fn import_env_file(home: Home, path: str, item_name: Option<str>, chosen: Ve
     let stored = store_values(home, item, values)?
     let .Stored { item: saved, field_names } = stored else { return }
     let changed = with_references(document, values, reference_name(home, saved), field_names)?
-    if read_text_file(path)? != text { fail trouble(.Other, "$path changed while its values were being saved, so it was left alone. The values are in \"${saved.name}\". Run the import again.") }
+    if read_text_file(path)? != text { fail leases.trouble(.Other, "$path changed while its values were being saved, so it was left alone. The values are in \"${saved.name}\". Run the import again.") }
     write_env_file(path, changed.to_text())?
-    say("Moved ${values.len()} values from $path to \"${on_one_line(saved.name, 200)}\". Copies may remain in backups and git history.")
+    say("Moved ${values.len()} values from $path to \"${leases.on_one_line(saved.name, 200)}\". Copies may remain in backups and git history.")
 }
 
-priv fn default_item_name(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
-    let full_path = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => fail trouble(.Other, "$path cannot be found.") }
+priv fn default_item_name(path: str) -> str needs { std.sys.Fs } fails { leases.Trouble } {
+    let full_path = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => fail leases.trouble(.Other, "$path cannot be found.") }
     let parts = full_path.split("/")
     if parts.len() < 2 { return ".env" }
     "${parts[parts.len() - 2]} ${parts[parts.len() - 1]}".trim()
 }
 
-priv fn store_values(home: Home, item: str, values: Vec<NamedValue>) -> Reply needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net } fails { Trouble } {
-    match (try ask(home, .StoreValues { item: item.clone(), values: values.clone(), password: .None })) {
+priv fn store_values(home: leases.Home, item: str, values: Vec<leases.NamedValue>) -> leases.Reply needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net } fails { leases.Trouble } {
+    match (try leases.ask(home, .StoreValues { item: item.clone(), values: values.clone(), password: .None })) {
         .Ok(reply) => reply
         .Err(problem) => {
             if !(problem.problem is .PasswordNeeded) { fail move problem }
             say(problem.message)
-            ask(home, .StoreValues { item: item.clone(), values: values.clone(), password: .Some(type_master_password()?) })?
+            leases.ask(home, .StoreValues { item: item.clone(), values: values.clone(), password: .Some(type_master_password()?) })?
         }
     }
 }
 
-priv fn reference_name(home: Home, item: ItemRef) -> str needs { std.sys.Unix, std.sys.Net } {
-    if (try ask(home, .ShowItem { item: item.name.clone() })) is .Ok(.Item { item: found, .. }) && found.id == item.id { item.name.clone() } else { item.id.clone() }
+priv fn reference_name(home: leases.Home, item: leases.ItemRef) -> str needs { std.sys.Unix, std.sys.Net } {
+    if (try leases.ask(home, .ShowItem { item: item.name.clone() })) is .Ok(.Item { item: found, .. }) && found.id == item.id { item.name.clone() } else { item.id.clone() }
 }
 
-priv fn write_env_file(path: str, text: str) needs { std.sys.Fs, std.os.Libc } fails { Trouble } {
+priv fn write_env_file(path: str, text: str) needs { std.sys.Fs, std.os.Libc } fails { leases.Trouble } {
     let target = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
-    std.os.save_atomic(target, text) catch { std.os.Errno { .. } => fail trouble(.Other, "$path could not be written. It is unchanged.") }
+    std.os.save_atomic(target, text) catch { std.os.Errno { .. } => fail leases.trouble(.Other, "$path could not be written. It is unchanged.") }
 }
