@@ -1,0 +1,75 @@
+namespace webauthn
+
+// Exported by WebCrypto in Node 24 with crypto.subtle.exportKey("pkcs8", key).
+priv const WEB_CRYPTO: str = "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420d886a002921481f5e45c32d4f5db3acd9de99807f6c75880ed71f12e65e92b42a14403420004b5263402f023e07e58d19d49ff8326d447acbd5d4fcf2d704046ebc3099a66fe6f6e4701f99ebec5f048a2adcfac7410f93b3e0b37fd046a3b7de41ed497853d"
+priv const WEB_CRYPTO_SCALAR: str = "d886a002921481f5e45c32d4f5db3acd9de99807f6c75880ed71f12e65e92b42"
+
+// The same key in the other shapes OpenSSL reads.
+priv const WITHOUT_PUBLIC_KEY: str = "3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420d886a002921481f5e45c32d4f5db3acd9de99807f6c75880ed71f12e65e92b42"
+priv const WITH_CURVE_PARAMETERS: str = "304d020100301306072a8648ce3d020106082a8648ce3d030107043330310201010420d886a002921481f5e45c32d4f5db3acd9de99807f6c75880ed71f12e65e92b42a00a06082a8648ce3d030107"
+priv const WITH_PARAMETERS_AND_PUBLIC_KEY: str = "308193020100301306072a8648ce3d020106082a8648ce3d030107047930770201010420d886a002921481f5e45c32d4f5db3acd9de99807f6c75880ed71f12e65e92b42a00a06082a8648ce3d030107a14403420004b5263402f023e07e58d19d49ff8326d447acbd5d4fcf2d704046ebc3099a66fe6f6e4701f99ebec5f048a2adcfac7410f93b3e0b37fd046a3b7de41ed497853d"
+
+priv const P384: str = "3081b6020100301006072a8648ce3d020106052b8104002204819e30819b020101043069543676c0fc7df5811f6e7fe2953f3e36f4c954869c95a167610988a36e7f3ffac76e8f6aff424c668d39e5840ebeb4a16403620004e2b8f94325f88b89fed1ef18ca812cff76d5da29298a7c19279f7a0de6c8e9c902bcdf092f02c72672f8f2e14948492f7b32deef711e7a9c41fc9b519f08493175ab4074964c68b345c38fcc5fa4e09be0c3290242c3e208d827fc68b4ad52e2"
+priv const ED25519: str = "302e020100300506032b6570042204201e6ab1a2782876350d0bb4064b27f2542f21fc0248e8e9104a9210a4a780b037"
+priv const ANOTHER_KEYS_PUBLIC_POINT: str = "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420d886a002921481f5e45c32d4f5db3acd9de99807f6c75880ed71f12e65e92b42a1440342000464bb9b0dac74dc17d839da7fc1cfeaae7edeaf939f6fbd74ddba3dedda4c9d64cd1da7a9ed27bb122b8d638a7381d6f868f057876b6c3a865e117fa7b6cc57a4"
+
+priv fn reencoded(pkcs8_hex: str) -> str fails { std.Malformed, BadPrivateKey } {
+    std.enc.hex_str(PrivateKey.from_pkcs8(std.enc.hex_decode_vec(pkcs8_hex)?)?.to_pkcs8())
+}
+
+priv fn key_is_refused(der: [u8]) -> bool {
+    try {
+        let _ = PrivateKey.from_pkcs8(der)?
+        false
+    } catch { BadPrivateKey {} => true }
+}
+
+test "a WebCrypto export is read and written back unchanged" {
+    assert reencoded(WEB_CRYPTO)? == WEB_CRYPTO
+}
+
+test "a scalar encodes as WebCrypto encodes it" {
+    let scalar: [u8; 32] = [0; 32]
+    let _ = std.enc.hex_decode(WEB_CRYPTO_SCALAR, mut scalar)?
+    assert std.enc.hex_str(PrivateKey.from_scalar(scalar)?.to_pkcs8()) == WEB_CRYPTO
+}
+
+test "optional PKCS#8 fields may be missing or present" {
+    assert reencoded(WITHOUT_PUBLIC_KEY)? == WEB_CRYPTO
+    assert reencoded(WITH_CURVE_PARAMETERS)? == WEB_CRYPTO
+    assert reencoded(WITH_PARAMETERS_AND_PUBLIC_KEY)? == WEB_CRYPTO
+}
+
+test "keys of another kind and mismatched public keys are refused" {
+    for pkcs8 in [P384, ED25519, ANOTHER_KEYS_PUBLIC_POINT] {
+        assert key_is_refused(std.enc.hex_decode_vec(pkcs8)?)
+    }
+}
+
+test "every truncation and any trailing byte is refused" {
+    let der = std.enc.hex_decode_vec(WEB_CRYPTO)?
+    for length in 0..der.len() {
+        assert key_is_refused(der[0..length])
+    }
+    der.push(0)
+    assert key_is_refused(der)
+}
+
+test "a flipped bit anywhere in an export is noticed" {
+    let der = std.enc.hex_decode_vec(WEB_CRYPTO)?
+    for index in 0..der.len() {
+        der[index] ^= 0x80
+        assert key_is_refused(der)
+        der[index] ^= 0x80
+    }
+    assert !key_is_refused(der)
+}
+
+test "scalars outside the curve order are refused" {
+    let zero: [u8; 32] = [0; 32]
+    let too_large: [u8; 32] = [0xff; 32]
+    for scalar in [zero, too_large] {
+        let outcome = try PrivateKey.from_scalar(scalar)
+        assert outcome.is_err()
+    }
+}

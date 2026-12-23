@@ -1,0 +1,119 @@
+namespace webauthn
+
+pub struct PrivateKey {
+    priv scalar: [u8; 32]
+    priv public_point: [u8; 65]
+}
+
+@derive(Copy, Eq, std.Show)
+pub struct BadPrivateKey {}
+
+priv const DER_INTEGER: u8 = 0x02
+priv const DER_BIT_STRING: u8 = 0x03
+priv const DER_OCTET_STRING: u8 = 0x04
+priv const DER_OID: u8 = 0x06
+priv const DER_SEQUENCE: u8 = 0x30
+priv const DER_PARAMETERS: u8 = 0xa0
+priv const DER_PUBLIC_KEY: u8 = 0xa1
+priv const OID_EC_PUBLIC_KEY: [u8; 7] = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]
+priv const OID_P256: [u8; 8] = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]
+
+priv const COSE_KEY_TYPE: i64 = 1
+priv const COSE_ALGORITHM: i64 = 3
+priv const COSE_CURVE: i64 = -1
+priv const COSE_X: i64 = -2
+priv const COSE_Y: i64 = -3
+priv const COSE_KEY_TYPE_EC2: i64 = 2
+priv const COSE_ALGORITHM_ES256: i64 = -7
+priv const COSE_CURVE_P256: i64 = 1
+
+pub fn PrivateKey.from_scalar(scalar: [u8; 32]) -> PrivateKey fails { BadPrivateKey } {
+    if !tls.p256_scalar_valid(scalar) { fail BadPrivateKey {} }
+    let public_point: [u8; 65] = [0; 65]
+    tls.p256_public_into(scalar, mut public_point)
+    PrivateKey { scalar, public_point }
+}
+
+pub fn PrivateKey.from_pkcs8(der: [u8]) -> PrivateKey fails { BadPrivateKey } {
+    if der.len > std.u32.MAX.to_u64() { fail BadPrivateKey {} }
+    try { read_pkcs8(der)? } catch { tls.BadDer { .. } | BadPrivateKey {} => fail BadPrivateKey {} }
+}
+
+pub fn PrivateKey.to_pkcs8(key: PrivateKey) -> Vec<u8> {
+    let der = std.bytes.Bytes.with_capacity(138)
+    der.push_bytes([DER_SEQUENCE, 0x81, 0x87, DER_INTEGER, 1, 0])
+    der.push_bytes([DER_SEQUENCE, 0x13, DER_OID, 7])
+    der.push_bytes(OID_EC_PUBLIC_KEY)
+    der.push_bytes([DER_OID, 8])
+    der.push_bytes(OID_P256)
+    der.push_bytes([DER_OCTET_STRING, 0x6d, DER_SEQUENCE, 0x6b, DER_INTEGER, 1, 1, DER_OCTET_STRING, 32])
+    der.push_bytes(key.scalar)
+    der.push_bytes([DER_PUBLIC_KEY, 0x44, DER_BIT_STRING, 0x42, 0])
+    der.push_bytes(key.public_point)
+    der.into_vec()
+}
+
+pub fn PrivateKey.cose_public_key(key: PrivateKey) -> Vec<u8> {
+    let cose = cbor.Encoder.new()
+    cose.map(5)
+    cose.i64(COSE_KEY_TYPE)
+    cose.i64(COSE_KEY_TYPE_EC2)
+    cose.i64(COSE_ALGORITHM)
+    cose.i64(COSE_ALGORITHM_ES256)
+    cose.i64(COSE_CURVE)
+    cose.i64(COSE_CURVE_P256)
+    cose.i64(COSE_X)
+    cose.bytes(key.public_point[1..33])
+    cose.i64(COSE_Y)
+    cose.bytes(key.public_point[33..65])
+    cose.finish()
+}
+
+pub fn PrivateKey.sign(key: PrivateKey, message: [u8]) -> Vec<u8> {
+    tls.ecdsa_p256_sign(key.scalar, std.crypto.sha256(message))
+}
+
+priv fn read_pkcs8(der: [u8]) -> PrivateKey fails { tls.BadDer, BadPrivateKey } {
+    let file = tls.DerReader.new(der)
+    let info = file.enter(file.expect(der, DER_SEQUENCE)?)?
+    file.finish()?
+    if tls.der_u64(der, info.expect(der, DER_INTEGER)?)? > 1 { fail BadPrivateKey {} }
+
+    let algorithm = info.enter(info.expect(der, DER_SEQUENCE)?)?
+    expect_oid(mut algorithm, der, OID_EC_PUBLIC_KEY)?
+    expect_oid(mut algorithm, der, OID_P256)?
+    algorithm.finish()?
+
+    let wrapped = info.over(info.expect(der, DER_OCTET_STRING)?.body)?
+    let ec_key = wrapped.enter(wrapped.expect(der, DER_SEQUENCE)?)?
+    wrapped.finish()?
+    if tls.der_u64(der, ec_key.expect(der, DER_INTEGER)?)? != 1 { fail BadPrivateKey {} }
+    let secret = body_of(der, ec_key.expect(der, DER_OCTET_STRING)?)
+    if secret.len != 32 { fail BadPrivateKey {} }
+    let scalar: [u8; 32] = [0; 32]
+    for i in 0..32 { scalar[i] = secret[i] }
+    let key = PrivateKey.from_scalar(scalar)?
+
+    if ec_key.peek(der) == .Some(DER_PARAMETERS) {
+        let parameters = ec_key.enter(ec_key.next(der)?)?
+        expect_oid(mut parameters, der, OID_P256)?
+        parameters.finish()?
+    }
+    if ec_key.peek(der) == .Some(DER_PUBLIC_KEY) {
+        let public_key = ec_key.enter(ec_key.next(der)?)?
+        let bits = tls.der_bits(der, public_key.expect(der, DER_BIT_STRING)?)?
+        public_key.finish()?
+        if bits.unused != 0 || der[bits.bytes.off.to_u64()..(bits.bytes.off + bits.bytes.len).to_u64()] != key.public_point { fail BadPrivateKey {} }
+    }
+    ec_key.finish()?
+    key
+}
+
+priv fn expect_oid(mut reader: tls.DerReader, der: [u8], oid: [u8]) fails { tls.BadDer, BadPrivateKey } {
+    if body_of(der, reader.expect(der, DER_OID)?) != oid { fail BadPrivateKey {} }
+}
+
+priv fn body_of(der: [u8], item: tls.DerItem) -> [u8] from { der } {
+    let start = item.body.off.to_u64()
+    der[start..start + item.body.len.to_u64()]
+}
