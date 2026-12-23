@@ -48,6 +48,7 @@ After a rebuild, press the reload button on Warden's card and reload the open pa
 | `storage`, `unlimitedStorage` | the encrypted vault can be larger than the usual 10 MB |
 | `alarms` | syncing every five minutes and locking when unused |
 | `nativeMessaging` | signing in and opening together with the Warden app |
+| `privacy` | while you are signed in, the browser's own password manager doesn't offer to save passwords, so only Warden asks. It can still fill the ones it already has. Signing out or removing Warden gives the setting back |
 | `clipboardWrite`, `clipboardRead`, `offscreen` | a copied secret is removed after a minute, only if it is still on the clipboard |
 
 ## Test

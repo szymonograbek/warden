@@ -1,6 +1,7 @@
 import { CommandFailed } from '../bridge.ts';
 import { contentRequests, type ContentReplies, type ContentRequests, type OverlayRequests, type Reply, type VaultChanged } from '../shared/messages.ts';
 import { BadMessage, type Parser } from '../shared/parse.ts';
+import { offerToSaveInOnePlace } from './browser_passwords.ts';
 import { CLIPBOARD_ALARM, clearClipboard } from './clipboard.ts';
 import { frameOf, ownPage, type Frame } from './frames.ts';
 import { lockWhenUnused, markUsed } from './locking.ts';
@@ -15,8 +16,12 @@ import { Vault } from './vault.ts';
 const SYNC_ALARM = 'sync';
 const SYNC_MINUTES = 5;
 
+async function showEverywhere(vault: Vault): Promise<void> {
+  await Promise.all([showVault(vault), offerToSaveInOnePlace(vault)]);
+}
+
 async function vaultChanged(): Promise<void> {
-  await showVault(await restored);
+  await showEverywhere(await restored);
   const message: VaultChanged = { kind: 'vault_changed' };
   await chrome.runtime.sendMessage(message).catch(() => undefined);
 }
@@ -130,7 +135,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 async function start(): Promise<void> {
   if (!(await chrome.alarms.get(SYNC_ALARM))) await chrome.alarms.create(SYNC_ALARM, { periodInMinutes: SYNC_MINUTES });
-  await showVault(await restored);
+  await showEverywhere(await restored);
 }
 
 void start();

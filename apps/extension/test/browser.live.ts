@@ -88,6 +88,8 @@ async function pick(page: Page, field: string, text: string): Promise<void> {
   await clickIn(page, menu, await rowOf(menu, text));
 }
 
+const browserOffersToSave = async (): Promise<boolean> => (await tester.worker()).evaluate(async () => (await chrome.privacy.services.passwordSavingEnabled.get({})).value);
+
 const SIGN_IN = 'sign in through the toolbar popup';
 if (ONLY && !SIGN_IN.match(ONLY)) await tester.restore(account.session);
 await step(SIGN_IN, async () => {
@@ -585,6 +587,7 @@ if (WARDEN) {
       await visit('/login', async (page) => {
         const popup = await tester.popup(page);
         await popup.waitForSelector('.choices .primary');
+        check('signed out, the browser offers to save passwords', await browserOffersToSave());
         await shoot(popup, 'connect-light');
         await popup.click('.choices .primary');
         const denied = await waitingRequest();
@@ -603,6 +606,7 @@ if (WARDEN) {
         await answerInWarden(['approve', wanted]);
       });
       await waitFor('the extension to open', async () => (await tester.worker()).evaluate(async () => 'key' in (await chrome.storage.session.get('key'))));
+      await waitFor('only Warden to offer to save passwords', async () => !(await browserOffersToSave()));
       await visit('/login', async (page) => {
         await pick(page, 'input[name=email]', 'Ext shop');
         await waitFor('the fill', async () => (await values(page))[1] === 'first-secret');
@@ -654,6 +658,10 @@ if (WARDEN) {
         await popup.click('form ~ .button');
         await answerInWarden(['approve', await waitingRequest()]);
         await popup.waitForSelector('.entry');
+        await popup.click('[aria-label="Lock Warden"]');
+        await popup.waitForSelector('form .plain');
+        await popup.click('form .plain');
+        await waitFor('the browser to offer again after signing out', browserOffersToSave);
       });
     } finally {
       await tester.close();
