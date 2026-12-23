@@ -3,7 +3,7 @@ Package {
     name: "apple"
     version: "0.1.0"
     ffi: Ffi {
-        symbols: ["warden_*"]
+        symbols: ["warden_*", "blood_ios_*"]
         macos: Link {
             c_sources: ["native/shared.m", "native/keychain.m", "native/mac.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]

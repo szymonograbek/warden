@@ -49,3 +49,68 @@ targets:
     dependencies:
       - { framework: ../../build/apple/macosx/libwarden.dylib, embed: true }
       - { sdk: AppKit.framework }
+
+  WardenPhone:
+    type: application
+    platform: iOS
+    sources:
+      - icon/AppIcon.icon
+      - native/shared.m
+      - native/keychain.m
+      - native/https.m
+      - native/phone.m
+      - ../../build/apple/ui/mac/metal_mac.m
+    info:
+      path: ../../build/apple/Phone-Info.plist
+      properties:
+        CFBundleDisplayName: Warden
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSFaceIDUsageDescription: Unlock your vault with Face ID.
+        NSLocalNetworkUsageDescription: Warden connects to the server you run at home.
+        UILaunchScreen: {}
+        UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        WardenConfiguration: $(CONFIGURATION)
+        WardenAppGroup: $(WARDEN_APP_GROUP)
+        WardenKeychainGroup: $(WARDEN_KEYCHAIN_GROUP)
+    entitlements:
+      path: ../../build/apple/Phone.entitlements
+      properties:
+        com.apple.security.application-groups: [$(WARDEN_APP_GROUP)]
+        keychain-access-groups: [$(WARDEN_KEYCHAIN_GROUP)]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.ograbek.warden
+      TARGETED_DEVICE_FAMILY: "1"
+      OTHER_LDFLAGS: [-lwarden]
+    dependencies:
+      - { sdk: UIKit.framework }
+      - { sdk: Metal.framework }
+      - { sdk: QuartzCore.framework }
+      - { sdk: CoreText.framework }
+      - { sdk: CoreGraphics.framework }
+      - { sdk: ImageIO.framework }
+      - { sdk: UniformTypeIdentifiers.framework }
+      - { sdk: CoreVideo.framework }
+      - { sdk: IOSurface.framework }
+      - { sdk: Security.framework }
+      - { sdk: LocalAuthentication.framework }
+
+  WardenPhoneTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [ui_tests]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.ograbek.warden.tests
+      PRODUCT_NAME: WardenPhoneTests
+      GENERATE_INFOPLIST_FILE: YES
+      ASSETCATALOG_COMPILER_APPICON_NAME: ""
+    dependencies:
+      - { target: WardenPhone }
+
+schemes:
+  WardenPhone:
+    build: { targets: { WardenPhone: all, WardenPhoneTests: [test] } }
+    test: { targets: [WardenPhoneTests] }
+  WardenMac:
+    build: { targets: { WardenMac: all } }

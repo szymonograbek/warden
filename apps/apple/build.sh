@@ -11,7 +11,7 @@ export WARDEN_SIGNING=${WARDEN_SIGNING:-local}
 
 case $place in
 mac) target=macos-arm64 sdk=macosx scheme=WardenMac entry=apple.mac destination='generic/platform=macOS' ;;
-simulator) target=ios-sim-arm64 sdk=iphonesimulator suffix=-iphonesimulator scheme=WardenPhone entry=apple.phone destination='generic/platform=iOS Simulator' ;;
+simulator) target=ios-sim-arm64 sdk=iphonesimulator action=build-for-testing suffix=-iphonesimulator scheme=WardenPhone entry=apple.phone destination='generic/platform=iOS Simulator' ;;
 iphone) target=ios-arm64 sdk=iphoneos suffix=-iphoneos scheme=WardenPhone entry=apple.phone destination='generic/platform=iOS' ;;
 *) echo "unknown place: $place" >&2 && exit 2 ;;
 esac
@@ -25,11 +25,11 @@ if [[ $place == mac ]]; then
     blood build "$entry" --emit cdylib --target "$target" -o "$out/$sdk/libwarden.dylib"
     install_name_tool -id @rpath/libwarden.dylib "$out/$sdk/libwarden.dylib" 2>/dev/null
 else
-    blood build "$entry" --emit staticlib --target "$target" -o "$out/$sdk/libwarden.a"
+    blood build "$entry" --emit staticlib --target "$target" --emit-header "$out/$sdk/BloodApp.h" -o "$out/$sdk/libwarden.a"
 fi
 
 cd "$here"
 xcodegen generate --quiet
 xcodebuild -quiet -project Warden.xcodeproj -scheme "$scheme" -configuration $config -destination "$destination" \
-    -derivedDataPath "$out/xcode" ${WARDEN_XCODE_FLAGS:-} build
+    -derivedDataPath "$out/xcode" ${WARDEN_XCODE_FLAGS:-} ${action:-build}
 echo "$out/xcode/Build/Products/$config${suffix:-}/Warden.app"

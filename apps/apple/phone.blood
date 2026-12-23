@@ -1,0 +1,193 @@
+/// Warden for iPhone. UIKit owns the loop: it calls in with each touch, key and frame.
+namespace apple.phone
+
+pub shareable extern service NativePhone {
+    fn start_vault_thread(jobs: u64, done: u64) = "warden_start_vault_thread"
+    fn request(method: [u8], url: [u8], headers: [u8], body: [u8]) -> u32 = "warden_request"
+    fn reply(mut out: [u8]) -> u64 = "warden_reply_text"
+}
+
+struct Phone {
+    hand: Hand
+    surface: ui.ios.Surface<screens.Msg>
+    /// Holds the ScreenEnd, which can't live in a plain struct.
+    end: u64
+}
+
+struct Hand {
+    app: apple.App
+    acts: Vec<apple.Act> = []
+}
+
+@export("blood_ios_open")
+pub fn blood_ios_open(_snapshot: [u8]) -> u64 {
+    provide { std.sys.Clock.Live, apple.NativeSys, NativePhone } {
+        let (jobs, done, end) = apple.connect()
+        NativePhone.start_vault_thread(share(move jobs) { move j => std.sync.Channel.release(move j) }, share(move done) { move d => std.sync.Sink.release(move d) })
+        let offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { std.sys.IoError { .. } => 0 }
+        let environment = screens.Environment { theme: apple.theme(), input: .Touch, utc_offset_seconds: offset }
+        let surface = ui.ios.Surface.new<screens.Msg>(4096, environment.theme)
+        std.hot.box_new<Phone>(Phone { hand: Hand { app: apple.App.start(environment, seconds_now()) }, surface: move surface, end: share(move end) { move e => apple.ScreenEnd.close(move e) } })
+    }
+}
+
+/// Hands an owned value to another thread, or to a struct that may not hold it, as a number.
+priv fn share<T: std.Portable + std.Storable + ?Discard>(move value: T, release: (move T) -> ()) -> u64 {
+    match std.hot.try_box_new_shared<T>(move value) {
+        .Ok(handle) => handle
+        .Err(back) => {
+            release(move back)
+            0
+        }
+    }
+}
+
+priv fn seconds_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// Runs on its own thread for as long as the app lives.
+@export("warden_keep_vault")
+pub fn warden_keep_vault(jobs_handle: u64, done_handle: u64) {
+    let jobs = std.hot.box_into_inner<std.sync.Channel<apple.Job>>(jobs_handle)
+    let done = std.hot.box_into_inner<std.sync.Sink<apple.Done>>(done_handle)
+    provide { std.sys.SystemFs, std.sys.Random.Live, apple.NativeSys, NativePhone } {
+        let folder = apple.folder()
+        let name = apple.device_name()
+        provide { apple.Keychain, SystemNetwork } { apple.keep_vault(jobs, done, folder, .Iphone, name) }
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Sink.release(move done)
+}
+
+/// Blood can't read the iPhone's trusted certificates, so the system makes the requests there.
+pub layer SystemNetwork: apple.Network needs { NativePhone } {
+    fn send(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline } {
+        let headers = ""
+        for (name, value) in request.headers(platform, access_token) { headers.push("$name\n$value\n") }
+        let method = match request.method {
+            .Get => "GET"
+            .Post => "POST"
+            .Put => "PUT"
+            .Delete => "DELETE"
+        }
+        let body = match request.body {
+            .Empty => ""
+            .Json(text) | .Form(text) => text.clone()
+        }
+        let status = NativePhone.request(method, "$address${request.path}", headers, body)
+        let reply = apple.read_text({ mut out => NativePhone.reply(mut out) }, MAX_REPLY_BYTES)
+        if status == 0 { fail session.Offline { detail: move reply } }
+        session.Response { status: status.to_u16(), body: move reply }
+    }
+}
+
+const MAX_REPLY_BYTES: u64 = 64 * 1024 * 1024
+
+@export("blood_ios_close")
+pub fn blood_ios_close(handle: u64) -> bool {
+    let .Some(phone) = std.hot.try_box_into_inner<Phone>(handle) else { return false }
+    apple.ScreenEnd.close(std.hot.box_into_inner<apple.ScreenEnd>(phone.end))
+    true
+}
+
+@export("blood_ios_snapshot")
+pub fn blood_ios_snapshot(_handle: u64, _out: Option<std.ffi.MutPtr<u8>>, _room: u64) -> u64 { 0 }
+
+/// The low bit asks for another frame. The bits from the eighth name the keyboard, 0 for none.
+@export("blood_ios_event")
+pub fn blood_ios_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8]) -> u32 {
+    let .Some(phone) = std.hot.try_box_take<Phone>(handle) else { return 0 }
+    phone.surface.window.prefer(if reduce_motion { .Reduced } else { .Full })
+    let requests: u32 = 0
+    provide { std.sys.Clock.Live, apple.NativeSys, ui.WindowHost } {
+        let event = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+        if event.ime_input(std.text.from_utf8_slice(text) catch { std.Malformed { .. } => "" }) is .Some(typed) { phone.input(typed) }
+        else { ui.ios.route_with(mut phone.surface.window, mut phone.hand, event, draw, hear) }
+        let now = seconds_now()
+        if now != phone.hand.app.model.now { phone.hand.act(phone.hand.app.tick(now, 0)) }
+        let focus = phone.carry_out()
+        phone.frame(handle)
+        if focus is .Some(target) {
+            phone.input(.Focus { id: target.id() })
+            phone.frame(handle)
+        }
+        requests = phone.requests()
+    }
+    std.hot.box_put<Phone>(handle, move phone)
+    requests
+}
+
+priv const WENT_AWAY: u32 = 1
+priv const CAME_BACK: u32 = 2
+priv const THEME_CHANGED: u32 = 3
+priv const SWIPED_BACK: u32 = 4
+
+/// What happened outside the app's own view. The next event shows it.
+@export("warden_tell")
+pub fn warden_tell(handle: u64, command: u32) {
+    let .Some(phone) = std.hot.try_box_take<Phone>(handle) else { return }
+    provide { std.sys.Clock.Live, apple.NativeSys } {
+        match command {
+            WENT_AWAY => phone.hand.app.left(seconds_now())
+            CAME_BACK => phone.hand.act(phone.hand.app.returned(seconds_now()))
+            THEME_CHANGED => phone.hand.act(phone.hand.app.send(.Host(.Changed(screens.Environment { theme: apple.theme(), ..phone.hand.app.model.environment }))))
+            SWIPED_BACK => phone.hand.act(phone.hand.app.send(.Browse(.Back)))
+            _ => {}
+        }
+    }
+    phone.surface.window.invalidate()
+    std.hot.box_put<Phone>(handle, move phone)
+}
+
+priv fn draw(hand: Hand, mut v: ui.View<screens.Msg>) { screens.draw(hand.app.model, mut v) }
+
+priv fn hear(mut hand: Hand, move msg: screens.Msg, move cmds: ui.Cmds<screens.Msg>) -> ui.Cmds<screens.Msg> {
+    hand.act(hand.app.send(move msg))
+    cmds
+}
+
+priv fn Hand.act(mut hand: Hand, move acts: Vec<apple.Act>) { for act in move acts { hand.acts.push(move act) } }
+
+priv fn Phone.input(mut phone: Phone, input: ui.Input) { phone.surface.window.input_with(mut phone.hand, input, draw, hear) }
+
+priv fn Phone.frame(mut phone: Phone, handle: u64) needs { ui.WindowHost } { phone.surface.frame_with(phone.hand, handle, draw) }
+
+/// Trades with the vault's thread and the system until nothing is left to do, and returns the field to focus.
+priv fn Phone.carry_out(mut phone: Phone) -> Option<screens.FocusTarget> needs { apple.NativeSys } {
+    let focus: Option<screens.FocusTarget> = .None
+    let end = std.hot.box_take<apple.ScreenEnd>(phone.end)
+    for done in move end.answers() {
+        phone.hand.act(phone.hand.app.hear(move done))
+        phone.surface.window.invalidate()
+    }
+    while !phone.hand.acts.is_empty() {
+        for act in std.mem.take(mut phone.hand.acts) {
+            match act {
+                .Ask(job) => end.ask(job.clone())
+                .Copy { text, clear_after_seconds } => apple.NativeSys.copy(text, clear_after_seconds is .Some(_), clear_after_seconds ?? 0)
+                .Paste(slot) => phone.hand.act(phone.hand.app.send(.Host(.Pasted { slot, text: apple.pasteboard() })))
+                .OpenSite(uri) => apple.NativeSys.open_site(uri)
+                .Focus(target) => focus = .Some(target)
+                .ShowApp => {}
+            }
+        }
+        phone.surface.window.invalidate()
+    }
+    std.hot.box_put<apple.ScreenEnd>(phone.end, move end)
+    focus
+}
+
+priv fn Phone.requests(phone: Phone) -> u32 {
+    let window = phone.surface.window
+    let frame: u32 = if window.wants_frame() { 1 } else { 0 }
+    let focused = window.focused()
+    let .Some(node) = window.a11y.node(focused) else { return frame }
+    if !(node.role is .TextField) { return frame }
+    let keyboard: u32 = match screens.typing_at(focused) {
+        .Text => 1
+        .Address => 2
+        .Email => 3
+        .Digits => 4
+        .Secret => 5
+    }
+    frame | (keyboard << 8)
+}

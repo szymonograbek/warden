@@ -17,12 +17,12 @@ pub shareable extern service NativeSys {
     fn biometrics() -> u32 = "warden_biometrics"
 }
 
-priv const MAX_PASTED_BYTES: u64 = 1024 * 1024
+priv const MAX_TEXT_BYTES: u64 = 1024 * 1024
 
 /// Reads a text whose length the first call returns.
-priv fn read_text(read: (mut [u8]) -> u64) -> str {
+pub fn read_text(read: (mut [u8]) -> u64, limit: u64 = MAX_TEXT_BYTES) -> str {
     let out: Vec<u8> = []
-    let length = std.num.min(read(mut out.items.slice_mut(0, 0)), MAX_PASTED_BYTES)
+    let length = std.num.min(read(mut out.items.slice_mut(0, 0)), limit)
     for _ in 0..length { out.push(0) }
     if read(mut out.items.slice_mut(0, length)) != length { return "" }
     std.text.from_utf8_lossy(out)

@@ -1,6 +1,6 @@
 namespace screens
 
-priv fn id_of(path: Vec<str>) -> ui.Id {
+fn id_of(path: Vec<str>) -> ui.Id {
     let id = ui.Id.root()
     for name in path { id = id.child(name) }
     id
