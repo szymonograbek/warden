@@ -10,6 +10,7 @@ pub enum Request {
     SignIn { server: str, email: str, password: str, certificate: str, second_step: Option<EnteredCode> }
     Unlock { password: str, seconds: u64 }
     Lock
+    Stop
     Sync
     ListItems { query: str, in_trash: bool }
     ShowItem { item: str }
@@ -102,6 +103,7 @@ pub enum Problem {
     Locked
     WrongPassword
     PasswordNeeded
+    CommandNotFound
     LeaseRefused
     Offline
     Other

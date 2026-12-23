@@ -1,13 +1,16 @@
 namespace warden
 
-pub type Seconds = u64 where self >= 1
+@derive(Copy, Eq, Show)
+pub struct Duration {
+    pub seconds: u64
+}
 
-impl cli.Value for Seconds {
+impl cli.Value for Duration {
     fn kind() -> cli.Kind { .One }
     fn read(move texts: Vec<str>) -> Self fails { cli.ValueError } {
         let text = texts.get(texts.len() - 1) ?? ""
         let .Some(seconds) = parse_seconds(text) else { fail cli.ValueError { text, expected: "a duration such as 90s, 30m or 8h" } }
-        Seconds(seconds)
+        Duration { seconds }
     }
     fn choices() -> Vec<str> { [] }
 }

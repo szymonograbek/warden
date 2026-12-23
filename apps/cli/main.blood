@@ -1,43 +1,328 @@
 namespace warden
 
-/// Warden keeps an unlocked vault for this computer and lends its secrets.
+pub const VERSION: str = "0.1.0"
+
+/// Use a Vaultwarden vault from the command line, and lend single items to agents.
 @derive(cli.Command)
+@cli.Command(after_help: "Start with `warden login SERVER EMAIL`. A background agent then keeps the vault unlocked for 8 hours. The master password is always typed at the terminal.")
 pub enum Words {
-    /// Say hello
-    Status
-    /// Show an item
-    Show {
-        @cli.Command(positional: true, value_name: "ITEM")
-        item: str,
-        @cli.Command(help: "Print the hidden values")
-        reveal: cli.Toggle,
+    /// Sign in to a Vaultwarden server and unlock the vault
+    Login {
+        @cli.Command(positional: true, value_name: "SERVER", help: "Address, such as https://vault.example.com")
+        server: str,
+        @cli.Command(positional: true, value_name: "EMAIL")
+        email: str,
+        @cli.Command(value_name: "PATH", help: "Certificate to trust when the server uses its own")
+        ca_file: Option<str>,
     }
-    /// Leases
+    /// Unlock the vault, also without a connection
+    Unlock {
+        @cli.Command(value_name: "DURATION", default: "8h", help: "Lock again after this time, at most 24h", long: "for")
+        for_: Duration,
+    }
+    /// Lock the vault and end every lease
+    Lock
+    /// Show the account, the lock and the leases
+    Status {
+        @cli.Command(help: "Print JSON")
+        json: cli.Toggle,
+    }
+    /// Read the vault from the server again
+    Sync
+    /// Lock the vault and stop the background agent
+    Stop
+    /// List items with their field names, never their values
+    Items {
+        @cli.Command(positional: true, value_name: "QUERY", help: "Only names or usernames that contain this")
+        query: Option<str>,
+        @cli.Command(help: "List the trash instead")
+        trash: cli.Toggle,
+        @cli.Command(help: "Print JSON")
+        json: cli.Toggle,
+    }
+    /// Show one item, with hidden values left out
+    Show {
+        @cli.Command(positional: true, value_name: "ITEM", help: "Name or id")
+        item: str,
+        @cli.Command(help: "Ask for the master password and show the hidden values")
+        reveal: cli.Toggle,
+        @cli.Command(help: "Print JSON")
+        json: cli.Toggle,
+    }
+    /// Print a one-time code, after the master password
+    Code {
+        @cli.Command(positional: true, value_name: "ITEM", help: "Name or id")
+        item: str,
+    }
+    /// Add an item
+    Add { kind: AddWords }
+    /// Change an item, after the master password
+    Edit {
+        @cli.Command(positional: true, value_name: "ITEM", help: "Name or id")
+        item: str,
+        @cli.Command(value_name: "TEXT")
+        name: Option<str>,
+        @cli.Command(value_name: "TEXT")
+        username: Option<str>,
+        @cli.Command(value_name: "URL")
+        url: Option<str>,
+        @cli.Command(help: "Type a new password")
+        password: cli.Toggle,
+        @cli.Command(help: "Make a new password")
+        generate: cli.Toggle,
+        @cli.Command(help: "Type a setup key for one-time codes")
+        totp: cli.Toggle,
+        @cli.Command(help: "Read new notes from the input")
+        notes: cli.Toggle,
+        @cli.Command(value_name: "NAME", help: "Type a value for this extra field")
+        set_field: Vec<str>,
+        @cli.Command(value_name: "NAME", help: "Remove this extra field")
+        remove_field: Vec<str>,
+    }
+    /// Move an item to the trash, after the master password
+    Delete {
+        @cli.Command(positional: true, value_name: "ITEM", help: "Name or id")
+        item: str,
+    }
+    /// Take an item out of the trash, after the master password
+    Restore {
+        @cli.Command(positional: true, value_name: "ITEM", help: "Name or id")
+        item: str,
+    }
+    /// Print a new random password
+    Password {
+        @cli.Command(value_name: "COUNT", default: "24", help: "Number of characters, 8 to 128")
+        length: u64,
+        @cli.Command(help: "Use only letters and digits")
+        no_symbols: cli.Toggle,
+    }
+    /// Lend items to an agent for a limited time
     Lease { action: LeaseWords }
+    /// Run a command with secrets in its environment, hidden from its output
+    Run {
+        @cli.Command(value_name: "ID", help: "Approved lease to use. The default is the variable WARDEN_LEASE")
+        lease: Option<str>,
+        @cli.Command(value_name: "PATH", help: "File with variables and references such as warden://GitHub/password. The default is .env when there is no --env")
+        env_file: Option<str>,
+        @cli.Command(value_name: "NAME=VALUE", help: "Set one variable, such as TOKEN=warden://GitHub/token")
+        env: Vec<str>,
+        @cli.Command(positional: true, value_name: "COMMAND", help: "Put it after --. Its exit status is passed on, and 125 means that Warden failed", trailing_var_arg: true, allow_hyphen_values: true)
+        command: Vec<str>,
+    }
+    /// Keep references instead of secrets in a .env file
+    Env { action: EnvWords }
+    /// Use the vault's keys with ssh and git
+    Ssh { action: SshWords }
+    /// Serve the Model Context Protocol on standard input and output
+    Mcp
+    /// Run the background agent in this terminal
+    Agent
 }
 
-/// Leases for agents
+/// Add an item
+@derive(cli.Command)
+pub enum AddWords {
+    /// Add a login. The password is typed, or made with --generate
+    Login {
+        @cli.Command(positional: true, value_name: "NAME")
+        name: str,
+        @cli.Command(value_name: "TEXT", default: "")
+        username: str,
+        @cli.Command(value_name: "URL")
+        url: Vec<str>,
+        @cli.Command(help: "Make a random password")
+        generate: cli.Toggle,
+        @cli.Command(help: "Also type a setup key for one-time codes")
+        totp: cli.Toggle,
+    }
+    /// Add a note, read from the input
+    Note {
+        @cli.Command(positional: true, value_name: "NAME")
+        name: str,
+    }
+    /// Make an Ed25519 key in the vault and print its public half
+    SshKey {
+        @cli.Command(positional: true, value_name: "NAME")
+        name: str,
+    }
+}
+
+/// Lend items to an agent for a limited time
 @derive(cli.Command)
 pub enum LeaseWords {
-    /// List leases
-    List
-    /// Ask
+    /// Ask for items and print the lease id. A person has to approve it
     Request {
-        @cli.Command(positional: true, value_name: "ITEM")
+        @cli.Command(positional: true, value_name: "ITEM", help: "Names or ids")
         items: Vec<str>,
+        @cli.Command(value_name: "TEXT", help: "What the items are for. The person decides by it")
         reason: str,
+        @cli.Command(value_name: "DURATION", default: "1h", help: "How long, at most 24h", long: "for")
+        for_: Duration,
+        @cli.Command(help: "Also allow reading the values, not only running commands")
+        read: cli.Toggle,
+        @cli.Command(help: "Wait for the answer. Exits with 0 when approved")
+        wait: cli.Toggle,
+        @cli.Command(help: "Print JSON")
+        json: cli.Toggle,
     }
+    /// List leases and requests
+    List {
+        @cli.Command(help: "Print JSON")
+        json: cli.Toggle,
+    }
+    /// Wait until a request is answered. Exits with 0 when approved
+    Wait {
+        @cli.Command(positional: true, value_name: "ID")
+        id: str,
+        @cli.Command(help: "Print JSON")
+        json: cli.Toggle,
+    }
+    /// Show a request and approve it with the master password
+    Approve {
+        @cli.Command(positional: true, value_name: "ID", help: "The default is the only request that is waiting")
+        id: Option<str>,
+    }
+    /// Refuse a request
+    Deny {
+        @cli.Command(positional: true, value_name: "ID")
+        id: str,
+    }
+    /// End a lease now
+    Revoke {
+        @cli.Command(positional: true, value_name: "ID")
+        id: str,
+    }
+}
+
+/// Keep references instead of secrets in a .env file
+@derive(cli.Command)
+pub enum EnvWords {
+    /// Make a .env file that holds only references
+    Init {
+        @cli.Command(value_name: "PATH", default: ".env", help: "File to change")
+        file: str,
+    }
+    /// Point a variable at a field of an item
+    Add {
+        @cli.Command(positional: true, value_name: "NAME")
+        name: str,
+        @cli.Command(positional: true, value_name: "ITEM/FIELD")
+        field: str,
+        @cli.Command(value_name: "PATH", default: ".env", help: "File to change")
+        file: str,
+    }
+    /// Move plain values into a vault item and leave references behind
+    Import {
+        @cli.Command(positional: true, value_name: "NAME", help: "Only these variables. The default is all of them")
+        names: Vec<str>,
+        @cli.Command(value_name: "NAME", help: "Item to keep them in. The default is named after the directory")
+        item: Option<str>,
+        @cli.Command(value_name: "PATH", default: ".env", help: "File to change")
+        file: str,
+    }
+}
+
+/// Use the vault's keys with ssh and git
+@derive(cli.Command)
+pub enum SshWords {
+    /// Print the lines to put in ~/.ssh/config
+    Setup
+}
+
+priv fn print_ssh_setup(home: Home) needs { std.sys.Stdio } fails { Trouble } {
+    print("Host *\n    IdentityAgent \"${home.ssh_socket()}\"")?
+    say("Put these lines in ~/.ssh/config. When ssh or git needs a key, run `warden lease approve` in another terminal within 60 seconds. A lease on the key's item covers it without asking each time.")
+}
+
+priv fn save_change(home: Home, request: Request) -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net } fails { Trouble } {
+    save(home, request)?
+    0
+}
+
+priv fn obey(home: Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, pty.PtySys, std.os.Libc, SystemCalls, DarwinProcesses } fails { Trouble } {
+    match words {
+        .Login { server, email, ca_file } => login(home, server, email, ca_file)?
+        .Unlock { for_ } => unlock(home, for_.seconds)?
+        .Lock => {
+            let _ = ask(home, .Lock)?
+            say("Locked. Every lease has ended.")
+        }
+        .Stop => {
+            let _ = ask(home, .Stop)?
+            say("Stopped.")
+        }
+        .Status { json } => {
+            print_status(home, current_status(home)?, json.on)?
+        }
+        .Sync => {
+            let .Status { status } = ask(home, .Sync)? else { return 1 }
+            say("Read ${status.items} items from ${status.server}.")
+        }
+        .Items { query, trash, json } => {
+            let .Items { items } = ask(home, .ListItems { query: query.clone() ?? "", in_trash: trash.on })? else { return 1 }
+            print_items(items, json.on)?
+        }
+        .Show { item, reveal, json } => show(home, item, reveal.on, json.on)?
+        .Code { item } => print_code(home, item)?
+        .Add { kind } => match kind {
+            .Login { name, username, url, generate, totp } => add_login(home, name, username, url, generate.on, totp.on)?
+            .Note { name } => add_note(home, name)?
+            .SshKey { name } => add_ssh_key(home, name)?
+        }
+        .Edit { item, name, username, url, password, generate, totp, notes, set_field, remove_field } => edit(home, item, EditOptions {
+            name: name.clone()
+            username: username.clone()
+            url: url.clone()
+            asks_for_password: password.on
+            generates_password: generate.on
+            asks_for_totp: totp.on
+            reads_notes: notes.on
+            set_fields: set_field.clone()
+            remove_fields: remove_field.clone()
+        })?
+        .Delete { item } => save(home, .TrashItem { item: item.clone(), password: type_master_password()? })?
+        .Restore { item } => save(home, .RestoreItem { item: item.clone(), password: type_master_password()? })?
+        .Password { length, no_symbols } => print(new_password(length, !no_symbols.on)?)?
+        .Lease { action } => return obey_lease(home, action)?
+        .Run { lease, env_file, env, command } => return run(home, RunOptions { lease: lease.clone(), env_file: env_file.clone(), variables: env.clone(), command: command.clone() })?
+        .Env { action } => match action {
+            .Init { file } => init_env_file(file)?
+            .Add { name, field, file } => add_to_env_file(home, file, name, field)?
+            .Import { names, item, file } => import_env_file(home, file, item.clone(), names)?
+        }
+        .Ssh { .. } => print_ssh_setup(home)?
+        .Mcp => serve_mcp(home)?
+        .Agent => serve(home)?
+    }
+    0
+}
+
+priv fn obey_lease(home: Home, action: LeaseWords) -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { Trouble } {
+    match action {
+        .Request { items, reason, for_, read, wait, json } => return request_lease(home, items, reason, for_.seconds, read.on, wait.on, json.on)?
+        .List { json } => list_leases(home, json.on)?
+        .Wait { id, json } => return await_lease(home, id, json.on)?
+        .Approve { id } => approve_lease(home, id)?
+        .Deny { id } => {
+            let _ = ask(home, .DenyLease { lease: id.clone() })?
+            say("Denied.")
+        }
+        .Revoke { id } => {
+            let _ = ask(home, .RevokeLease { lease: id.clone() })?
+            say("Revoked.")
+        }
+    }
+    0
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        cli.run_as<Words>("warden", "0.1.0") { command =>
-            match command {
-                .Status => std.sys.Stdio.eprintln("status")
-                .Show { item, reveal } => std.sys.Stdio.eprintln("show $item ${reveal.on}")
-                .Lease { .. } => std.sys.Stdio.eprintln("lease")
-            }
-            0
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, pty.PtySys, SystemCalls, DarwinProcesses } {
+        let _ = try forbid_core_dumps()
+        cli.run_as<Words>("warden", VERSION) { words =>
+            try { obey(Home.find()?, words)? } catch { problem => {
+                say("warden: ${problem.message}")
+                if words is .Run { .. } { if problem.problem is .CommandNotFound { NOT_FOUND } else { NOT_STARTED } } else { 1 }
+            } }
         }
     }
 }

@@ -1,0 +1,84 @@
+namespace warden
+
+pub const REFERENCE_SCHEME: str = "warden"
+
+pub struct WantedVariable {
+    pub name: str
+    pub value: str
+    pub reference: Option<FieldRef>
+}
+
+pub fn read_env_text(text: str, path: str) -> dotenv.Document fails { Trouble } {
+    dotenv.parse(text) catch { error => fail trouble(.Other, "$path has a line that cannot be read: line ${error.line}, ${describe_problem(error.problem)}.") }
+}
+
+priv fn describe_problem(problem: dotenv.Problem) -> str {
+    match problem {
+        .InvalidKey => "the name is not valid"
+        .MissingEquals => "there is no ="
+        .UnclosedQuote => "a quote is not closed"
+        .TextAfterQuote => "there is text after the closing quote"
+    }
+}
+
+pub fn wanted_variable(name: str, value: str) -> WantedVariable fails { Trouble } {
+    let found = dotenv.Reference.parse(value, REFERENCE_SCHEME) catch { dotenv.BadReference {} => fail trouble(.Other, "$name holds a broken reference. Write it as warden://item/field, with %2F for a slash inside a name.") }
+    let reference: Option<FieldRef> = if found is .Some(named) { .Some(FieldRef { item: named.item.clone(), field: named.field.clone() }) } else { .None }
+    WantedVariable { name: name.clone(), value: value.clone(), reference }
+}
+
+pub fn wanted_in_document(document: dotenv.Document) -> Vec<WantedVariable> fails { Trouble } {
+    let wanted: Vec<WantedVariable> = []
+    for entry in document.entries() { if entry is .Assignment(line) { replace_variable(mut wanted, wanted_variable(line.key, line.value)?) } }
+    wanted
+}
+
+pub fn replace_variable(mut variables: Vec<WantedVariable>, variable: WantedVariable) {
+    variables.retain { existing => existing.name != variable.name }
+    variables.push(variable.clone())
+}
+
+pub fn variable_from_option(text: str) -> WantedVariable fails { Trouble } {
+    let equals = text.find("=") catch { NotFound {} => fail trouble(.Other, "Write --env as NAME=warden://item/field.") }
+    if equals == 0 { fail trouble(.Other, "Write --env as NAME=warden://item/field.") }
+    wanted_variable(text[..equals].clone(), text[equals + 1..].clone())?
+}
+
+pub fn referenced_items(variables: [WantedVariable]) -> Vec<str> {
+    let items: Vec<str> = []
+    for variable in variables { if variable.reference is .Some(reference) && !items.contains(reference.item) { items.push(reference.item.clone()) } }
+    items
+}
+
+pub fn field_from_argument(text: str) -> FieldRef fails { Trouble } {
+    let as_reference = dotenv.Reference.parse(text, REFERENCE_SCHEME) catch { dotenv.BadReference {} => fail trouble(.Other, "\"$text\" is not a reference such as warden://item/field.") }
+    if as_reference is .Some(reference) { return FieldRef { item: reference.item.clone(), field: reference.field.clone() } }
+    let parts = text.split("/")
+    if parts.len() < 2 || parts[0].is_empty() || parts[parts.len() - 1].is_empty() { fail trouble(.Other, "Name the item and its field, such as \"GitHub/password\".") }
+    FieldRef { item: std.text.join(parts.slice(0, parts.len() - 1), "/"), field: parts[parts.len() - 1].clone() }
+}
+
+pub fn values_to_import(document: dotenv.Document, chosen: Vec<str>) -> Vec<NamedValue> fails { Trouble } {
+    let seen: Vec<str> = []
+    let values: Vec<NamedValue> = []
+    for entry in document.entries() {
+        if entry is .Assignment(line) {
+            if seen.contains(line.key) { fail trouble(.Other, "${line.key} is set twice in this file. Remove one of the lines first.") }
+            seen.push(line.key.clone())
+            let is_chosen = chosen.is_empty() || chosen.contains(line.key)
+            let is_plain = !line.value.is_empty() && !line.value.starts_with("$REFERENCE_SCHEME://")
+            if is_chosen && is_plain { values.push(NamedValue { name: line.key.clone(), value: line.value.clone() }) }
+        }
+    }
+    for name in chosen { if !seen.contains(name) { fail trouble(.Other, "$name is not in this file.") } }
+    values
+}
+
+pub fn with_references(document: dotenv.Document, values: [NamedValue], item: str, field_names: [str]) -> dotenv.Document fails { Trouble } {
+    let changed = document.clone()
+    for at in 0..values.len() {
+        let reference = dotenv.Reference { item: item.clone(), field: field_names[at].clone() }
+        changed.set(values[at].name, reference.to_text(REFERENCE_SCHEME)) catch { dotenv.InvalidKey {} => fail trouble(.Other, "${values[at].name} is not a valid name.") }
+    }
+    changed
+}
