@@ -1,0 +1,43 @@
+namespace bridge
+
+priv fn ask(mut state: State, request: str) -> std.json.Value needs { std.sys.Random } fails { std.json.Bad } {
+    std.json.Value.parse(state.run(request, 1_766_000_000_000))?
+}
+
+priv fn error_in(reply: std.json.Value) -> str { optional_text(reply, "error") ?? "" }
+
+priv fn locked() -> State { State.new(session.Device { platform: .Chrome, name: "Chrome", id: "1" }) }
+
+test "a locked vault answers nothing" {
+    provide { std.sys.Random.Live } {
+        let state = locked()
+        for command in ["logins", "search", "fill", "passkeys", "key", "save_login"] {
+            let reply = ask(mut state, "{\"do\":\"$command\",\"address\":\"https://a.com\",\"text\":\"\",\"id\":\"1\",\"rp_id\":\"a.com\",\"username\":\"\",\"password\":\"\"}")?
+            assert error_in(reply) == "locked"
+        }
+    }
+}
+
+test "requests that make no sense are explained" {
+    provide { std.sys.Random.Live } {
+        let state = locked()
+        for request in ["", "[]", "{}", "{\"do\":\"dance\"}", "{\"do\":\"logins\"}"] { assert !error_in(ask(mut state, request)?).is_empty() }
+        assert error_in(ask(mut state, "{\"do\":\"reply\",\"ticket\":9,\"status\":200,\"body\":\"\"}")?) == "cancelled"
+    }
+}
+
+test "the server's address is accepted as people type it, and only over https" {
+    assert server_address(" vault.example.com/ ")? == "https://vault.example.com"
+    assert server_address("https://example.com:8443/vault/")? == "https://example.com:8443/vault"
+    assert (try server_address("http://vault.example.com")) is .Err(_)
+    assert (try server_address("https://")) is .Err(_)
+}
+
+test "changing a password keeps the last five old ones" {
+    let item = new_login("Shop", "https://shop.test", "me", "0")
+    for i in 1..=7 { item = with_password(item, "$i", 1_766_000_000_000)? }
+    let kept: Vec<str> = []
+    for past in item.password_history { kept.push(past.password.clone()) }
+    assert kept == ["6", "5", "4", "3", "2"]
+    assert with_password(item, "7", 0)?.password_history == item.password_history
+}

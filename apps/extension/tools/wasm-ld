@@ -1,0 +1,3 @@
+#!/bin/sh
+# Lets the core import what the browser provides, and nothing else.
+exec "${WASM_LD:-wasm-ld-21}" "$@" --allow-undefined-file="$(dirname "$0")/host-imports.txt"

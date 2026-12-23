@@ -1,0 +1,144 @@
+namespace bridge
+
+/// Where a passkey request comes from: a page, whose origin Warden checks itself, or the
+/// operating system, which has checked the app and passes the finished hash.
+priv struct Ceremony {
+    client_data_hash: [u8; 32]
+    client_data: Option<str>
+}
+
+priv fn hash_from(bytes: [u8]) -> [u8; 32] fails { Problem } {
+    if bytes.len != 32 { fail problem("bad_request", "A client data hash has 32 bytes.") }
+    let hash: [u8; 32] = [0; 32]
+    for i in 0..32 { hash[i] = bytes[i] }
+    hash
+}
+
+priv fn ceremony_of(json: std.json.Value, kind: webauthn.Ceremony, rp_id: str) -> Ceremony fails { Problem } {
+    if optional_text(json, "client_data_hash") is .Some(encoded) {
+        return Ceremony { client_data_hash: hash_from(from_base64url(encoded)?)?, client_data: .None }
+    }
+    let origin = needed_text(json, "origin")?
+    if !webauthn.rp_id_allowed(rp_id, origin) { fail problem("wrong_site", "This site cannot use passkeys for $rp_id.") }
+    let client_data = webauthn.ClientData { ceremony: kind, challenge: needed_bytes(json, "challenge")?, origin, cross_origin: false }.json()
+    Ceremony { client_data_hash: std.crypto.sha256(client_data), client_data: .Some(client_data) }
+}
+
+priv fn allowed_ids(json: std.json.Value) -> Vec<Vec<u8>> fails { Problem } {
+    let ids: Vec<Vec<u8>> = []
+    if json.get_view("allowed") is .Some(list) {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(entry) && entry.as_str() is .Some(text) { ids.push(from_base64url(text)?) }
+        }
+    }
+    ids
+}
+
+priv fn name_of(items: [vault.Item], id: str) -> str {
+    for item in items { if item.id == id { return item.name.clone() } }
+    ""
+}
+
+/// The passkeys a person can choose from.
+priv fn passkeys(state: State, json: std.json.Value) -> str fails { Problem } {
+    let open = unlocked(state)?
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.key("passkeys")
+    writer.begin_array()
+    for choice in autofill.passkeys_for(open.items, needed_text(json, "rp_id")?, allowed_ids(json)?) {
+        writer.begin_object()
+        writer.field_str("id", choice.item_id)
+        writer.field_str("credential_id", base64url(choice.credential_id))
+        writer.field_str("name", name_of(open.items, choice.item_id))
+        writer.field_str("username", choice.passkey.user_name)
+        writer.end_object()
+    }
+    writer.end_array()
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}
+
+priv fn use_passkey(mut state: State, json: std.json.Value) -> str needs { std.sys.Random } fails { Problem } {
+    let rp_id = needed_text(json, "rp_id")?
+    let ceremony = ceremony_of(json, .Get, rp_id)?
+    let wanted = needed_bytes(json, "credential_id")?
+    let choices = autofill.passkeys_for(unlocked(state)?.items, rp_id, [wanted])
+    if choices.is_empty() { fail problem("no_item", "That passkey is no longer in the vault.") }
+    let choice = choices[0].clone()
+    let answer = try { autofill.answer_with_passkey(choice.passkey, ceremony.client_data_hash, flag(json, "user_verified"))? } catch { _ => fail problem("unusable", "That passkey is damaged.") }
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("credential_id", base64url(choice.credential_id))
+    writer.field_str("authenticator_data", base64url(answer.assertion.authenticator_data))
+    writer.field_str("signature", base64url(answer.assertion.signature))
+    writer.field_str("user_handle", base64url(answer.user_handle))
+    if ceremony.client_data is .Some(text) { writer.field_str("client_data", base64url(text)) }
+    if answer.counter != choice.passkey.counter {
+        let counted = with_counter(item_with_id(state, choice.item_id)?, choice.passkey.credential_id, answer.counter)
+        let request = update_request(state, counted)?
+        let sending = send_to_vault(mut state, request, .Change)?
+        writer.key("then")
+        try { writer.raw(sending)? } catch { std.json.Bad { .. } => writer.null() }
+    }
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}
+
+priv fn with_counter(item: vault.Item, credential_id: str, counter: u64) -> vault.Item {
+    let changed = item.clone()
+    if item.content is .Login(login) {
+        let counted = login.clone()
+        for i in 0..counted.passkeys.len() { if counted.passkeys[i].credential_id == credential_id { counted.passkeys[i].counter = counter } }
+        changed.content = .Login(counted)
+    }
+    changed
+}
+
+priv fn random_scalar() -> [u8; 32] needs { std.sys.Random } fails { Problem } {
+    let bytes = try { std.sys.Random.bytes(32)? } catch { std.os.Errno { .. } => fail no_random() }
+    hash_from(bytes)?
+}
+
+/// Makes a passkey and stores it in the login named by `id`, or in a new login.
+/// The host answers the site only after the change is saved, so a site never learns of a passkey that was lost.
+priv fn make_passkey(mut state: State, json: std.json.Value, now_ms: u64) -> str needs { std.sys.Random } fails { Problem } {
+    let rp_id = needed_text(json, "rp_id")?
+    let ceremony = ceremony_of(json, .Create, rp_id)?
+    for existing in autofill.passkeys_for(unlocked(state)?.items, rp_id, allowed_ids(json)?) {
+        if !allowed_ids(json)?.is_empty() { fail problem("already_saved", "${name_of(unlocked(state)?.items, existing.item_id)} already has a passkey for this account.") }
+    }
+    let creation = autofill.PasskeyCreation {
+        rp_id: rp_id.clone()
+        rp_name: optional_text(json, "rp_name") ?? rp_id.clone()
+        user_handle: needed_bytes(json, "user_handle")?
+        user_name: optional_text(json, "username") ?? ""
+        user_display_name: optional_text(json, "display_name") ?? ""
+        user_verified: flag(json, "user_verified")
+    }
+    let uuid = try { std.Uuid.v4()? } catch { std.os.Errno { .. } => fail no_random() }
+    let made = try { autofill.create_passkey(creation, uuid, random_scalar()?, now_text(now_ms))? } catch {
+        webauthn.BadPrivateKey { .. } => fail no_random()
+        problem => fail move problem
+    }
+    let item = match optional_text(json, "id") {
+        .Some(id) => item_with_id(state, id)?
+        .None => new_login(creation.rp_name, "https://$rp_id", creation.user_name, "")
+    }
+    let login = login_of(item)?
+    login.passkeys.push(made.passkey.clone())
+    item.content = .Login(login)
+    let request = if item.id.is_empty() { create_request(state, item)? } else { update_request(state, item)? }
+    let sending = send_to_vault(mut state, request, .Change)?
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("credential_id", base64url(made.credential_id))
+    writer.field_str("attestation_object", base64url(made.attestation.attestation_object))
+    writer.field_str("authenticator_data", base64url(made.attestation.authenticator_data))
+    writer.field_str("public_key", base64url(made.public_key_info))
+    if ceremony.client_data is .Some(text) { writer.field_str("client_data", base64url(text)) }
+    writer.key("then")
+    try { writer.raw(sending)? } catch { std.json.Bad { .. } => writer.null() }
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}

@@ -1,0 +1,100 @@
+namespace bridge
+
+/// One device's vault, driven by commands. The host sends the network requests it asks for.
+pub struct State {
+    priv device: session.Device
+    priv account: Option<session.SavedAccount>
+    priv open: Option<session.OpenVault>
+    priv access_token: Option<str>
+    priv waiting: Map<u64, Step>
+    priv last_ticket: u64
+}
+
+/// What to do with the reply to a request the host is sending.
+priv enum Step {
+    Rules { entered: Credentials }
+    SignIn { entered: Credentials, rules: session.PasswordRules, master: bitwarden.MasterKey }
+    FirstSync { entered: Credentials, rules: session.PasswordRules, signed_in: session.SignedIn, user_key: bitwarden.SymmetricKey }
+    /// The access token expired. The new one goes to `request`, which is then sent again.
+    Renewal { request: session.Request, purpose: Purpose }
+    Vault { request: session.Request, purpose: Purpose, is_renewed: bool }
+}
+
+priv struct Credentials {
+    server: str
+    email: str
+    password: str
+    second_step: Option<session.SecondStepCode>
+}
+
+@derive(Copy, Eq)
+priv enum Purpose {
+    Change
+    Sync
+}
+
+pub fn State.new(device: session.Device) -> State {
+    State { device: device.clone(), account: .None, open: .None, access_token: .None, waiting: Map.new(), last_ticket: 0 }
+}
+
+priv fn unlocked(state: State) -> view session.OpenVault from { state } fails { Problem } {
+    match state.open {
+        .Some(open) => open
+        .None => fail problem("locked", "Warden is locked.")
+    }
+}
+
+priv fn saved(state: State) -> view session.SavedAccount from { state } fails { Problem } {
+    match state.account {
+        .Some(account) => account
+        .None => fail problem("signed_out", "Sign in to go on.")
+    }
+}
+
+priv fn lock(mut state: State) {
+    if std.mem.replace(mut state.open, .None) is .Some(open) { session.OpenVault.lock(move open) }
+    state.access_token = .None
+    state.waiting = Map.new()
+}
+
+/// Asks the host to send `request` to `server`, then to pass the reply back with the ticket.
+priv fn send(mut state: State, server: str, request: session.Request, with_access: bool, move step: Step) -> str {
+    state.last_ticket += 1
+    state.waiting.insert(state.last_ticket, move step)
+    let token: Option<str> = if with_access { state.access_token.clone() } else { .None }
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.key("send")
+    writer.begin_object()
+    writer.field_u64("ticket", state.last_ticket)
+    writer.field_str("method", match request.method {
+        .Get => "GET"
+        .Post => "POST"
+        .Put => "PUT"
+        .Delete => "DELETE"
+    })
+    writer.field_str("url", "$server${request.path}")
+    writer.key("headers")
+    writer.begin_object()
+    for (name, value) in request.headers(state.device.platform, token) { writer.field_str(name, value) }
+    writer.end_object()
+    match request.body {
+        .Empty => {}
+        .Json(text) | .Form(text) => writer.field_str("body", text)
+    }
+    writer.end_object()
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}
+
+priv fn done() -> str { "{\"done\":true}" }
+
+/// Tells the host to keep the account on disk.
+priv fn save(account: session.SavedAccount) -> str {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_bool("done", true)
+    writer.field_str("save", account.to_text())
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}

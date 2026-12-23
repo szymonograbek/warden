@@ -1,0 +1,66 @@
+namespace bridge
+
+/// Why a command could not be done. `code` is for the host program and `message` for the person.
+@derive(Eq)
+pub struct Problem {
+    pub code: str
+    pub message: str
+}
+
+priv fn problem(code: str, message: str) -> Problem { Problem { code: code.clone(), message: message.clone() } }
+
+priv fn needed_text(json: std.json.Value, name: str) -> str fails { Problem } {
+    if json.get_view(name) is .Some(value) && value.as_str() is .Some(text) { return text }
+    fail problem("bad_request", "The request has no text called $name.")
+}
+
+priv fn optional_text(json: std.json.Value, name: str) -> Option<str> {
+    if json.get_view(name) is .Some(value) { value.as_str() } else { .None }
+}
+
+priv fn needed_number(json: std.json.Value, name: str) -> u64 fails { Problem } {
+    if json.get_view(name) is .Some(value) && value.as_u64() is .Some(number) { return number }
+    fail problem("bad_request", "The request has no number called $name.")
+}
+
+priv fn flag(json: std.json.Value, name: str) -> bool {
+    if json.get_view(name) is .Some(value) { value.as_bool() ?? false } else { false }
+}
+
+priv fn needed_bytes(json: std.json.Value, name: str) -> Vec<u8> fails { Problem } {
+    from_base64url(needed_text(json, name)?)?
+}
+
+priv fn from_base64url(text: str) -> Vec<u8> fails { Problem } {
+    try { std.enc.base64_decode_vec(text, .UrlNoPad)? } catch { std.Malformed { .. } => fail problem("bad_request", "The request holds damaged base64url.") }
+}
+
+priv fn base64url(bytes: [u8]) -> str { std.enc.base64_str(bytes, .UrlNoPad) }
+
+priv fn platform_named(name: str) -> session.Platform fails { Problem } {
+    match name {
+        "mac" => .Mac
+        "iphone" => .Iphone
+        "chrome" => .Chrome
+        "cli" => .CommandLine
+        _ => fail problem("bad_request", "There is no platform called $name.")
+    }
+}
+
+priv fn from_refusal(refusal: session.Refusal) -> Problem {
+    match refusal {
+        .SignedOut => problem("signed_out", "Sign in again to go on.")
+        .OutOfDate => problem("out_of_date", "This item was changed on another device. Try again.")
+        .Refused { message } => problem("refused", message)
+        .Unreadable => problem("unreadable", "The server sent a reply that is not from a Bitwarden server.")
+    }
+}
+
+priv fn from_unlock(error: session.UnlockError) -> Problem {
+    match error {
+        .WrongPassword => problem("wrong_password", "That is not the master password.")
+        .Unusable => problem("unusable", "The saved account cannot be read. Sign in again.")
+    }
+}
+
+priv fn no_random() -> Problem { problem("no_random", "The system gave no random bytes.") }

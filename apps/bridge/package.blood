@@ -1,0 +1,13 @@
+Package {
+    name: "bridge"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["warden_open", "warden_close", "warden_call", "warden_reply"] }
+    deps: [
+        Dep { name: "autofill", caps: [.Fs] }
+        Dep { name: "bitwarden", caps: [.Random] }
+        Dep { name: "otp" }
+        Dep { name: "session", caps: [.Random] }
+        Dep { name: "vault" }
+        Dep { name: "webauthn", caps: [.Fs] }
+    ]
+}

@@ -1,0 +1,94 @@
+namespace bridge
+
+/// Runs one JSON command. The reply is JSON: a result, `{"send": …}` with a request for the host
+/// to make and answer with the `reply` command, or `{"error": code, "message": text}`.
+pub fn State.run(mut state: State, request: str, now_ms: u64) -> str needs { std.sys.Random } {
+    try { run_command(mut state, request, now_ms)? } catch { problem => error_reply(problem) }
+}
+
+priv fn error_reply(problem: Problem) -> str {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("error", problem.code)
+    writer.field_str("message", problem.message)
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}
+
+priv fn run_command(mut state: State, request: str, now_ms: u64) -> str needs { std.sys.Random } fails { Problem } {
+    let json = try { std.json.Value.parse(request)? } catch { std.json.Bad { .. } => fail problem("bad_request", "The request is not JSON.") }
+    match needed_text(json, "do")? {
+        "status" => status(state)
+        "load" => load(mut state, json)?
+        "sign_in" => start_sign_in(mut state, json)?
+        "unlock" => unlock(mut state, json)?
+        "unlock_with_key" => unlock_with_key(mut state, json)?
+        "key" => key(state)?
+        "lock" => {
+            lock(mut state)
+            done()
+        }
+        "sync" => send_to_vault(mut state, session.sync_request(), .Sync)?
+        "reply" => take_reply(mut state, json)?
+        "logins" => logins(state, json)?
+        "search" => search(state, json)?
+        "fill" => fill(state, json, now_ms)?
+        "save_login" => save_login(mut state, json, now_ms)?
+        "passkeys" => passkeys(state, json)?
+        "use_passkey" => use_passkey(mut state, json)?
+        "make_passkey" => make_passkey(mut state, json, now_ms)?
+        other => fail problem("bad_request", "There is no command called $other.")
+    }
+}
+
+priv fn status(state: State) -> str {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_bool("signed_in", state.account.is_some())
+    writer.field_bool("unlocked", state.open.is_some())
+    if state.account is .Some(account) {
+        writer.field_str("server", account.server)
+        writer.field_str("email", account.email)
+    }
+    if state.open is .Some(open) {
+        writer.field_u64("items", open.items.len())
+        writer.field_u64("unreadable", open.unreadable.len())
+    }
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}
+
+priv fn load(mut state: State, json: std.json.Value) -> str fails { Problem } {
+    let account = try { session.SavedAccount.from_text(needed_text(json, "account")?)? } catch {
+        session.UnlockError.WrongPassword | session.UnlockError.Unusable => fail from_unlock(.Unusable)
+        problem => fail move problem
+    }
+    lock(mut state)
+    state.account = .Some(account)
+    done()
+}
+
+priv fn unlock(mut state: State, json: std.json.Value) -> str fails { Problem } {
+    let account = saved(state)?.to_owned()
+    let password = needed_text(json, "password")?
+    let user_key = try { account.unlock(password)? } catch { error => fail from_unlock(error) }
+    open_with(mut state, move account, move user_key)?
+    done()
+}
+
+/// Unlocks with the key from `key`, which a host may keep only where the system protects it,
+/// such as the Keychain behind Touch ID or a browser's in-memory session storage.
+priv fn unlock_with_key(mut state: State, json: std.json.Value) -> str fails { Problem } {
+    let account = saved(state)?.to_owned()
+    let encoded = needed_bytes(json, "key")?
+    let user_key = try { bitwarden.SymmetricKey.from_encoded(encoded)? } catch { _ => fail from_unlock(.Unusable) }
+    std.mem.volatile_zero_slice(mut encoded)
+    if (try account.refresh_token(user_key)) is .Err(_) { fail from_unlock(.Unusable) }
+    open_with(mut state, move account, move user_key)?
+    done()
+}
+
+priv fn key(state: State) -> str fails { Problem } {
+    let encoded = unlocked(state)?.user_key().to_encoded()
+    "{\"key\":\"${base64url(encoded)}\"}"
+}

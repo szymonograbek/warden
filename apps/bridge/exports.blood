@@ -1,0 +1,45 @@
+namespace bridge
+
+priv struct Opened {
+    state: State
+    reply: str
+}
+
+/// Returns a handle, or 0 when the platform's name is unknown.
+@export("warden_open")
+pub fn warden_open(platform: [u8], device_name: [u8], device_id: [u8]) -> u64 {
+    let texts = try { (std.text.from_utf8_slice(platform)?, std.text.from_utf8_slice(device_name)?, std.text.from_utf8_slice(device_id)?) } catch { std.Malformed { .. } => return 0 }
+    let (platform_name, name, id) = texts
+    let known = try { platform_named(platform_name)? } catch { Problem { .. } => return 0 }
+    std.hot.box_new<Opened>(Opened { state: State.new(session.Device { platform: known, name, id }), reply: "" })
+}
+
+@export("warden_close")
+pub fn warden_close(handle: u64) -> bool {
+    let .Some(opened) = std.hot.try_box_take<Opened>(handle) else { return false }
+    lock(mut opened.state)
+    std.hot.box_put<Opened>(handle, move opened)
+    std.hot.try_box_drop<Opened>(handle)
+}
+
+/// Runs a command and returns the length of its reply, which `warden_reply` then copies out.
+@export("warden_call")
+pub fn warden_call(handle: u64, now_ms: u64, request: [u8]) -> u32 {
+    let .Some(opened) = std.hot.try_box_take<Opened>(handle) else { return 0 }
+    let text = std.text.from_utf8_slice(request) catch { std.Malformed { .. } => "" }
+    provide { std.sys.Random.Live } { opened.reply = opened.state.run(text, now_ms) }
+    let length = opened.reply.len().to_u32()
+    std.hot.box_put<Opened>(handle, move opened)
+    length
+}
+
+/// Copies the last reply and forgets it, because it may hold a password.
+@export("warden_reply")
+pub fn warden_reply(handle: u64, mut out: [u8]) -> bool {
+    let .Some(opened) = std.hot.try_box_take<Opened>(handle) else { return false }
+    let fits = opened.reply.len() == out.len()
+    if fits { for i in 0..out.len() { out[i] = opened.reply.byte(i) } }
+    opened.reply = ""
+    std.hot.box_put<Opened>(handle, move opened)
+    fits
+}

@@ -1,0 +1,152 @@
+namespace bridge
+
+priv fn start_sign_in(mut state: State, json: std.json.Value) -> str fails { Problem } {
+    let second_step: Option<session.SecondStepCode> = match optional_text(json, "code") {
+        .Some(code) => .Some(session.SecondStepCode { step: second_step_named(needed_text(json, "step")?)?, code, remember: flag(json, "remember") })
+        .None => .None
+    }
+    let entered = Credentials {
+        server: server_address(needed_text(json, "server")?)?
+        email: needed_text(json, "email")?.trim().clone()
+        password: needed_text(json, "password")?
+        second_step
+    }
+    let server = entered.server.clone()
+    let request = session.password_rules_request(entered.email)
+    send(mut state, server, request, false, .Rules { entered })
+}
+
+/// Accepts what a person types, such as `vault.example.com/`.
+priv fn server_address(typed: str) -> str fails { Problem } {
+    let trimmed = typed.trim()
+    if trimmed.starts_with("http://") { fail problem("insecure", "The server's address must start with https://.") }
+    let full: str = if trimmed.starts_with("https://") { trimmed.clone() } else { "https://$trimmed" }
+    let url = try { std.url.parse(full)? } catch { std.Malformed { .. } => fail problem("bad_address", "That is not a server address.") }
+    if url.host.is_empty() { fail problem("bad_address", "That is not a server address.") }
+    let address = url.text
+    while address.ends_with("/") { address = address[0..address.len() - 1].clone() }
+    address
+}
+
+priv fn second_step_named(name: str) -> session.SecondStep fails { Problem } {
+    match name {
+        "authenticator" => .Authenticator
+        "email" => .Email { address: "" }
+        "yubikey" => .YubiKey
+        _ => fail problem("bad_request", "There is no second step called $name.")
+    }
+}
+
+priv fn second_steps_reply(steps: [session.SecondStep]) -> str {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.key("second_steps")
+    writer.begin_array()
+    for step in steps {
+        writer.begin_object()
+        match step {
+            .Authenticator => writer.field_str("step", "authenticator")
+            .Email { address } => {
+                writer.field_str("step", "email")
+                writer.field_str("address", address)
+            }
+            .YubiKey => writer.field_str("step", "yubikey")
+            .Other { .. } => writer.field_str("step", "unsupported")
+        }
+        writer.end_object()
+    }
+    writer.end_array()
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}
+
+priv fn send_to_vault(mut state: State, request: session.Request, purpose: Purpose) -> str needs { std.sys.Random } fails { Problem } {
+    let server = saved(state)?.server.clone()
+    if state.access_token.is_none() { return renew_access(mut state, request, purpose)? }
+    send(mut state, server, request, true, .Vault { request: request.clone(), purpose, is_renewed: false })
+}
+
+priv fn renew_access(mut state: State, request: session.Request, purpose: Purpose) -> str fails { Problem } {
+    let user_key = unlocked(state)?.user_key()
+    let account = saved(state)?
+    let refresh_token = try { account.refresh_token(user_key)? } catch { error => fail from_unlock(error) }
+    let server = account.server.clone()
+    send(mut state, server, session.refresh_request(state.device.platform, refresh_token), false, .Renewal { request: request.clone(), purpose })
+}
+
+/// Takes the reply to a request made earlier.
+priv fn take_reply(mut state: State, json: std.json.Value) -> str needs { std.sys.Random } fails { Problem } {
+    let .Some(step) = state.waiting.remove(needed_number(json, "ticket")?) else { fail problem("cancelled", "Warden was locked before the server answered.") }
+    let response = session.Response { status: std.num.min(needed_number(json, "status")?, 999).to_u16(), body: needed_text(json, "body")? }
+    match move step {
+        .Rules { entered } => after_rules(mut state, move entered, response)?
+        .SignIn { entered, rules, master } => after_sign_in(mut state, move entered, move rules, move master, response)?
+        .FirstSync { entered, rules, signed_in, user_key } => after_first_sync(mut state, entered, rules, signed_in, move user_key, response)?
+        .Renewal { request, purpose } => after_renewal(mut state, request, purpose, response)?
+        .Vault { request, purpose, is_renewed } => after_vault(mut state, request, purpose, is_renewed, response)?
+    }
+}
+
+priv fn after_rules(mut state: State, move entered: Credentials, response: session.Response) -> str fails { Problem } {
+    let rules = try { session.read_password_rules(response, entered.email)? } catch { refusal => fail from_refusal(refusal) }
+    let master = try { bitwarden.MasterKey.derive(entered.password, rules.salt, rules.kdf)? } catch { _ => fail problem("unsafe_rules", "The server asked for a password setting that Warden refuses.") }
+    let request = session.sign_in_request(state.device, entered.email, master.login_hash(entered.password), entered.second_step)
+    let server = entered.server.clone()
+    send(mut state, server, request, false, .SignIn { entered, rules, master })
+}
+
+priv fn after_sign_in(mut state: State, move entered: Credentials, move rules: session.PasswordRules, move master: bitwarden.MasterKey, response: session.Response) -> str fails { Problem } {
+    let reply = try { session.read_sign_in(response)? } catch { refusal => fail from_refusal(refusal) }
+    let signed_in = match reply {
+        .NeedsSecondStep(steps) => return second_steps_reply(steps)
+        .SignedIn(signed_in) => signed_in.clone()
+    }
+    let user_key = try { master.open_user_key(signed_in.wrapped_user_key)? } catch { _ => fail problem("unusable", "The account's key cannot be opened.") }
+    bitwarden.MasterKey.wipe(mut master)
+    state.access_token = .Some(signed_in.tokens.access.clone())
+    let server = entered.server.clone()
+    send(mut state, server, session.sync_request(), true, .FirstSync { entered, rules, signed_in, user_key })
+}
+
+priv fn after_first_sync(mut state: State, entered: Credentials, rules: session.PasswordRules, signed_in: session.SignedIn, move user_key: bitwarden.SymmetricKey, response: session.Response) -> str needs { std.sys.Random } fails { Problem } {
+    let sync = try { session.read_sync(response)? } catch { refusal => fail from_refusal(refusal) }
+    let account = try { session.SavedAccount.new(entered.server, entered.email, state.device.id, rules, signed_in, user_key, sync)? } catch { _ => fail no_random() }
+    open_with(mut state, move account, move user_key)?
+    save(saved(state)?)
+}
+
+priv fn open_with(mut state: State, move account: session.SavedAccount, move user_key: bitwarden.SymmetricKey) fails { Problem } {
+    let open = try { session.OpenVault.read(move user_key, account.sync)? } catch { refusal => fail from_refusal(refusal) }
+    if std.mem.replace(mut state.open, .Some(open)) is .Some(old) { session.OpenVault.lock(move old) }
+    state.account = .Some(account)
+}
+
+priv fn after_renewal(mut state: State, request: session.Request, purpose: Purpose, response: session.Response) -> str needs { std.sys.Random } fails { Problem } {
+    let tokens = try { session.read_refresh(response)? } catch { refusal => fail from_refusal(refusal) }
+    let user_key = unlocked(state)?.user_key()
+    let account = saved(state)?.to_owned()
+    try { account.set_refresh_token(user_key, tokens.refresh)? } catch { _ => fail no_random() }
+    let server = account.server.clone()
+    state.account = .Some(account)
+    state.access_token = .Some(tokens.access.clone())
+    send(mut state, server, request, true, .Vault { request: request.clone(), purpose, is_renewed: true })
+}
+
+/// A change is followed by a sync, so what the person sees is always what the server holds.
+priv fn after_vault(mut state: State, request: session.Request, purpose: Purpose, is_renewed: bool, response: session.Response) -> str needs { std.sys.Random } fails { Problem } {
+    match response.refusal() {
+        .Some(.SignedOut) if !is_renewed => return renew_access(mut state, request, purpose)?
+        .Some(refusal) => fail from_refusal(refusal)
+        .None => {}
+    }
+    match purpose {
+        .Change => send_to_vault(mut state, session.sync_request(), .Sync)?
+        .Sync => {
+            let user_key = unlocked(state)?.user_key()
+            let account = saved(state)?.to_owned()
+            account.sync = response.body.clone()
+            open_with(mut state, move account, move user_key)?
+            save(saved(state)?)
+        }
+    }
+}

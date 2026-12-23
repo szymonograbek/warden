@@ -1,0 +1,154 @@
+namespace bridge
+
+priv fn item_with_id(state: State, id: str) -> vault.Item fails { Problem } {
+    for item in unlocked(state)?.items { if item.id == id { return item.clone() } }
+    fail problem("no_item", "That item is no longer in the vault.")
+}
+
+priv fn login_of(item: vault.Item) -> vault.Login fails { Problem } {
+    if item.content is .Login(login) { login.clone() } else { fail problem("not_a_login", "That item is not a login.") }
+}
+
+priv fn write_login_summary(mut writer: std.json.Writer, item: vault.Item) {
+    if item.content is .Login(login) {
+        writer.begin_object()
+        writer.field_str("id", item.id)
+        writer.field_str("name", item.name)
+        writer.field_str("username", login.username)
+        writer.field_bool("has_code", !login.totp.is_empty())
+        writer.field_bool("asks_password", item.reprompt)
+        writer.end_object()
+    }
+}
+
+/// The logins for a page, without their passwords.
+priv fn logins(state: State, json: std.json.Value) -> str fails { Problem } {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.key("logins")
+    writer.begin_array()
+    for item in autofill.logins_for(unlocked(state)?.items, needed_text(json, "address")?) { write_login_summary(mut writer, item) }
+    writer.end_array()
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}
+
+/// Every login whose name, username or address holds the text, for a person who searches on purpose.
+priv fn search(state: State, json: std.json.Value) -> str fails { Problem } {
+    let wanted = std.text.lower(needed_text(json, "text")?.trim())
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.key("logins")
+    writer.begin_array()
+    for item in unlocked(state)?.items {
+        if item.deleted_at.is_none() && item.content is .Login(login) {
+            let text = "${item.name}\n${login.username}"
+            for saved_site in login.sites { text.push("\n${saved_site.uri}") }
+            if std.text.lower(text).contains(wanted) { write_login_summary(mut writer, item) }
+        }
+    }
+    writer.end_array()
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}
+
+priv fn code_text(totp: str, now_ms: u64) -> Option<otp.Code> {
+    if (try otp.parse(totp)) is .Ok(generator) { .Some(generator.code_at(now_ms / 1000)) } else { .None }
+}
+
+/// The secrets of one login. They are refused for a page the login was not saved for, so a page
+/// that names another site's item gets nothing. A person's own choice from a search passes `chosen`.
+priv fn fill(state: State, json: std.json.Value, now_ms: u64) -> str fails { Problem } {
+    let item = item_with_id(state, needed_text(json, "id")?)?
+    let login = login_of(item)?
+    let address = needed_text(json, "address")?
+    let belongs = false
+    for saved_site in login.sites { if autofill.site_matches(saved_site, address) { belongs = true } }
+    if !belongs && !flag(json, "chosen") { fail problem("wrong_site", "That login was not saved for this site.") }
+    if item.reprompt { check_password(state, json)? }
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("username", login.username)
+    writer.field_str("password", login.password)
+    if code_text(login.totp, now_ms) is .Some(code) {
+        writer.field_str("code", code.text)
+        writer.field_u64("code_seconds_left", code.seconds_left)
+    }
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}
+
+priv fn check_password(state: State, json: std.json.Value) fails { Problem } {
+    let .Some(password) = optional_text(json, "password") else { fail problem("asks_password", "This item asks for the master password.") }
+    let key = try { saved(state)?.unlock(password)? } catch { session.UnlockError.WrongPassword => fail from_unlock(.WrongPassword), session.UnlockError.Unusable => fail from_unlock(.Unusable), other => fail move other }
+    bitwarden.SymmetricKey.wipe(move key)
+}
+
+priv fn new_login(name: str, address: str, username: str, password: str) -> vault.Item {
+    vault.Item {
+        id: "", folder_id: .None, organization_id: .None, name: name.clone(), notes: "", favorite: false, reprompt: false
+        content: .Login(vault.Login {
+            username: username.clone(), password: password.clone(), password_revised_at: .None, totp: ""
+            sites: [vault.Site { uri: address.clone(), matching: .None }]
+            autofill_on_page_load: .None, http_authentication: .None, passkeys: []
+        })
+        fields: [], password_history: [], created_at: "", revised_at: "", archived_at: .None, deleted_at: .None
+    }
+}
+
+priv fn now_text(now_ms: u64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: now_ms.to_i64() * 1_000_000 }) }
+
+/// Saves what a person typed into a page: over the login named by `id`, or as a new one.
+priv fn save_login(mut state: State, json: std.json.Value, now_ms: u64) -> str needs { std.sys.Random } fails { Problem } {
+    let username = needed_text(json, "username")?
+    let password = needed_text(json, "password")?
+    let request = match optional_text(json, "id") {
+        .Some(id) => {
+            let item = item_with_id(state, id)?
+            update_request(state, with_password(item, password, now_ms)?)?
+        }
+        .None => {
+            let address = needed_text(json, "address")?
+            let page = try { std.url.parse(address)? } catch { std.Malformed { .. } => fail problem("bad_address", "That page has no address to save.") }
+            let site = "${page.scheme}://${page.host}${if page.port is .Some(port) { ":$port" } else { "" }}"
+            create_request(state, new_login(optional_text(json, "name") ?? page.host, site, username, password))?
+        }
+    }
+    send_to_vault(mut state, request, .Change)?
+}
+
+/// Bitwarden keeps the last five passwords.
+priv const KEPT_PASSWORDS: u64 = 5
+
+priv fn with_password(item: vault.Item, password: str, now_ms: u64) -> vault.Item fails { Problem } {
+    let login = login_of(item)?
+    let changed = item.clone()
+    if !login.password.is_empty() && login.password != password {
+        let history: Vec<vault.PastPassword> = [vault.PastPassword { password: login.password.clone(), last_used_at: now_text(now_ms) }]
+        for past in item.password_history { if history.len() < KEPT_PASSWORDS { history.push(past.clone()) } }
+        changed.password_history = history
+        login.password_revised_at = .Some(now_text(now_ms))
+    }
+    login.password = password.clone()
+    changed.content = .Login(login)
+    changed
+}
+
+priv fn cannot_write(error: bitwarden.Error) -> Problem { problem("cannot_save", "This item cannot be encrypted for its owner.") }
+
+priv fn create_request(state: State, item: vault.Item) -> session.Request needs { std.sys.Random } fails { Problem } {
+    let open = unlocked(state)?
+    try { open.create_item(item)? } catch {
+        bitwarden.Error.WrongKey | bitwarden.Error.Unsupported => fail cannot_write(.Unsupported)
+        std.os.Errno { .. } => fail no_random()
+    }
+}
+
+priv fn update_request(state: State, item: vault.Item) -> session.Request needs { std.sys.Random } fails { Problem } {
+    let open = unlocked(state)?
+    try { open.update_item(item)? } catch {
+        bitwarden.Error.WrongKey | bitwarden.Error.Unsupported => fail cannot_write(.Unsupported)
+        std.os.Errno { .. } => fail no_random()
+        NotFound { .. } => fail problem("no_item", "That item is no longer in the vault.")
+    }
+}
