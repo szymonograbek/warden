@@ -1,0 +1,18 @@
+Package {
+    name: "cli"
+    version: "0.1.0"
+    entry: "warden.main"
+    ffi: Ffi { symbols: ["getsockopt", "proc_pidinfo", "setrlimit", "umask"] }
+    deps: [
+        Dep { name: "bitwarden", caps: [.Random] }
+        Dep { name: "cipher" }
+        Dep { name: "connection", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "dotenv" }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "otp" }
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+        Dep { name: "session", caps: [.Random] }
+        Dep { name: "ssh" }
+        Dep { name: "vault" }
+    ]
+}

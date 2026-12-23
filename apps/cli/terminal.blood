@@ -1,0 +1,43 @@
+namespace warden
+
+priv const MAX_TYPED_BYTES: u64 = 4096
+
+pub fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(text) }
+
+pub fn print(text: str) needs { std.sys.Stdio } fails { Trouble } {
+    std.sys.Stdio.write_out("$text\n") catch { std.sys.IoError { .. } => fail trouble(.Other, "The output could not be written.") }
+}
+
+pub fn type_secret(prompt: str) -> str needs { std.sys.Stdio, std.sys.Tty } fails { Trouble } {
+    let typed = std.sys.Tty.prompt_no_echo(prompt, MAX_TYPED_BYTES) catch {
+        std.sys.IoError { kind: .Other { code }, .. } if code == std.os.EINTR => fail trouble(.Other, "Cancelled.")
+        std.sys.IoError { kind: .UnexpectedEof, .. } => fail trouble(.Other, "Cancelled.")
+        std.sys.IoError { kind: .Invalid, .. } => fail trouble(.Other, "That is too long.")
+        std.sys.IoError { .. } => fail trouble(.PasswordNeeded, "This step needs a person at a terminal, because a secret is typed there.")
+    }
+    defer typed.zeroize()
+    std.text.from_utf8_slice(typed) catch { std.Malformed { .. } => fail trouble(.Other, "That is not readable text.") }
+}
+
+pub fn type_master_password() -> str needs { std.sys.Stdio, std.sys.Tty } fails { Trouble } { type_secret("Master password: ")? }
+
+pub fn type_new_secret(name: str) -> str needs { std.sys.Stdio, std.sys.Tty } fails { Trouble } {
+    let first = type_secret("$name: ")?
+    let second = type_secret("$name again: ")?
+    defer std.text.zeroize(mut second)
+    if first != second { fail trouble(.Other, "The two entries are different. Nothing was changed.") }
+    first
+}
+
+pub fn read_all_input(what: str) -> str needs { std.sys.Stdio } fails { Trouble } {
+    if std.sys.Stdio.is_tty(0) { say("Type $what, then press Ctrl-D on an empty line.") }
+    let received = std.bytes.Bytes.new()
+    defer received.zeroize()
+    try {
+        while std.sys.Stdio.read_in(mut received)? > 0 { if received.len() > MAX_REQUEST_BYTES { fail trouble(.Other, "That is too long for Warden. The limit is 1 MiB.") } }
+        std.text.from_utf8_slice(received)?
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => fail trouble(.Other, "The input could not be read as text.")
+        problem => fail move problem
+    }
+}

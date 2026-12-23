@@ -1,0 +1,162 @@
+namespace warden
+
+pub const MAX_REQUEST_BYTES: u64 = 1024 * 1024
+pub const MAX_REPLY_BYTES: u64 = 64 * 1024 * 1024
+priv const LENGTH_BYTES: u64 = 4
+
+@derive(Eq, std.Json)
+pub enum Request {
+    Status
+    SignIn { server: str, email: str, password: str, certificate: str, second_step: Option<EnteredCode> }
+    Unlock { password: str, seconds: u64 }
+    Lock
+    Stop
+    Sync
+    ListItems { query: str, in_trash: bool }
+    ShowItem { item: str }
+    RevealItem { item: str, password: str }
+    OneTimeCode { item: str, password: str }
+    AddItem { draft: ItemDraft }
+    EditItem { item: str, edit: ItemEdit, password: str }
+    TrashItem { item: str, password: str }
+    RestoreItem { item: str, password: str }
+    DeleteForever { item: str, password: str }
+    StoreValues { item: str, values: Vec<NamedValue>, password: Option<str> }
+    RequestLease { items: Vec<str>, may_read: bool, reason: str, seconds: u64 }
+    ListLeases
+    AwaitLease { lease: str, seconds: u64 }
+    ApproveLease { lease: str, password: str }
+    DenyLease { lease: str }
+    RevokeLease { lease: str }
+    ReadFields { lease: str, fields: Vec<FieldRef>, purpose: Purpose, program: str }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum StepKind {
+    Authenticator
+    Email
+    YubiKey
+}
+
+@derive(Eq, std.Json)
+pub struct EnteredCode {
+    pub step: StepKind
+    pub code: str
+}
+
+@derive(Eq, std.Json)
+pub struct NamedValue {
+    pub name: str
+    pub value: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FieldRef {
+    pub item: str
+    pub field: str
+}
+
+@derive(Eq, std.Json)
+pub struct ItemDraft {
+    pub name: str
+    pub notes: str
+    pub content: DraftContent
+    pub fields: Vec<NamedValue>
+}
+
+@derive(Eq, std.Json)
+pub enum DraftContent {
+    Login { username: str, password: str, totp: str, urls: Vec<str> }
+    Note
+    SshKey { private_key: str, public_key: str, fingerprint: str }
+}
+
+@derive(Eq, std.Json)
+pub struct ItemEdit {
+    pub name: Option<str>
+    pub username: Option<str>
+    pub password: Option<str>
+    pub url: Option<str>
+    pub totp: Option<str>
+    pub notes: Option<str>
+    pub set_fields: Vec<NamedValue>
+    pub remove_fields: Vec<str>
+}
+
+@derive(Eq, std.Json)
+pub enum Reply {
+    Done
+    Status { status: AgentStatus }
+    SecondStep { choices: Vec<StepKind> }
+    Items { items: Vec<ItemSummary> }
+    Item { item: ItemSummary, fields: Vec<ShownField> }
+    Code { text: str, seconds_left: u64 }
+    Lease { lease: Lease }
+    Leases { leases: Vec<Lease> }
+    Values { values: Vec<FieldValue> }
+    Stored { item: ItemRef, field_names: Vec<str> }
+    Failed { problem: Problem, message: str }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Problem {
+    NotSignedIn
+    Locked
+    WrongPassword
+    PasswordNeeded
+    CommandNotFound
+    LeaseRefused
+    Offline
+    Other
+}
+
+@derive(Eq, std.Json)
+pub struct AgentStatus {
+    pub server: str
+    pub email: str
+    pub locks_at: Option<u64>
+    pub items: u64
+    pub unreadable: u64
+    pub waiting_leases: u64
+    pub active_leases: u64
+}
+
+@derive(Eq, std.Json)
+pub struct ItemSummary {
+    pub id: str
+    pub kind: str
+    pub name: str
+    pub username: str
+    pub fields: Vec<str>
+    pub in_trash: bool
+}
+
+@derive(Eq, std.Json)
+pub struct ShownField {
+    pub name: str
+    pub value: Option<str>
+}
+
+@derive(Eq, std.Json)
+pub struct FieldValue {
+    pub value: str
+    pub is_hidden: bool
+}
+
+@derive(Copy, Eq, Show)
+pub struct FrameTooLong {}
+
+pub fn frame(message: str) -> std.bytes.Bytes {
+    let bytes = std.bytes.Bytes.with_capacity(message.len() + LENGTH_BYTES)
+    bytes.push_u32_be(message.len().to_u32())
+    bytes.push_str(message)
+    bytes
+}
+
+pub fn framed_message(received: [u8], longest: u64) -> Option<Vec<u8>> fails { FrameTooLong } {
+    if received.len() < LENGTH_BYTES { return .None }
+    let length = std.bytes.load_u32_be(received, 0).to_u64()
+    if length > longest { fail FrameTooLong {} }
+    if received.len() < LENGTH_BYTES + length { return .None }
+    .Some(received[LENGTH_BYTES..LENGTH_BYTES + length].to_vec())
+}

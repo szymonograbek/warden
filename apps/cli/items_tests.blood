@@ -1,0 +1,30 @@
+namespace warden
+
+priv const NO_EDIT: ItemEdit = ItemEdit { name: .None, username: .None, password: .None, url: .None, totp: .None, notes: .None, set_fields: [], remove_fields: [] }
+
+test "a changed password keeps the old one in the history" {
+    let changed = edited_item(login_named("1", "GitHub"), ItemEdit { password: .Some("new"), ..NO_EDIT }, "2026-01-02T03:04:05Z")?
+    let .Login(login) = changed.content else { fail NotFound {} }
+    assert login.password == "new" && login.username == "ada"
+    assert changed.password_history == [vault.PastPassword { password: "hunter2", last_used_at: "2026-01-02T03:04:05Z" }]
+}
+
+test "an edit changes only what it names" {
+    let item = login_named("1", "GitHub")
+    item.fields = [vault.Field { name: "keep", value: .Text("a") }, vault.Field { name: "drop", value: .Text("b") }]
+    let changed = edited_item(item, ItemEdit { name: .Some("Forge"), set_fields: [NamedValue { name: "added", value: "c" }], remove_fields: ["drop"], ..NO_EDIT }, "now")?
+    assert changed.name == "Forge" && changed.content == item.content && changed.password_history.is_empty()
+    assert changed.fields == [vault.Field { name: "keep", value: .Text("a") }, vault.Field { name: "added", value: .Hidden("c") }]
+    assert (try edited_item(item_named("2", "Note", .Note), ItemEdit { username: .Some("ada"), ..NO_EDIT }, "now")) is .Err(_)
+}
+
+test "storing the same values again changes nothing, and a new value never replaces an old one" {
+    let values = [NamedValue { name: "KEY", value: "one" }]
+    let first = with_stored_values(item_named("1", ".env", .Note), values)
+    assert first.is_changed && first.field_names == ["KEY"].to_vec()
+    let again = with_stored_values(first.item, values)
+    assert !again.is_changed && again.field_names == ["KEY"].to_vec()
+    let other = with_stored_values(first.item, [NamedValue { name: "KEY", value: "two" }])
+    assert other.field_names == ["KEY_2"].to_vec()
+    assert field_named(other.item, "KEY", 0)?.value == "one" && field_named(other.item, "KEY_2", 0)?.value == "two"
+}

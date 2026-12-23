@@ -1,0 +1,71 @@
+namespace warden
+
+priv const SECRET: str = "p4ss/w?rd \"ü\" 9"
+priv const MARK: str = "[TOKEN hidden by Warden]"
+
+priv fn redactor_for(values: [str]) -> Redactor {
+    let hidden: Vec<HiddenValue> = []
+    for value in values { hidden.push(HiddenValue { label: "TOKEN", value: value.clone() }) }
+    Redactor.new(hidden)
+}
+
+priv fn redacted_in_pieces(values: [str], output: str, piece: u64) -> str {
+    let redactor = redactor_for(values)
+    let bytes = std.bytes.of_str(output)
+    let shown = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + piece, bytes.len())
+        shown.push_bytes(redactor.push(bytes.view_of()[at..end]))
+        at = end
+    }
+    shown.push_bytes(redactor.finish())
+    std.bytes.Bytes.into_str_lossy(move shown)
+}
+
+test "a value is hidden however the output is split" {
+    for piece in 1u64..=24 { assert redacted_in_pieces([SECRET], "before $SECRET after", piece) == "before $MARK after" }
+}
+
+test "other output passes through unchanged, partial matches included" {
+    let output = "p4ss/w?r and p4 p p4ss/w?x \u{1F511} end p4ss"
+    for piece in 1u64..=9 { assert redacted_in_pieces([SECRET], output, piece) == output }
+}
+
+test "encoded copies are hidden" {
+    let encoded = [
+        "p4ss%2Fw%3Frd%20%22%C3%BC%22%209",
+        "p4ss%2fw%3frd%20%22%c3%bc%22%209",
+        "p4ss%2Fw%3Frd+%22%C3%BC%22+9",
+        r#"p4ss/w?rd \"ü\" 9"#,
+        r#"p4ss\/w?rd \"\u00fc\" 9"#,
+        "cDRzcy93P3JkICLDvCIgOQ==",
+        "cDRzcy93P3JkICLDvCIgOQ",
+        "cDRzcy93P3JkICLDvCIgOQ".replace("/", "_").replace("+", "-"),
+    ]
+    for text in encoded {
+        for piece in [1u64, 7, 200] { assert redacted_in_pieces([SECRET], "<$text>", piece) == "<$MARK>" }
+    }
+}
+
+test "base64 of a longer text does not carry the value" {
+    for before in ["", "a", "ab", "abc", "user:"] {
+        for after in ["", "x", "xy", "xyz"] {
+            let shown = redacted_in_pieces([SECRET], std.enc.base64_str("$before$SECRET$after", .Standard), 5)
+            assert shown.contains(MARK) && shown.len() <= MARK.len() + 16
+        }
+    }
+}
+
+test "a longer secret wins over one it starts with, and overlapping secrets leave nothing" {
+    assert redacted_in_pieces(["abcd", "abcdefgh"], "abcdefgh.", 3) == "$MARK."
+    assert redacted_in_pieces(["abcd", "cdefgh"], "abcdefgh.", 1) == "$MARK."
+}
+
+test "each line of a key is hidden, also with terminal line endings" {
+    let key = "-----BEGIN KEY-----\nMHcCAQEEIGrandomrandomrandom\nsecondlinesecondline\n-----END KEY-----\n"
+    assert redacted_in_pieces([key.clone()], "x ${key.replace("\n", "\r\n")}y", 11) == "x ${MARK}y"
+    assert redacted_in_pieces([key.clone()], "secondlinesecondline", 4) == MARK
+}
+
+test "an empty value hides nothing" { assert redacted_in_pieces([""], "output", 2) == "output" }

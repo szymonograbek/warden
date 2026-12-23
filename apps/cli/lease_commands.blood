@@ -1,0 +1,100 @@
+namespace warden
+
+pub fn lease_line(lease: Lease, now: u64) -> str {
+    let access = match lease.access {
+        .Run => "run commands"
+        .Read => "read values"
+        .SignOnce => "sign once"
+    }
+    "${lease.id}  ${lease_state_text(lease.state, now)}  $access  ${on_one_line(lease.item_names(), 200)}"
+}
+
+pub fn lease_state_text(state: LeaseState, now: u64) -> str {
+    match state {
+        .Waiting { .. } => "waiting for approval"
+        .Active { until } => "active for ${describe_seconds(until.saturating_sub(now))}"
+        .Denied => "denied"
+        .Revoked => "revoked"
+        .Expired => "expired"
+        .Unanswered => "not approved in time"
+        .Used => "used"
+    }
+}
+
+pub fn approval_text(lease: Lease) -> str {
+    let names: Vec<str> = []
+    for item in lease.items { names.push("  ${on_one_line(item.name, 200)}  (${item.id})") }
+    let access = match lease.access {
+        .Run => "Use in commands. The values go to the command, not to the requester's output."
+        .Read => "READ. The requester sees the values themselves."
+        .SignOnce => "One SSH signature."
+    }
+    let lines = [
+        "Lease ${lease.id}",
+        "Requested by: ${on_one_line(lease.requester, 400)}",
+        "Reason given: ${on_one_line(lease.reason, 500)}",
+        "Access:       $access",
+        "Duration:     ${if lease.access is .SignOnce { "once" } else { describe_seconds(lease.seconds) }}",
+        "Items:",
+    ].to_vec()
+    for name in names { lines.push(name.clone()) }
+    std.text.join(lines, "\n")
+}
+
+pub struct LeaseWish {
+    pub items: Vec<str>
+    pub reason: str
+    pub seconds: u64
+    pub may_read: bool
+    pub waits: bool
+    pub as_json: bool
+}
+
+pub fn request_lease(home: Home, wish: LeaseWish) -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net } fails { Trouble } {
+    let .Lease { lease } = ask(home, .RequestLease { items: wish.items.clone(), may_read: wish.may_read, reason: wish.reason.clone(), seconds: wish.seconds })? else { return 1 }
+    if !wish.waits {
+        if wish.as_json { print(std.json.encode(lease))? } else { print(lease.id)? }
+        say("A person has to approve it with `warden lease approve ${lease.id}`.")
+        return 0
+    }
+    say("Waiting for a person to run `warden lease approve ${lease.id}`.")
+    await_lease(home, lease.id, wish.as_json)?
+}
+
+pub fn await_lease(home: Home, id: str, as_json: bool) -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net } fails { Trouble } {
+    let .Lease { lease } = ask(home, .AwaitLease { lease: id.clone(), seconds: APPROVAL_SECONDS })? else { return 1 }
+    if as_json { print(std.json.encode(lease))? } else { print(lease.id)? }
+    say("The lease ${lease.state.describe()}.")
+    if lease.state is .Active { .. } { 0 } else { 1 }
+}
+
+pub fn list_leases(home: Home, as_json: bool) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { Trouble } {
+    let .Leases { leases } = ask(home, .ListLeases)? else { return }
+    if as_json { return print(std.json.encode(leases))? }
+    for lease in leases {
+        print(lease_line(lease, unix_now()))?
+        print("    ${on_one_line(lease.reason, 200)}, asked by ${on_one_line(lease.requester, 200)}")?
+    }
+    if leases.is_empty() { say("There are no leases.") }
+}
+
+pub fn approve_lease(home: Home, chosen: Option<str>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net } fails { Trouble } {
+    let .Leases { leases } = ask(home, .ListLeases)? else { return }
+    let lease = waiting_lease(leases, chosen)?
+    say(approval_text(lease))
+    let password = type_secret("Master password to approve, Ctrl-C to leave it waiting: ")?
+    let .Lease { lease: approved } = ask(home, .ApproveLease { lease: lease.id, password })? else { return }
+    say(if approved.access is .SignOnce { "Approved." } else { "Approved for ${describe_seconds(approved.seconds)}." })
+}
+
+pub fn waiting_lease(leases: [Lease], chosen: Option<str>) -> Lease fails { Trouble } {
+    let waiting: Vec<Lease> = []
+    for lease in leases {
+        if chosen is .Some(id) && lease.id == id { return lease.clone() }
+        if lease.is_waiting() { waiting.push(lease.clone()) }
+    }
+    if chosen is .Some(id) { fail trouble(.LeaseRefused, LeaseRefusal.Unknown { id: id.clone() }.explain()) }
+    if waiting.is_empty() { fail trouble(.LeaseRefused, "No request is waiting for approval.") }
+    if waiting.len() > 1 { fail trouble(.LeaseRefused, "Several requests are waiting. Pick one from `warden lease list` and name its id.") }
+    waiting[0].clone()
+}

@@ -1,0 +1,38 @@
+namespace warden
+
+@derive(Copy, Eq, Show)
+pub struct Duration {
+    pub seconds: u64
+}
+
+impl cli.Value for Duration {
+    fn kind() -> cli.Kind { .One }
+    fn read(move texts: Vec<str>) -> Self fails { cli.ValueError } {
+        let text = texts.get(texts.len() - 1) ?? ""
+        let .Some(seconds) = parse_seconds(text) else { fail cli.ValueError { text, expected: "a duration such as 90s, 30m or 8h" } }
+        Duration { seconds }
+    }
+    fn choices() -> Vec<str> { [] }
+}
+
+pub fn parse_seconds(text: str) -> Option<u64> {
+    if text.len() < 2 { return .None }
+    let unit: u64 = match text.byte(text.len() - 1) {
+        's' => 1
+        'm' => 60
+        'h' => 60 * 60
+        _ => return .None
+    }
+    let parsed: Option<u64> = try std.num.parse_u64(text[..text.len() - 1])
+    let .Some(count) = parsed else { return .None }
+    if count == 0 || count > std.u64.MAX / unit { return .None }
+    .Some(count * unit)
+}
+
+pub fn describe_seconds(seconds: u64) -> str {
+    if seconds < 120 { return "$seconds seconds" }
+    if seconds < 2 * 60 * 60 { return "${(seconds + 30) / 60} minutes" }
+    let hours = seconds / 3600
+    let minutes = seconds % 3600 / 60
+    if minutes == 0 { "$hours hours" } else { "$hours hours $minutes minutes" }
+}

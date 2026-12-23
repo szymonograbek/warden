@@ -1,0 +1,112 @@
+namespace warden
+
+pub const MCP_INSTRUCTIONS: str = "Warden lends secrets from a person's password vault. You never get a secret by asking. First call list_items to find the item, then request_lease with a specific reason. Tell the person to run `warden lease approve` in their own terminal, then call check_lease with wait_seconds until they answer. After approval, use run_command, which gives the secrets to a command and hides them from its output. Prefer it to read_value, which puts a secret into this conversation."
+
+pub const MCP_TOOLS: str = r#"[
+{"name":"list_items","description":"List the vault items a lease can be requested for: id, kind, name, username and field names. Never returns secret values and needs no approval. Use the id or name in request_lease, and the field names in warden://ITEM/FIELD references. Fails while the vault is locked: then ask the person to run `warden unlock`.","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Only items whose name or username contains this text. Leave it out to list everything."}},"additionalProperties":false},"annotations":{"readOnlyHint":true}},
+{"name":"request_lease","description":"Ask a person to lend you named items for a limited time. Returns a lease id at once, but the lease gives nothing until the person approves it with their master password. Tell the person to run `warden lease approve LEASE_ID` in their own terminal, then call check_lease with wait_seconds. A request expires after 10 minutes without an answer. Ask for every item the task needs in one request, because a lease cannot be widened later. Do not repeat a denied request unless the person asks you to.","inputSchema":{"type":"object","properties":{"items":{"type":"array","items":{"type":"string"},"minItems":1,"description":"Item ids or exact names from list_items."},"reason":{"type":"string","description":"What you will do with the items, in one specific sentence. The person decides by it."},"duration":{"type":"string","description":"How long you need them, such as 15m or 1h. At most 24h. Ask for the shortest time that is enough.","default":"1h"},"may_read":{"type":"boolean","description":"True only if you must see a value itself with read_value. Leave it false for run_command and SSH.","default":false}},"required":["items","reason"],"additionalProperties":false}},
+{"name":"check_lease","description":"See whether a lease is waiting, active, denied, expired or revoked. With wait_seconds it returns as soon as the person answers, so call it again while the lease is still waiting instead of requesting another one.","inputSchema":{"type":"object","properties":{"lease_id":{"type":"string"},"wait_seconds":{"type":"integer","minimum":0,"maximum":50,"description":"How long to wait for an answer.","default":0}},"required":["lease_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true}},
+{"name":"run_command","description":"Run one command with leased secrets in its environment and return its output and exit status. Secret values are replaced in the output with [NAME hidden by Warden], which means the command had the real value. This is the way to use a secret. The command is started directly, without a shell: for pipes or $NAME expansion pass [\"sh\",\"-c\",\"...\"]. It gets no input and cannot ask questions. Do not try to print, encode or save the secrets.","inputSchema":{"type":"object","properties":{"lease_id":{"type":"string","description":"An active lease that covers every referenced item."},"command":{"type":"array","items":{"type":"string"},"minItems":1,"description":"The program and its arguments. Never put a secret here."},"env":{"type":"object","additionalProperties":{"type":"string"},"description":"Environment variables to set. A value such as warden://GitHub/password is replaced with that field. Write %2F for a slash and %20 for a space inside a name."},"env_file":{"type":"string","description":"Path of a .env file whose warden:// references are filled in too."},"directory":{"type":"string","description":"Where to run. The default is the directory this server was started in."},"timeout_seconds":{"type":"integer","minimum":1,"maximum":3600,"default":300}},"required":["lease_id","command"],"additionalProperties":false}},
+{"name":"read_value","description":"Return one secret value into this conversation, where it stays in the history. Works only with a lease that was requested with may_read and approved. Use run_command instead whenever a command can take the value from its environment. Never repeat the value in a reply, a file or a command.","inputSchema":{"type":"object","properties":{"lease_id":{"type":"string"},"item":{"type":"string","description":"Item id or exact name."},"field":{"type":"string","description":"A field name from list_items, such as password."}},"required":["lease_id","item","field"],"additionalProperties":false},"annotations":{"readOnlyHint":true}}
+]"#
+
+pub const LONGEST_MCP_WAIT_SECONDS: u64 = 50
+pub const DEFAULT_MCP_TIMEOUT_SECONDS: u64 = 300
+pub const LONGEST_MCP_TIMEOUT_SECONDS: u64 = 3600
+
+pub enum ToolCall {
+    ListItems { query: str }
+    RequestLease { items: Vec<str>, reason: str, seconds: u64, may_read: bool }
+    CheckLease { lease: str, wait_seconds: u64 }
+    RunCommand { lease: str, command: Vec<str>, env: Vec<NamedValue>, env_file: Option<str>, directory: str, timeout_seconds: u64 }
+    ReadValue { lease: str, field: FieldRef }
+    Unknown { name: str }
+}
+
+priv fn bad_argument(name: str, expected: str) -> Trouble { trouble(.Other, "The argument $name must be $expected.") }
+
+priv fn optional_text(arguments: std.json.Value, name: str) -> Option<str> fails { Trouble } {
+    let .Some(value) = arguments.get_view(name) else { return .None }
+    let .Some(text) = value.as_str() else { fail bad_argument(name, "text") }
+    .Some(text.clone())
+}
+
+priv fn text_argument(arguments: std.json.Value, name: str) -> str fails { Trouble } {
+    let .Some(text) = optional_text(arguments, name)? else { fail bad_argument(name, "given") }
+    text
+}
+
+priv fn number_argument(arguments: std.json.Value, name: str, otherwise: u64, most: u64) -> u64 fails { Trouble } {
+    let .Some(value) = arguments.get_view(name) else { return otherwise }
+    let .Some(number) = value.as_u64() else { fail bad_argument(name, "a whole number from 0 to $most") }
+    std.num.min(number, most)
+}
+
+priv fn switch_argument(arguments: std.json.Value, name: str) -> bool fails { Trouble } {
+    let .Some(value) = arguments.get_view(name) else { return false }
+    let .Some(is_on) = value.as_bool() else { fail bad_argument(name, "true or false") }
+    is_on
+}
+
+priv fn list_argument(arguments: std.json.Value, name: str) -> Vec<str> fails { Trouble } {
+    let .Some(.List { items }) = arguments.get_view(name) else { fail bad_argument(name, "a list of texts") }
+    let texts: Vec<str> = []
+    for at in 0..items.len() {
+        let .Some(text) = items[at].as_str() else { fail bad_argument(name, "a list of texts") }
+        texts.push(text.clone())
+    }
+    if texts.is_empty() { fail bad_argument(name, "a list with at least one text") }
+    texts
+}
+
+priv fn variables_argument(arguments: std.json.Value) -> Vec<NamedValue> fails { Trouble } {
+    let variables: Vec<NamedValue> = []
+    if arguments.get_view("env") is .Some(given) {
+        let .Object { keys, values } = given else { fail bad_argument("env", "an object of names and texts") }
+        for at in 0..keys.len() {
+            let .Some(text) = values[at].as_str() else { fail bad_argument("env", "an object of names and texts") }
+            variables.push(NamedValue { name: keys[at].clone(), value: text.clone() })
+        }
+    }
+    variables
+}
+
+pub fn parse_tool_call(name: str, arguments: std.json.Value) -> ToolCall fails { Trouble } {
+    match name {
+        "list_items" => .ListItems { query: optional_text(arguments, "query")? ?? "" }
+        "request_lease" => {
+            let .Some(seconds) = parse_seconds(optional_text(arguments, "duration")? ?? "1h") else { fail bad_argument("duration", "a duration such as 15m or 1h") }
+            let may_read = switch_argument(arguments, "may_read")?
+            .RequestLease { items: list_argument(arguments, "items")?, reason: text_argument(arguments, "reason")?, seconds, may_read }
+        }
+        "check_lease" => .CheckLease { lease: text_argument(arguments, "lease_id")?, wait_seconds: number_argument(arguments, "wait_seconds", 0, LONGEST_MCP_WAIT_SECONDS)? }
+        "run_command" => .RunCommand {
+            lease: text_argument(arguments, "lease_id")?
+            command: list_argument(arguments, "command")?
+            env: variables_argument(arguments)?
+            env_file: optional_text(arguments, "env_file")?
+            directory: optional_text(arguments, "directory")? ?? ""
+            timeout_seconds: number_argument(arguments, "timeout_seconds", DEFAULT_MCP_TIMEOUT_SECONDS, LONGEST_MCP_TIMEOUT_SECONDS)?
+        }
+        "read_value" => .ReadValue { lease: text_argument(arguments, "lease_id")?, field: FieldRef { item: text_argument(arguments, "item")?, field: text_argument(arguments, "field")? } }
+        _ => .Unknown { name: name.clone() }
+    }
+}
+
+pub fn lease_advice(lease: Lease, now: u64) -> str {
+    let next = match lease.state {
+        .Waiting { .. } => "Ask the person to run `warden lease approve ${lease.id}` in their own terminal, then call check_lease with wait_seconds."
+        .Active { .. } => if lease.access is .Read { "Use run_command, or read_value if you must see a value." } else { "Use it with run_command." }
+        .Denied => "The person said no. Do not ask again unless they tell you to."
+        .Revoked | .Expired | .Unanswered | .Used => "Request a new lease if you still need the items."
+    }
+    "Lease ${lease.id} is ${lease_state_text(lease.state, now)}. Items: ${lease.item_names()}. $next"
+}
+
+pub fn captured_text(captured: Captured) -> str {
+    let text = if captured.is_timed_out { "The command was stopped because it took too long.\n" } else { "Exit status: ${captured.exit_status}\n" }
+    if !captured.output.is_empty() { text.push("\nOutput:\n${captured.output}\n") }
+    if !captured.errors.is_empty() { text.push("\nErrors:\n${captured.errors}\n") }
+    if captured.is_cut_short { text.push("\nThe output was longer than Warden returns. Only the start is shown.\n") }
+    text
+}

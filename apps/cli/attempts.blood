@@ -1,0 +1,23 @@
+namespace warden
+
+priv const FREE_ATTEMPTS: u32 = 3
+priv const FIRST_WAIT_SECONDS: u64 = 5
+priv const LONGEST_WAIT_SECONDS: u64 = 300
+
+@derive(Copy)
+pub struct Attempts {
+    priv failed: u32
+    priv blocked_until: u64
+}
+
+pub fn Attempts.new() -> Attempts { Attempts { failed: 0, blocked_until: 0 } }
+
+pub fn Attempts.seconds_to_wait(attempts: Attempts, now: u64) -> u64 { attempts.blocked_until.saturating_sub(now) }
+
+pub fn Attempts.after_failure(attempts: Attempts, now: u64) -> Attempts {
+    let failed = attempts.failed.saturating_add(1)
+    if failed < FREE_ATTEMPTS { return Attempts { failed, blocked_until: 0 } }
+    let wait = FIRST_WAIT_SECONDS
+    for _ in FREE_ATTEMPTS..failed { if wait < LONGEST_WAIT_SECONDS { wait *= 2 } }
+    Attempts { failed, blocked_until: now + std.num.min(wait, LONGEST_WAIT_SECONDS) }
+}

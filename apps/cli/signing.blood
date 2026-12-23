@@ -1,0 +1,74 @@
+namespace warden
+
+pub struct SshIdentity {
+    pub item: ItemRef
+    pub key: ssh.PrivateKey
+}
+
+pub fn ssh_identities(items: [vault.Item]) -> Vec<SshIdentity> {
+    let identities: Vec<SshIdentity> = []
+    for item in items {
+        if item.content is .SshKey(stored) && (try ssh.PrivateKey.parse(stored.private_key)) is .Ok(key) {
+            identities.push(SshIdentity { item: ItemRef { id: item.id.clone(), name: item.name.clone() }, key })
+        }
+    }
+    identities
+}
+
+pub fn listed_identities(items: [vault.Item]) -> ssh.AgentReply {
+    let listed: Vec<ssh.Identity> = []
+    for identity in ssh_identities(items) {
+        listed.push(ssh.Identity { key: identity.key.public_key(), comment: identity.item.name.clone() })
+    }
+    .Identities(listed)
+}
+
+pub fn identity_for(items: [vault.Item], key_blob: [u8]) -> Option<SshIdentity> {
+    for identity in ssh_identities(items) {
+        if identity.key.public_key().blob() == key_blob { return .Some(identity.clone()) }
+    }
+    .None
+}
+
+pub fn signed_reply(identity: SshIdentity, request: ssh.SignRequest) -> ssh.AgentReply {
+    match identity.key.secret {
+        .Ed25519(key) => .Signature(key.sign(request.data))
+        .Rsa(key) => rsa_reply(key, request)
+    }
+}
+
+priv fn rsa_reply(key: ssh.RsaKey, request: ssh.SignRequest) -> ssh.AgentReply {
+    let .Some(digest) = request.rsa_digest else { return .Failure }
+    let signing: cipher.RsaDigest = match digest {
+        .Sha256 => .Sha256
+        .Sha512 => .Sha512
+    }
+    try {
+        let private_key = cipher.RsaPrivateKey.from_parts(key.n, key.e, key.d)?
+        defer cipher.RsaPrivateKey.wipe(mut private_key)
+        .Signature(digest.signature_blob(private_key.sign_pkcs1(signing, request.data)?))
+    } catch { cipher.UnsupportedKey {} => .Failure }
+}
+
+pub fn signing_reason(request: ssh.SignRequest, sessions: [ssh.SessionBind]) -> str {
+    match request.purpose() {
+        .Login { user, service, session_id } => "${login_reason(user, service)}, ${described_server(session_id, sessions)}"
+        .File { signature_namespace } => "Sign a file or message for \"${on_one_line(signature_namespace, 60)}\""
+        .Unknown => "Sign data that Warden does not recognise"
+    }
+}
+
+priv fn login_reason(user: str, service: str) -> str {
+    let shown_user = on_one_line(user, 60)
+    if service == "ssh-connection" { "Log in over SSH as \"$shown_user\"" } else { "Log in as \"$shown_user\" to the service \"${on_one_line(service, 60)}\"" }
+}
+
+priv fn described_server(session_id: [u8], sessions: [ssh.SessionBind]) -> str {
+    for session in sessions {
+        if session.session_id == session_id {
+            let fingerprint = "SHA256:${std.enc.base64_str(std.crypto.sha256(session.host_key), .StandardNoPad)}"
+            return if session.is_forwarding { "forwarded through the server with host key $fingerprint" } else { "to the server that ssh says has host key $fingerprint" }
+        }
+    }
+    "ssh did not say to which server"
+}

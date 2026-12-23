@@ -1,0 +1,594 @@
+namespace warden
+
+priv const SYNC_EVERY_SECONDS: u64 = 10 * 60
+priv const LONGEST_WAIT_SECONDS_FOR_LEASE: u64 = 10 * 60
+
+pub struct Agent {
+    priv account: Option<session.SavedAccount>
+    priv unlocked: Option<Unlocked>
+    priv leases: LeaseBook
+    priv attempts: Attempts
+    priv queue: Vec<Question>
+    priv running: Option<Question>
+    priv is_running_outdated: bool
+    priv waiting: Vec<Waiting>
+    priv ssh_sessions: Vec<(u64, ssh.SessionBind)>
+    priv sync_at: u64
+    pub is_stopped: bool
+    priv answers: Vec<Answer>
+    priv audit: Vec<AuditEntry>
+}
+
+priv struct Unlocked {
+    live: session.Session
+    open: session.OpenVault
+    locks_at: u64
+}
+
+pub struct Question {
+    pub connection: u64
+    pub requester: str
+    pub request: Request
+}
+
+priv struct Waiting {
+    connection: u64
+    lease: str
+    until: u64
+    signature: Option<ssh.SignRequest>
+}
+
+pub struct Answer {
+    pub connection: u64
+    pub reply: AnswerReply
+}
+
+pub enum AnswerReply {
+    Client(Reply)
+    Ssh(ssh.AgentReply)
+}
+
+priv const NO_CONNECTION: u64 = 0
+
+pub fn Agent.new(account: Option<session.SavedAccount>) -> Agent {
+    Agent {
+        account: account.clone()
+        unlocked: .None
+        leases: LeaseBook.new()
+        attempts: Attempts.new()
+        queue: []
+        running: .None
+        is_running_outdated: false
+        waiting: []
+        ssh_sessions: []
+        sync_at: 0
+        is_stopped: false
+        answers: []
+        audit: []
+    }
+}
+
+pub fn Agent.take_answers(mut agent: Agent) -> Vec<Answer> { std.mem.take(mut agent.answers) }
+
+pub fn Agent.take_audit(mut agent: Agent) -> Vec<AuditEntry> { std.mem.take(mut agent.audit) }
+
+pub fn Agent.ask(mut agent: Agent, question: Question, now: u64, new_id: str) {
+    agent.tick(now)
+    if question.request.needs_work() {
+        agent.queue.push(question.clone())
+        return
+    }
+    let reply = try { agent.answer(question, now, new_id)? } catch {
+        refused => {
+            agent.record_refusal(question, refused.message)
+            Option<Reply>.Some(.Failed { problem: refused.problem, message: refused.message.clone() })
+        }
+    }
+    if reply is .Some(answer) { agent.reply(question.connection, answer) }
+    agent.settle(now)
+}
+
+pub fn Agent.disconnected(mut agent: Agent, connection: u64) {
+    let kept: Vec<Waiting> = []
+    for waiting in agent.waiting {
+        if waiting.connection != connection {
+            kept.push(waiting.clone())
+        } else if waiting.signature.is_some() {
+            if (try agent.leases.revoke(waiting.lease)) is .Ok(lease) { agent.record_lease(.Revoked, lease, "", "ssh stopped waiting") }
+        }
+    }
+    agent.waiting = kept
+    agent.queue.retain { question => question.connection != connection }
+    agent.ssh_sessions.retain { bound => bound.0 != connection }
+}
+
+pub fn Agent.tick(mut agent: Agent, now: u64) {
+    if agent.unlocked is .Some(held) && held.locks_at <= now { agent.lock("time ran out") }
+    for lease in agent.leases.end_overdue(now) {
+        agent.record_lease(if lease.state is .Expired { .Expired } else { .Unanswered }, lease, "", "")
+    }
+    agent.settle(now)
+    if agent.unlocked.is_some() && agent.sync_at <= now {
+        agent.sync_at = now + SYNC_EVERY_SECONDS
+        agent.queue.push(Question { connection: NO_CONNECTION, requester: "", request: .Sync })
+    }
+}
+
+pub fn Agent.next_deadline(agent: Agent) -> Option<u64> {
+    let soonest = agent.leases.next_deadline()
+    if agent.unlocked is .Some(held) { soonest = .Some(std.num.min(std.num.min(held.locks_at, agent.sync_at), soonest ?? held.locks_at)) }
+    for waiting in agent.waiting { soonest = .Some(std.num.min(waiting.until, soonest ?? waiting.until)) }
+    soonest
+}
+
+pub fn Agent.lock(mut agent: Agent, why: str) {
+    let was_unlocked = agent.unlocked.is_some()
+    if agent.unlocked.take() is .Some(held) {
+        let Unlocked { live, open, .. } = move held
+        session.Session.lock(move live)
+        session.OpenVault.lock(move open)
+    }
+    for lease in agent.leases.end_all() { agent.record_lease(.Revoked, lease, "", "locked") }
+    for waiting in std.mem.take(mut agent.waiting) {
+        agent.answers.push(Answer { connection: waiting.connection, reply: if waiting.signature.is_some() { .Ssh(.Failure) } else { .Client(locked_reply()) } })
+    }
+    let kept: Vec<Question> = []
+    for question in agent.queue {
+        if question.request is .SignIn { .. } | .Unlock { .. } { kept.push(question.clone()) } else { agent.reply(question.connection, locked_reply()) }
+    }
+    agent.queue = kept
+    agent.is_running_outdated = agent.running.is_some()
+    if was_unlocked { agent.audit.push(AuditEntry { event: .Locked, detail: why.clone() }) }
+}
+
+priv fn locked_reply() -> Reply { .Failed { problem: .Locked, message: LOCKED.clone() } }
+
+priv fn Request.needs_work(request: Request) -> bool {
+    match request {
+        .SignIn { .. } | .Unlock { .. } | .Sync | .RevealItem { .. } | .OneTimeCode { .. } | .AddItem { .. } => true
+        .EditItem { .. } | .TrashItem { .. } | .RestoreItem { .. } | .DeleteForever { .. } | .StoreValues { .. } | .ApproveLease { .. } => true
+        .Status | .Lock | .Stop | .ListItems { .. } | .ShowItem { .. } | .RequestLease { .. } | .ListLeases => false
+        .AwaitLease { .. } | .DenyLease { .. } | .RevokeLease { .. } | .ReadFields { .. } => false
+    }
+}
+
+priv fn Request.password(request: Request) -> Option<str> {
+    match request {
+        .Unlock { password, .. } | .RevealItem { password, .. } | .OneTimeCode { password, .. } | .EditItem { password, .. } => .Some(password.clone())
+        .TrashItem { password, .. } | .RestoreItem { password, .. } | .DeleteForever { password, .. } | .ApproveLease { password, .. } => .Some(password.clone())
+        .StoreValues { password, .. } => password.clone()
+        _ => .None
+    }
+}
+
+priv fn Agent.answer(mut agent: Agent, question: Question, now: u64, new_id: str) -> Option<Reply> fails { Trouble } {
+    match question.request {
+        .Status => .Some(.Status { status: agent.status()? })
+        .Lock => {
+            agent.lock("asked by ${question.requester}")
+            .Some(.Done)
+        }
+        .Stop => {
+            agent.lock("stopped by ${question.requester}")
+            agent.is_stopped = true
+            .Some(.Done)
+        }
+        .ListItems { query, in_trash } => {
+            let summaries: Vec<ItemSummary> = []
+            for item in items_in(agent.items()?, in_trash) { if matches_query(item, query) { summaries.push(summary_of(item)) } }
+            .Some(.Items { items: summaries })
+        }
+        .ShowItem { item } => {
+            let found = agent.item(item)?
+            .Some(.Item { item: summary_of(found), fields: shown_fields(found, false) })
+        }
+        .RequestLease { items, may_read, reason, seconds } => {
+            let request = LeaseRequest { items: agent.item_refs(items)?, access: if may_read { .Read } else { .Run }, reason: reason.clone(), requester: question.requester.clone(), seconds }
+            .Some(.Lease { lease: agent.request_lease(request, new_id, now)? })
+        }
+        .ListLeases => {
+            let _ = agent.items()?
+            .Some(.Leases { leases: agent.leases.leases().to_vec() })
+        }
+        .AwaitLease { lease, seconds } => {
+            let _ = agent.items()?
+            let _ = agent.leases.get(lease) catch { refusal => fail refused_lease(refusal) }
+            agent.waiting.push(Waiting { connection: question.connection, lease: lease.clone(), until: now + std.num.min(seconds, LONGEST_WAIT_SECONDS_FOR_LEASE), signature: .None })
+            .None
+        }
+        .DenyLease { lease } => {
+            let _ = agent.items()?
+            let denied = agent.leases.deny(lease) catch { refusal => fail refused_lease(refusal) }
+            agent.record_lease(.Denied, denied, question.requester, "")
+            .Some(.Lease { lease: denied })
+        }
+        .RevokeLease { lease } => {
+            let _ = agent.items()?
+            let revoked = agent.leases.revoke(lease) catch { refusal => fail refused_lease(refusal) }
+            agent.record_lease(.Revoked, revoked, question.requester, "")
+            .Some(.Lease { lease: revoked })
+        }
+        .ReadFields { lease, fields, purpose, program } => .Some(.Values { values: agent.read_fields(question.requester, lease, fields, purpose, program, now)? })
+        _ => .None
+    }
+}
+
+priv fn refused_lease(refusal: LeaseRefusal) -> Trouble { trouble(.LeaseRefused, refusal.explain()) }
+
+priv fn Agent.status(agent: Agent) -> AgentStatus fails { Trouble } {
+    let .Some(account) = agent.account else { fail trouble(.NotSignedIn, NOT_SIGNED_IN) }
+    let waiting: u64 = 0
+    let active: u64 = 0
+    for lease in agent.leases.leases() { if lease.is_waiting() { waiting += 1 } else if lease.is_live() { active += 1 } }
+    let status = AgentStatus { server: account.server.clone(), email: account.email.clone(), locks_at: .None, items: 0, unreadable: 0, waiting_leases: waiting, active_leases: active }
+    if agent.unlocked is .Some(held) {
+        status.locks_at = .Some(held.locks_at)
+        status.items = items_in(held.open.items, false).len()
+        status.unreadable = held.open.unreadable.len()
+    }
+    status
+}
+
+priv fn Agent.items(agent: Agent) -> [vault.Item] from { agent } fails { Trouble } {
+    if agent.unlocked is .Some(held) { return held.open.items.view_of() }
+    if agent.account.is_none() { fail trouble(.NotSignedIn, NOT_SIGNED_IN) }
+    fail trouble(.Locked, LOCKED)
+}
+
+priv fn Agent.item(agent: Agent, wanted: str) -> vault.Item fails { Trouble } {
+    let items = agent.items()?
+    find_item(items_in(items, false), wanted) catch { problem => fail trouble(.Other, problem.explain()) }
+}
+
+priv fn Agent.item_or_trashed(agent: Agent, wanted: str) -> vault.Item fails { Trouble } {
+    match (try agent.item(wanted)) {
+        .Ok(item) => item
+        .Err(problem) => find_item(items_in(agent.items()?, true), wanted) catch { _ => fail problem.clone() }
+    }
+}
+
+priv fn Agent.item_refs(agent: Agent, wanted: [str]) -> Vec<ItemRef> fails { Trouble } {
+    let refs: Vec<ItemRef> = []
+    for name in wanted {
+        let item = agent.item(name)?
+        let found = ItemRef { id: item.id.clone(), name: item.name.clone() }
+        if !refs.contains(found) { refs.push(found) }
+    }
+    refs
+}
+
+priv fn Agent.request_lease(mut agent: Agent, request: LeaseRequest, new_id: str, now: u64) -> Lease fails { Trouble } {
+    let lease = agent.leases.request(request, new_id, now) catch { refusal => fail refused_lease(refusal) }
+    agent.record_lease(.Requested, lease, lease.requester, lease.reason)
+    lease
+}
+
+priv fn Agent.leased_item(agent: Agent, lease_id: str, wanted: str) -> vault.Item fails { Trouble } {
+    let lease = agent.leases.get(lease_id) catch { refusal => fail refused_lease(refusal) }
+    let leased: Vec<vault.Item> = []
+    for item in items_in(agent.items()?, false) {
+        for covered in lease.items { if covered.id == item.id { leased.push(item.clone()) } }
+    }
+    match (try find_item(leased, wanted)) {
+        .Ok(item) => item
+        .Err(_) => agent.item(wanted)?
+    }
+}
+
+priv fn Agent.read_fields(mut agent: Agent, requester: str, lease: str, fields: [FieldRef], purpose: Purpose, program: str, now: u64) -> Vec<FieldValue> fails { Trouble } {
+    let _ = agent.items()?
+    let values: Vec<FieldValue> = []
+    let used: Vec<str> = []
+    for wanted in fields {
+        let item = agent.leased_item(lease, wanted.item)?
+        agent.leases.check_use(lease, ItemRef { id: item.id.clone(), name: item.name.clone() }, purpose) catch { refusal => fail refused_lease(refusal) }
+        let field = field_named(item, wanted.field, now) catch { problem => fail trouble(.Other, problem.explain()) }
+        values.push(FieldValue { value: field.value, is_hidden: field.is_hidden })
+        let label = "${item.name}/${wanted.field}"
+        if !used.contains(label) { used.push(label) }
+    }
+    let detail = if purpose is .Read { "read into the caller" } else { "ran ${on_one_line(program, 100)}" }
+    agent.audit.push(AuditEntry { event: .Used, requester: requester.clone(), items: std.text.join(used, ", "), lease: lease.clone(), detail: detail.clone() })
+    values
+}
+
+pub fn Agent.next_job(mut agent: Agent, now: u64, today: str) -> Option<Job> {
+    while agent.running.is_none() && !agent.queue.is_empty() {
+        let question = agent.queue[0].clone()
+        agent.queue = agent.queue[1..].to_vec()
+        match (try agent.prepared_job(question, now, today)) {
+            .Ok(.Some(job)) => {
+                agent.running = .Some(question)
+                agent.is_running_outdated = false
+                return .Some(move job)
+            }
+            .Ok(.None) => {}
+            .Err(refused) => {
+                agent.record_refusal(question, refused.message)
+                agent.reply(question.connection, .Failed { problem: refused.problem, message: refused.message })
+            }
+        }
+    }
+    .None
+}
+
+priv fn Agent.prepared_job(mut agent: Agent, question: Question, now: u64, today: str) -> Option<Job> fails { Trouble } {
+    let password = question.request.password()
+    let wait = agent.attempts.seconds_to_wait(now)
+    if password.is_some() && wait > 0 { fail trouble(.WrongPassword, "Too many wrong passwords. Try again in ${describe_seconds(wait)}.") }
+    match question.request {
+        .SignIn { server, email, password, certificate, second_step } => return .Some(.SignIn { server: server.clone(), email: email.clone(), password: password.clone(), certificate: certificate.clone(), second_step: second_step.clone() })
+        .Unlock { password, .. } => {
+            let .Some(account) = agent.account else { fail trouble(.NotSignedIn, NOT_SIGNED_IN) }
+            return .Some(.Unlock { account: account.clone(), password: password.clone() })
+        }
+        _ => {}
+    }
+    let _ = agent.items()?
+    let .Some(held) = agent.unlocked else { fail trouble(.Locked, LOCKED) }
+    let change: Change = match question.request {
+        .Sync => return .Some(.Sync { live: held.live.clone() })
+        .AddItem { draft } => .Create(drafted_item(draft))
+        .EditItem { item, edit, .. } => .Update(agent.edited(item, edit, today)?)
+        .TrashItem { item, .. } => .Trash(agent.item(item)?.id)
+        .RestoreItem { item, .. } => .Restore((find_item(items_in(held.open.items, true), item) catch { problem => fail trouble(.Other, problem.explain()) }).id)
+        .DeleteForever { item, .. } => .DeleteForever(agent.item_or_trashed(item)?.id)
+        .StoreValues { item, values, password } => {
+            let .Some(change) = agent.stored_change(question.connection, item, values, password.is_some())? else { return .None }
+            change
+        }
+        .ApproveLease { lease, password } => {
+            let asked = agent.leases.get(lease) catch { refusal => fail refused_lease(refusal) }
+            if !asked.is_waiting() { fail refused_lease(.NotWaiting { state: asked.state }) }
+            return .Some(.CheckPassword { account: held.live.account.clone(), password: password.clone() })
+        }
+        .RevealItem { item, password } | .OneTimeCode { item, password } => {
+            let _ = agent.item(item)?
+            return .Some(.CheckPassword { account: held.live.account.clone(), password: password.clone() })
+        }
+        _ => return .None
+    }
+    .Some(.Change { live: held.live.clone(), open: held.open.clone(), password, change: move change })
+}
+
+priv fn Agent.edited(agent: Agent, wanted: str, edit: ItemEdit, today: str) -> vault.Item fails { Trouble } {
+    let item = agent.item(wanted)?
+    edited_item(item, edit, today) catch { NotALogin {} => fail trouble(.Other, "Only a login has a username, password, URL or one-time code.") }
+}
+
+priv fn Agent.stored_change(mut agent: Agent, connection: u64, item_name: str, values: [NamedValue], has_password: bool) -> Option<Change> fails { Trouble } {
+    let items = items_in(agent.items()?, false)
+    let existing = try { find_item(items, item_name)? } catch {
+        LookupProblem.NoItem { .. } => {
+            let empty = drafted_item(ItemDraft { name: item_name.clone(), notes: "", content: .Note, fields: [] })
+            return .Some(.Create(with_stored_values(empty, values).item))
+        }
+        problem => fail trouble(.Other, problem.explain())
+    }
+    let stored = with_stored_values(existing, values)
+    if !stored.is_changed {
+        agent.reply(connection, .Stored { item: ItemRef { id: existing.id.clone(), name: existing.name.clone() }, field_names: stored.field_names })
+        return .None
+    }
+    if !has_password { fail trouble(.PasswordNeeded, "Changing the item \"${existing.name}\" needs the master password.") }
+    .Some(.Update(stored.item))
+}
+
+pub fn Agent.finish(mut agent: Agent, move result: JobResult, now: u64) {
+    let .Some(question) = agent.running.take() else { return }
+    if agent.is_running_outdated {
+        wipe_result(move result)
+        agent.reply(question.connection, locked_reply())
+        return
+    }
+    let reply = try { agent.finished(question, move result, now)? } catch {
+        refused => {
+            agent.record_refusal(question, refused.message)
+            Reply.Failed { problem: refused.problem, message: refused.message.clone() }
+        }
+    }
+    agent.reply(question.connection, reply)
+    agent.settle(now)
+}
+
+pub fn wipe_result(move result: JobResult) {
+    if result is .Opened { live, open, .. } {
+        session.Session.lock(move live)
+        session.OpenVault.lock(move open)
+    }
+}
+
+priv fn Agent.finished(mut agent: Agent, question: Question, move result: JobResult, now: u64) -> Reply fails { Trouble } {
+    match move result {
+        .Failed(problem) => fail move problem
+        .NeedsSecondStep { choices } => {
+            if choices.is_empty() { fail trouble(.Other, "This account asks for a second step that Warden does not support yet. Turn on an authenticator app, email codes or a YubiKey.") }
+            .SecondStep { choices }
+        }
+        .PasswordIsWrong => {
+            agent.attempts = agent.attempts.after_failure(now)
+            let wait = agent.attempts.seconds_to_wait(now)
+            agent.audit.push(AuditEntry { event: .WrongPassword, requester: question.requester.clone() })
+            fail trouble(.WrongPassword, if wait > 0 { "That is not the master password. Try again in ${describe_seconds(wait)}." } else { "That is not the master password." })
+        }
+        .PasswordIsRight => {
+            agent.attempts = Attempts.new()
+            agent.after_password(question, now)?
+        }
+        .Opened { live, open, item_id } => {
+            if question.request.password().is_some() { agent.attempts = Attempts.new() }
+            agent.opened(question, move live, move open, item_id, now)?
+        }
+    }
+}
+
+priv fn Agent.after_password(mut agent: Agent, question: Question, now: u64) -> Reply fails { Trouble } {
+    match question.request {
+        .RevealItem { item, .. } => {
+            let found = agent.item(item)?
+            agent.audit.push(AuditEntry { event: .Revealed, requester: question.requester.clone(), items: found.name.clone(), detail: "all fields" })
+            .Item { item: summary_of(found), fields: shown_fields(found, true) }
+        }
+        .OneTimeCode { item, .. } => {
+            let found = agent.item(item)?
+            let code = one_time_code(found, now) catch { problem => fail trouble(.Other, problem.explain()) }
+            agent.audit.push(AuditEntry { event: .Revealed, requester: question.requester.clone(), items: found.name.clone(), detail: "one-time code" })
+            .Code { text: code.text, seconds_left: code.seconds_left }
+        }
+        .ApproveLease { lease, .. } => {
+            let approved = agent.leases.approve(lease, now) catch { refusal => fail refused_lease(refusal) }
+            agent.record_lease(.Approved, approved, question.requester, "for ${describe_seconds(approved.seconds)}")
+            .Lease { lease: approved }
+        }
+        _ => .Done
+    }
+}
+
+priv fn Agent.opened(mut agent: Agent, question: Question, move live: session.Session, move open: session.OpenVault, item_id: str, now: u64) -> Reply fails { Trouble } {
+    let locks_at = match question.request {
+        .Unlock { seconds, .. } => now + std.num.min(seconds, MAX_LEASE_SECONDS)
+        .SignIn { .. } => {
+            agent.lock("signed in again")
+            now + DEFAULT_UNLOCK_SECONDS
+        }
+        _ => if agent.unlocked is .Some(held) { held.locks_at } else { now }
+    }
+    let before = try agent.saved_item(item_id)
+    agent.account = .Some(live.account.clone())
+    agent.unlocked = .Some(Unlocked { live: move live, open: move open, locks_at })
+    match question.request {
+        .SignIn { .. } => {
+            agent.sync_at = now + SYNC_EVERY_SECONDS
+            agent.audit.push(AuditEntry { event: .SignedIn, requester: question.requester.clone() })
+            .Status { status: agent.status()? }
+        }
+        .Unlock { .. } => {
+            agent.sync_at = now
+            agent.audit.push(AuditEntry { event: .Unlocked, requester: question.requester.clone() })
+            .Status { status: agent.status()? }
+        }
+        .Sync => {
+            agent.sync_at = now + SYNC_EVERY_SECONDS
+            .Status { status: agent.status()? }
+        }
+        .StoreValues { values, .. } => agent.stored_reply(question.requester, item_id, values)?
+        .AddItem { .. } | .EditItem { .. } | .TrashItem { .. } | .RestoreItem { .. } => {
+            let saved = agent.saved_item(item_id)?
+            agent.audit.push(AuditEntry { event: .Changed, requester: question.requester.clone(), items: saved.name.clone(), detail: question.request.change_name() })
+            .Stored { item: ItemRef { id: saved.id.clone(), name: saved.name.clone() }, field_names: field_names(saved) }
+        }
+        .DeleteForever { .. } => {
+            if (try agent.saved_item(item_id)).is_ok() { fail trouble(.Other, "The server did not delete the item.") }
+            let deleted = before?
+            agent.audit.push(AuditEntry { event: .Changed, requester: question.requester.clone(), items: deleted.name.clone(), detail: question.request.change_name() })
+            .Stored { item: ItemRef { id: deleted.id, name: deleted.name }, field_names: [] }
+        }
+        _ => .Done
+    }
+}
+
+pub const DEFAULT_UNLOCK_SECONDS: u64 = 8 * 60 * 60
+
+priv fn Request.change_name(request: Request) -> str {
+    match request {
+        .AddItem { .. } => "added"
+        .EditItem { .. } => "edited"
+        .TrashItem { .. } => "moved to the trash"
+        .RestoreItem { .. } => "restored from the trash"
+        .DeleteForever { .. } => "deleted for good"
+        _ => ""
+    }
+}
+
+priv fn Agent.saved_item(agent: Agent, id: str) -> vault.Item fails { Trouble } {
+    for item in agent.items()? { if item.id == id { return item.clone() } }
+    fail trouble(.Other, "The server accepted the change, but the item did not come back. Run `warden sync`.")
+}
+
+priv fn Agent.stored_reply(mut agent: Agent, requester: str, item_id: str, values: [NamedValue]) -> Reply fails { Trouble } {
+    let saved = agent.saved_item(item_id)?
+    let stored = with_stored_values(saved, values)
+    if stored.is_changed { fail trouble(.Other, "The server did not keep every value, so your file was left as it was.") }
+    agent.audit.push(AuditEntry { event: .Changed, requester: requester.clone(), items: saved.name.clone(), detail: "stored values" })
+    .Stored { item: ItemRef { id: saved.id.clone(), name: saved.name.clone() }, field_names: stored.field_names }
+}
+
+pub fn Agent.ask_ssh(mut agent: Agent, connection: u64, requester: str, request: ssh.AgentRequest, now: u64, new_id: str) {
+    agent.tick(now)
+    let reply: Option<ssh.AgentReply> = match request {
+        .ListIdentities => .Some(if (try agent.items()) is .Ok(items) { listed_identities(items_in(items, false)) } else { .Identities([]) })
+        .BindSession(bound) => {
+            agent.ssh_sessions.push((connection, bound.clone()))
+            .Some(.Success)
+        }
+        .Sign(wanted) => agent.sign_or_wait(connection, requester, wanted, now, new_id)
+        .Unsupported { .. } => .Some(.Failure)
+    }
+    if reply is .Some(answer) { agent.answers.push(Answer { connection, reply: .Ssh(answer) }) }
+}
+
+priv fn Agent.sign_or_wait(mut agent: Agent, connection: u64, requester: str, wanted: ssh.SignRequest, now: u64, new_id: str) -> Option<ssh.AgentReply> {
+    let .Ok(items) = (try agent.items()) else { return .Some(.Failure) }
+    let .Some(identity) = identity_for(items_in(items, false), wanted.key_blob) else { return .Some(.Failure) }
+    let reason = signing_reason(wanted, agent.sessions_of(connection))
+    if agent.leases.signing_lease(identity.item.id) is .Some(lease) {
+        agent.audit.push(AuditEntry { event: .Used, requester: requester.clone(), items: identity.item.name.clone(), lease: lease.clone(), detail: reason.clone() })
+        return .Some(signed_reply(identity, wanted))
+    }
+    let request = LeaseRequest { items: [identity.item], access: .SignOnce, reason, requester: requester.clone(), seconds: SIGNATURE_SECONDS }
+    let .Ok(lease) = (try agent.request_lease(request, new_id, now)) else { return .Some(.Failure) }
+    agent.waiting.push(Waiting { connection, lease: lease.id, until: now + SIGNATURE_SECONDS, signature: .Some(wanted.clone()) })
+    .None
+}
+
+priv fn Agent.sessions_of(agent: Agent, connection: u64) -> Vec<ssh.SessionBind> {
+    let sessions: Vec<ssh.SessionBind> = []
+    for (owner, bound) in agent.ssh_sessions { if owner == connection { sessions.push(bound.clone()) } }
+    sessions
+}
+
+priv fn Agent.settle(mut agent: Agent, now: u64) {
+    let kept: Vec<Waiting> = []
+    for waiting in std.mem.take(mut agent.waiting) {
+        let found = try agent.leases.get(waiting.lease)
+        let is_answered = if found is .Ok(lease) { !lease.is_waiting() } else { true }
+        if !is_answered && waiting.until > now {
+            kept.push(waiting.clone())
+        } else if waiting.signature is .Some(wanted) {
+            let reply = if found is .Ok(lease) { agent.approved_signature(lease, wanted) } else { ssh.AgentReply.Failure }
+            agent.answers.push(Answer { connection: waiting.connection, reply: .Ssh(reply) })
+        } else {
+            agent.reply(waiting.connection, match found {
+                .Ok(lease) => .Lease { lease }
+                .Err(refusal) => .Failed { problem: .LeaseRefused, message: refusal.explain() }
+            })
+        }
+    }
+    agent.waiting = kept
+}
+
+priv fn Agent.approved_signature(mut agent: Agent, lease: Lease, wanted: ssh.SignRequest) -> ssh.AgentReply {
+    if !(lease.state is .Active { .. }) { return .Failure }
+    let .Ok(items) = (try agent.items()) else { return .Failure }
+    let .Some(identity) = identity_for(items_in(items, false), wanted.key_blob) else { return .Failure }
+    if (try agent.leases.mark_used(lease.id)).is_err() { return .Failure }
+    agent.record_lease(.Used, lease, lease.requester, lease.reason)
+    signed_reply(identity, wanted)
+}
+
+priv fn Agent.reply(mut agent: Agent, connection: u64, reply: Reply) {
+    if connection != NO_CONNECTION { agent.answers.push(Answer { connection, reply: .Client(reply.clone()) }) }
+}
+
+priv fn Agent.record_lease(mut agent: Agent, event: AuditEvent, lease: Lease, requester: str, detail: str) {
+    agent.audit.push(AuditEntry { event, requester: requester.clone(), items: lease.item_names(), lease: lease.id.clone(), detail: detail.clone() })
+}
+
+priv fn Agent.record_refusal(mut agent: Agent, question: Question, message: str) {
+    let lease = match question.request {
+        .ReadFields { lease, .. } | .ApproveLease { lease, .. } | .RevokeLease { lease } | .DenyLease { lease } => lease.clone()
+        .RequestLease { .. } => ""
+        _ => return
+    }
+    agent.audit.push(AuditEntry { event: .Refused, requester: question.requester.clone(), lease: lease.clone(), detail: message.clone() })
+}

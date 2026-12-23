@@ -1,0 +1,42 @@
+namespace warden
+
+@derive(Eq)
+pub struct Trouble {
+    pub problem: Problem
+    pub message: str
+}
+
+pub fn trouble(problem: Problem, message: str) -> Trouble { Trouble { problem, message: message.clone() } }
+
+pub const LOCKED: str = "Warden is locked. A person has to run `warden unlock`."
+pub const NOT_SIGNED_IN: str = "Warden is not signed in. A person has to run `warden login <server> <email>`."
+
+pub fn LeaseRefusal.explain(refusal: LeaseRefusal) -> str {
+    match refusal {
+        .NoItems => "Name at least one item to lease."
+        .NoReason => "Give a reason, so the person who approves knows what it is for."
+        .ReasonTooLong => "The reason is too long. Use at most 500 bytes."
+        .BadDuration => "A lease lasts from 1s to 24h."
+        .TooManyWaiting => "Too many requests are waiting for approval. Wait until a person has answered them."
+        .Unknown { id } => "There is no lease $id. Locking Warden ends every lease, so request a new one."
+        .NotWaiting { state } => "This lease ${state.describe()}, so it cannot be answered again."
+        .NotActive { state } => match state {
+            .Waiting { .. } => "This lease is waiting for a person to approve it. Wait and try again."
+            _ => "This lease ${state.describe()}. Request a new one."
+        }
+        .ItemNotCovered { item } => "This lease does not cover \"$item\". A lease cannot be widened, so request another one that names this item."
+        .RunOnly => "This lease is for running commands, not for reading values. Use the value in a command, or request a lease with read access."
+    }
+}
+
+pub fn LeaseState.describe(state: LeaseState) -> str {
+    match state {
+        .Waiting { .. } => "is waiting for approval"
+        .Active { .. } => "is active"
+        .Denied => "was denied"
+        .Revoked => "was revoked"
+        .Expired => "has expired"
+        .Unanswered => "was not approved in time"
+        .Used => "has been used"
+    }
+}

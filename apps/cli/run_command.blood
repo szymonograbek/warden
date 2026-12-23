@@ -1,0 +1,75 @@
+namespace warden
+
+pub const LEASE_VARIABLE: str = "WARDEN_LEASE"
+
+pub struct RunOptions {
+    pub lease: Option<str>
+    pub env_file: Option<str>
+    pub variables: Vec<str>
+    pub command: Vec<str>
+}
+
+pub fn variables_for(env_file: Option<str>, options: [str]) -> Vec<WantedVariable> needs { std.sys.Fs } fails { Trouble } {
+    let wanted: Vec<WantedVariable> = []
+    if env_file is .Some(path) { wanted = wanted_in_document(read_env_text(read_text_file(path)?, path)?)? }
+    for option in options { replace_variable(mut wanted, variable_from_option(option)?) }
+    wanted
+}
+
+pub fn launch_with(home: Home, lease: str, wanted: [WantedVariable], command: [str]) -> Launch needs { std.sys.Unix, std.sys.Net } fails { Trouble } {
+    let fields: Vec<FieldRef> = []
+    for variable in wanted { if variable.reference is .Some(reference) { fields.push(reference.clone()) } }
+    let values: Vec<FieldValue> = []
+    if !fields.is_empty() {
+        let .Values { values: read } = ask(home, .ReadFields { lease: lease.clone(), fields, purpose: .Run, program: command[0].clone() })? else { fail trouble(.Other, "The Warden agent gave no values.") }
+        values = read
+    }
+    let launch = Launch { program: command[0].clone(), arguments: command[1..].to_vec(), variables: [], hidden: [] }
+    let next: u64 = 0
+    for variable in wanted {
+        if variable.reference.is_none() {
+            launch.variables.push(NamedValue { name: variable.name.clone(), value: variable.value.clone() })
+        } else {
+            if values[next].is_hidden { launch.hidden.push(HiddenValue { label: variable.name.clone(), value: values[next].value.clone() }) }
+            launch.variables.push(NamedValue { name: variable.name.clone(), value: values[next].value.clone() })
+            next += 1
+        }
+    }
+    launch
+}
+
+pub fn run(home: Home, options: RunOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, pty.PtySys, std.os.Libc } fails { Trouble } {
+    if options.command.is_empty() { fail trouble(.Other, "Name the command after --, for example `warden run --env-file .env -- npm start`.") }
+    let env_file = options.env_file.clone()
+    if env_file.is_none() && options.variables.is_empty() && (std.sys.Fs.exists(".env") ?? false) { env_file = .Some(".env") }
+    let wanted = variables_for(env_file, options.variables)?
+    let items = referenced_items(wanted)
+    let lease = options.lease.clone() ?? std.sys.Env.var(LEASE_VARIABLE) ?? ""
+    let is_own_lease = lease.is_empty() && !items.is_empty()
+    if is_own_lease { lease = approve_own_run(home, items, options.command[0])? }
+    let launched = try launch_with(home, lease, wanted, options.command)
+    if is_own_lease { let _ = try ask(home, .RevokeLease { lease }) }
+    match launched {
+        .Ok(launch) => {
+            let is_at_terminal = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) && std.sys.Stdio.is_tty(2)
+            if is_at_terminal { run_in_terminal(launch)? } else { run_piped(launch, std.sys.Stdio.is_tty(0))? }
+        }
+        .Err(problem) => fail move problem
+    }
+}
+
+priv fn approve_own_run(home: Home, items: Vec<str>, program: str) -> str needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net } fails { Trouble } {
+    if !std.sys.Stdio.is_tty(0) {
+        fail trouble(.LeaseRefused, "This command needs a lease on: ${std.text.join(items, ", ")}. Request one with `warden lease request ITEM... --reason TEXT --for 1h --wait`, then pass its id with --lease.")
+    }
+    let .Lease { lease } = ask(home, .RequestLease { items: items.clone(), may_read: false, reason: "Run $program once", seconds: SIGNATURE_SECONDS })? else { fail trouble(.Other, "The Warden agent made no lease.") }
+    say("${on_one_line(program, 200)} gets values from: ${on_one_line(lease.item_names(), 400)}")
+    try {
+        let password = type_master_password()?
+        let _ = ask(home, .ApproveLease { lease: lease.id.clone(), password })?
+    } catch { problem => {
+        let _ = try ask(home, .RevokeLease { lease: lease.id.clone() })
+        fail move problem
+    } }
+    lease.id
+}

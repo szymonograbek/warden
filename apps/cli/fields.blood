@@ -1,0 +1,213 @@
+namespace warden
+
+pub const NOTES_FIELD: str = "notes"
+pub const CODE_FIELD: str = "code"
+pub const PRIVATE_KEY_FIELD: str = "private_key"
+
+@derive(Eq)
+pub struct ItemField {
+    pub name: str
+    pub value: str
+    pub is_hidden: bool
+}
+
+@derive(Eq, Show)
+pub enum LookupProblem {
+    NoItem { wanted: str }
+    SeveralItems { wanted: str, ids: Vec<str> }
+    NoField { item: str, wanted: str, names: Vec<str> }
+    SeveralFields { item: str, wanted: str }
+    BadOneTimeCode { item: str }
+}
+
+pub fn kind_of(item: vault.Item) -> str {
+    match item.content {
+        .Login(_) => "login"
+        .Note => "note"
+        .Card(_) => "card"
+        .Identity(_) => "identity"
+        .SshKey(_) => "ssh-key"
+        .BankAccount(_) => "bank-account"
+        .Passport(_) => "passport"
+        .DriversLicense(_) => "drivers-license"
+    }
+}
+
+pub fn username_of(item: vault.Item) -> str {
+    match item.content {
+        .Login(login) => login.username.clone()
+        .Identity(identity) => identity.username.clone()
+        _ => ""
+    }
+}
+
+priv fn visible(name: str, value: str) -> ItemField { ItemField { name: name.clone(), value: value.clone(), is_hidden: false } }
+
+priv fn hidden(name: str, value: str) -> ItemField { ItemField { name: name.clone(), value: value.clone(), is_hidden: true } }
+
+priv fn login_fields(login: vault.Login) -> Vec<ItemField> {
+    let fields = [visible("username", login.username), hidden("password", login.password), hidden("totp", login.totp)].to_vec()
+    for site in login.sites { fields.push(visible("url", site.uri)) }
+    fields
+}
+
+priv fn identity_fields(identity: vault.Identity) -> Vec<ItemField> {
+    [
+        hidden("title", identity.title),
+        hidden("first_name", identity.first_name),
+        hidden("middle_name", identity.middle_name),
+        hidden("last_name", identity.last_name),
+        visible("username", identity.username),
+        hidden("company", identity.company),
+        hidden("email", identity.email),
+        hidden("phone", identity.phone),
+        hidden("address1", identity.address1),
+        hidden("address2", identity.address2),
+        hidden("address3", identity.address3),
+        hidden("city", identity.city),
+        hidden("state", identity.state),
+        hidden("postal_code", identity.postal_code),
+        hidden("country", identity.country),
+        hidden("national_id", identity.national_id),
+        hidden("passport_number", identity.passport_number),
+        hidden("license_number", identity.license_number),
+    ]
+}
+
+priv fn bank_account_fields(account: vault.BankAccount) -> Vec<ItemField> {
+    [
+        hidden("bank_name", account.bank_name),
+        hidden("name_on_account", account.name_on_account),
+        hidden("account_type", account.account_type),
+        hidden("account_number", account.account_number),
+        hidden("routing_number", account.routing_number),
+        hidden("branch_number", account.branch_number),
+        hidden("pin", account.pin),
+        hidden("swift_code", account.swift_code),
+        hidden("iban", account.iban),
+        hidden("bank_phone", account.bank_phone),
+    ]
+}
+
+priv fn passport_fields(passport: vault.Passport) -> Vec<ItemField> {
+    [
+        hidden("surname", passport.surname),
+        hidden("given_name", passport.given_name),
+        hidden("date_of_birth", passport.date_of_birth),
+        hidden("sex", passport.sex),
+        hidden("birth_place", passport.birth_place),
+        hidden("nationality", passport.nationality),
+        hidden("issuing_country", passport.issuing_country),
+        hidden("passport_number", passport.passport_number),
+        hidden("passport_type", passport.passport_type),
+        hidden("national_id", passport.national_id),
+        hidden("issuing_authority", passport.issuing_authority),
+        hidden("issued_on", passport.issued_on),
+        hidden("expires_on", passport.expires_on),
+    ]
+}
+
+priv fn drivers_license_fields(license: vault.DriversLicense) -> Vec<ItemField> {
+    [
+        hidden("first_name", license.first_name),
+        hidden("middle_name", license.middle_name),
+        hidden("last_name", license.last_name),
+        hidden("date_of_birth", license.date_of_birth),
+        hidden("license_number", license.license_number),
+        hidden("issuing_country", license.issuing_country),
+        hidden("issuing_state", license.issuing_state),
+        hidden("issued_on", license.issued_on),
+        hidden("expires_on", license.expires_on),
+        hidden("issuing_authority", license.issuing_authority),
+        hidden("license_class", license.license_class),
+    ]
+}
+
+priv fn built_in_fields(item: vault.Item) -> Vec<ItemField> {
+    let fields = match item.content {
+        .Login(login) => login_fields(login)
+        .Note => []
+        .Card(card) => [
+            hidden("cardholder", card.cardholder),
+            hidden("brand", card.brand),
+            hidden("number", card.number),
+            hidden("expiry_month", card.expiry_month),
+            hidden("expiry_year", card.expiry_year),
+            hidden("security_code", card.code),
+        ]
+        .Identity(identity) => identity_fields(identity)
+        .SshKey(key) => [hidden(PRIVATE_KEY_FIELD, key.private_key), visible("public_key", key.public_key), visible("fingerprint", key.fingerprint)]
+        .BankAccount(account) => bank_account_fields(account)
+        .Passport(passport) => passport_fields(passport)
+        .DriversLicense(license) => drivers_license_fields(license)
+    }
+    fields.push(hidden(NOTES_FIELD, item.notes))
+    fields
+}
+
+pub fn custom_field(field: vault.Field) -> ItemField {
+    match field.value {
+        .Text(text) | .Hidden(text) => hidden(field.name, text)
+        .Checkbox(is_on) => hidden(field.name, if is_on { "true" } else { "false" })
+        .Linked { text, .. } => hidden(field.name, text)
+    }
+}
+
+pub fn fields_of(item: vault.Item) -> Vec<ItemField> {
+    let fields: Vec<ItemField> = []
+    for field in built_in_fields(item) { if !field.value.is_empty() { fields.push(field.clone()) } }
+    for field in item.fields { fields.push(custom_field(field)) }
+    fields
+}
+
+pub fn field_names(item: vault.Item) -> Vec<str> {
+    let names: Vec<str> = []
+    for field in fields_of(item) { if !names.contains(field.name) { names.push(field.name.clone()) } }
+    if item.content is .Login(login) && !login.totp.is_empty() { names.push(CODE_FIELD.clone()) }
+    names
+}
+
+pub fn one_time_code(item: vault.Item, now: u64) -> otp.Code fails { LookupProblem } {
+    let .Login(login) = item.content else { fail .NoField { item: item.name.clone(), wanted: CODE_FIELD, names: field_names(item) } }
+    if login.totp.is_empty() { fail .NoField { item: item.name.clone(), wanted: CODE_FIELD, names: field_names(item) } }
+    let generator = otp.parse(login.totp) catch { _ => fail .BadOneTimeCode { item: item.name.clone() } }
+    generator.code_at(now)
+}
+
+pub fn field_named(item: vault.Item, wanted: str, now: u64) -> ItemField fails { LookupProblem } {
+    let custom: Vec<ItemField> = []
+    for field in item.fields { if field.name == wanted { custom.push(custom_field(field)) } }
+    if custom.len() > 1 { fail .SeveralFields { item: item.name.clone(), wanted: wanted.clone() } }
+    if custom.len() == 1 { return custom[0].clone() }
+    if wanted == CODE_FIELD { return hidden(CODE_FIELD, one_time_code(item, now)?.text) }
+    for field in fields_of(item) { if field.name == wanted { return field.clone() } }
+    fail .NoField { item: item.name.clone(), wanted: wanted.clone(), names: field_names(item) }
+}
+
+pub fn find_item(items: [vault.Item], wanted: str) -> vault.Item fails { LookupProblem } {
+    for item in items { if item.id == wanted { return item.clone() } }
+    let exact: Vec<vault.Item> = []
+    let similar: Vec<vault.Item> = []
+    for item in items {
+        if item.name == wanted { exact.push(item.clone()) }
+        if item.name.eq_ignore_ascii_case(wanted) { similar.push(item.clone()) }
+    }
+    let found = if exact.is_empty() { similar } else { exact }
+    if found.is_empty() { fail .NoItem { wanted: wanted.clone() } }
+    if found.len() > 1 {
+        let ids: Vec<str> = []
+        for item in found { ids.push(item.id.clone()) }
+        fail .SeveralItems { wanted: wanted.clone(), ids }
+    }
+    found[0].clone()
+}
+
+pub fn LookupProblem.explain(problem: LookupProblem) -> str {
+    match problem {
+        .NoItem { wanted } => "No item is named \"$wanted\". Run `warden items` to see the names."
+        .SeveralItems { wanted, ids } => "Several items are named \"$wanted\". Use one of their ids instead: ${std.text.join(ids, ", ")}."
+        .NoField { item, wanted, names } => "\"$item\" has no field \"$wanted\". It has: ${std.text.join(names, ", ")}."
+        .SeveralFields { item, wanted } => "\"$item\" has several fields named \"$wanted\". Rename one of them first."
+        .BadOneTimeCode { item } => "The one-time code setup of \"$item\" cannot be read."
+    }
+}
