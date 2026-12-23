@@ -7,6 +7,7 @@ pub fn update(mut m: Model, move msg: Msg) -> Vec<Effect> {
     match move msg {
         .Host(h) => m.hear(move h)
         .Gate(g) => m.gate(move g)
+        .Quick(q) => m.quick_access(move q)
         other => m.in_session(move other)
     }
 }
@@ -47,7 +48,7 @@ priv fn Model.hear(mut m: Model, move msg: HostMsg) -> Vec<Effect> {
         .Opened(contents) => {
             if m.stage is .Open(_) { return m.in_session(.Host(.Synced(move contents))) }
             m.stage = .Open(Session.from_contents(move contents))
-            []
+            if m.quick is .Some(_) { [.Focus(.QuickSearch)] } else { [] }
         }
         .NeedsTwoFactor => m.ask_for_code()
         .Refused(reason) => m.refuse(reason)

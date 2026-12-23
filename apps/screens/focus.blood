@@ -13,6 +13,7 @@ pub fn FocusTarget.id(target: FocusTarget) -> ui.Id {
         .TwoFactorCode => id_of(["root", "gate", "form", "code", "input"])
         .Search => id_of(["root", "body", "list", "bar", "search", "input"])
         .ItemName => id_of(["root", "body", "detail", "form", "page", "top", "name", "input"])
+        .QuickSearch => id_of(["root", "quick", "bar", "input"])
         .ProofPassword => id_of(["root", "proof", "center", "panel", "password", "input"])
     }
 }

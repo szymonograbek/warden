@@ -373,3 +373,42 @@ test "locking forgets the vault" {
     assert update(mut m, .Browse(.Lock)) == [.Lock]
     assert m.stage is .Locked(l) && l.account == account() && l.password.is_empty()
 }
+
+fn quick(m: Model) -> str { if m.quick is .Some(q) { "${q.query}/${q.chosen}" } else { "closed" } }
+
+test "Quick Access searches, steps around the ends and copies, then closes" {
+    let m = three()
+    assert update(mut m, .Quick(.Toggle)) == [.Focus(.QuickSearch)]
+    let _ = update(mut m, .Quick(.Step(-1)))
+    assert quick(m) == "/2"
+    let _ = update(mut m, .Quick(.Step(1)))
+    let _ = update(mut m, .Quick(.Search("ced")))
+    assert quick(m) == "ced/0"
+    let effects = update(mut m, .Quick(.CopyMain))
+    assert effects.len() == 1 && effects[0] is .Copy { .. }
+    assert quick(m) == "closed"
+}
+
+test "Quick Access stays open when the item has no such value" {
+    let m = three()
+    let _ = update(mut m, .Quick(.Toggle))
+    assert update(mut m, .Quick(.CopyCode)).is_empty()
+    assert quick(m) == "/0"
+}
+
+test "Quick Access sends an item that asks for the password to the app" {
+    let guarded = login("a", "Alder", "one")
+    guarded.reprompt = true
+    let m = opened([move guarded])
+    let _ = update(mut m, .Quick(.Toggle))
+    assert update(mut m, .Quick(.CopyMain)) == [.ShowApp, .Focus(.ProofPassword)]
+    assert session(m).overlay is .Proof(_)
+}
+
+test "Quick Access asks for the password when locked and searches once open" {
+    let m = Model { environment: Environment {}, now: NOW }
+    let _ = update(mut m, .Host(.NeedsUnlock(account())))
+    assert update(mut m, .Quick(.Toggle)) == [.Focus(.Password)]
+    let effects = update(mut m, .Host(.Opened(Contents { account: account(), items: [], folders: [], synced_at: .None })))
+    assert effects == [.Focus(.QuickSearch)]
+}

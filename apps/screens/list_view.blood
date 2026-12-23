@@ -112,7 +112,7 @@ priv fn draw_rows(mut v: ui.View<Msg>, m: Session, s: Skin, input: InputStyle, r
                         words(mut v, "letter", letter, s.words(11.5, s.faint, ui.FACE_SEMIBOLD))
                     }
                     .Item(ix) => v.row_ix(r, ui.Box { h: px(item_height(input)), pad: pad(8.0, 1.0) }) { mut v =>
-                        draw_item(mut v, m.catalog.items[ix], m.selected is .Some(id) && id == m.catalog.items[ix].id, s, input)
+                        draw_item(mut v, m.catalog.items[ix], m.selected is .Some(id) && id == m.catalog.items[ix].id, s, input, .Browse(.Open(m.catalog.items[ix].id.clone())))
                     }
                 }
             }
@@ -135,14 +135,14 @@ priv fn draw_rows(mut v: ui.View<Msg>, m: Session, s: Skin, input: InputStyle, r
     }
 }
 
-priv fn draw_item(mut v: ui.View<Msg>, item: vault.Item, chosen: bool, s: Skin, input: InputStyle) {
+fn draw_item(mut v: ui.View<Msg>, item: vault.Item, chosen: bool, s: Skin, input: InputStyle, move msg: Msg) {
     let title = title_of(item)
     let subtitle = subtitle_of(item)
     let press = Press {
         h: .Fill, radius: 8.0, gap: 10.0, pad: pad(8.0, 0.0)
         fill: if chosen { s.chosen } else { ui.Color.clear() }, hover: if chosen { s.chosen } else { s.hover }
     }
-    pressable(mut v, "item", if subtitle.is_empty() { title.clone() } else { "$title, $subtitle" }, press, .Browse(.Open(item.id.clone()))) { mut v =>
+    pressable(mut v, "item", if subtitle.is_empty() { title.clone() } else { "$title, $subtitle" }, press, move msg) { mut v =>
         v.decorative()
         tile(mut v, "tile", item, if input == .Touch { 40.0 } else { 34.0 })
         v.col("text", ui.Box { gap: 1.0, justify: .Center }) { mut v =>

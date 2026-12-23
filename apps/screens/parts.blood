@@ -192,6 +192,7 @@ pub fn dialog(mut v: ui.View<Msg>, key: str, label: str, s: Skin, width: f32, bo
     let scrim = v.style(ui.Style { overlay: true, bg: .Some(s.scrim) })
     v.stack(key, ui.Box { h: .Fill, style: scrim }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Browse(.CloseOverlay))
+        v.key(.Hotkey { id: QUICK_HOTKEY }, ui.Mods {}, .Quick(.Toggle))
         v.button_box("away", "Close", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()) }), .Browse(.CloseOverlay))
         v.decorative()
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: pad(16.0, 16.0) }) { mut v =>

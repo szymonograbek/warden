@@ -66,7 +66,7 @@ priv fn submit_button(mut v: ui.View<Msg>, label: str, progress: Progress, s: Sk
     button(mut v, "submit", shown, .Primary, s, .Gate(.Submit), .Fill)
 }
 
-pub fn draw_locked(mut v: ui.View<Msg>, form: Locked, biometrics: Biometrics, s: Skin) {
+pub fn draw_locked(mut v: ui.View<Msg>, form: Locked, biometrics: Biometrics, s: Skin, can_switch: bool = true) {
     gate_frame(mut v, s) { mut v =>
         draw_mark(mut v, s, "lock.fill")
         gate_title(mut v, "Warden is locked", form.account.email, s)
@@ -76,7 +76,7 @@ pub fn draw_locked(mut v: ui.View<Msg>, form: Locked, biometrics: Biometrics, s:
         if biometrics != .Unavailable {
             button(mut v, "biometrics", biometrics.label(), .Plain, s, .Gate(.UseBiometrics), .Fill)
         }
-        button(mut v, "other", "Use another account", .Quiet, s, .Gate(.UseAnotherAccount), .Fill)
+        if can_switch { button(mut v, "other", "Use another account", .Quiet, s, .Gate(.UseAnotherAccount), .Fill) }
     }
 }
 

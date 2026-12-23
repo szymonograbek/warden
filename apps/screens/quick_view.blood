@@ -1,0 +1,93 @@
+namespace screens
+
+pub const QUICK_WIDTH: f32 = 620.0
+const QUICK_BAR_HEIGHT: f32 = 60.0
+const QUICK_FOOT_HEIGHT: f32 = 36.0
+const QUICK_ROW_HEIGHT: f32 = 50.0
+const QUICK_GATE_HEIGHT: f32 = 330.0
+const QUICK_EMPTY_HEIGHT: f32 = 96.0
+
+pub fn quick_height(m: Model) -> f32 {
+    let .Open(session) = m.stage else { return QUICK_GATE_HEIGHT }
+    let .Some(quick) = m.quick else { return QUICK_GATE_HEIGHT }
+    let count = std.num.min(session.quick_items(quick.query).len(), QUICK_ROWS)
+    if count == 0 { QUICK_BAR_HEIGHT + QUICK_EMPTY_HEIGHT } else { QUICK_BAR_HEIGHT + count.to_f32() * QUICK_ROW_HEIGHT + 8.0 + QUICK_FOOT_HEIGHT }
+}
+
+pub fn draw_quick(m: Model, mut v: ui.View<Msg>) {
+    let s = skin_for(m.environment)
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(s.list), color: .Some(s.text) }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Quick(.Close))
+        match m.stage {
+            .Starting => v.spacer("starting", .Fill, .Fill)
+            .SignIn(_) => draw_quick_sign_in(mut v, s)
+            .Locked(form) => draw_locked(mut v, form, m.environment.biometrics, s, false)
+            .Open(session) => if m.quick is .Some(quick) { draw_quick_search(mut v, session, quick, s) }
+        }
+    }
+}
+
+priv fn draw_quick_sign_in(mut v: ui.View<Msg>, s: Skin) {
+    v.col("sign-in", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
+        words(mut v, "text", "Sign in to Warden to search your vault here.", s.words(14.0, s.muted))
+        button(mut v, "open", "Open Warden", .Primary, s, .Quick(.Open))
+    }
+}
+
+priv fn draw_quick_search(mut v: ui.View<Msg>, m: Session, quick: Quick, s: Skin) {
+    let items = m.quick_items(quick.query)
+    v.key(.Down, ui.Mods {}, .Quick(.Step(1)))
+    v.key(.Up, ui.Mods {}, .Quick(.Step(-1)))
+    v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Quick(.CopyMain))
+    v.key(.Char { ch: 'c' }, ui.Mods { cmd: true, shift: true }, .Quick(.CopyUsername))
+    v.key(.Char { ch: 'c' }, ui.Mods { cmd: true, opt: true }, .Quick(.CopyCode))
+    v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .Quick(.Open))
+    v.col("quick", ui.Box { h: .Fill }) { mut v =>
+        v.row("bar", ui.Box { h: px(QUICK_BAR_HEIGHT), align: .Center, gap: 10.0, pad: pad(18.0, 0.0) }) { mut v =>
+            symbol(mut v, "icon", "magnifyingglass", 22.0, 18.0, s.faint)
+            v.field("input", "Search Warden", quick.query, input_spec(mut v, s, Blank.of(quick.query.is_empty()), 40.0, ui.FACE_REGULAR, 20.0), { move t => .Quick(.Search(move t)) })
+            v.on_key(.Enter, ui.Mods {}, .Quick(.CopyMain))
+            v.on_key(.Escape, ui.Mods {}, .Quick(.Close))
+        }
+        divider(mut v, "line", s)
+        if items.is_empty() {
+            v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                words(mut v, "text", if quick.query.trim().is_empty() { "Your vault is empty" } else { "Nothing matches “${quick.query.trim()}”" }, s.words(13.5, s.muted))
+            }
+            return
+        }
+        let first = if quick.chosen >= QUICK_ROWS { quick.chosen + 1 - QUICK_ROWS } else { 0 }
+        v.col("rows", ui.Box { h: .Fill, pad: ui.Insets { top: 4.0, bottom: 4.0 } }) { mut v =>
+            for r in first..std.num.min(items.len(), first + QUICK_ROWS) {
+                v.row_ix(r, ui.Box { h: px(QUICK_ROW_HEIGHT), pad: pad(8.0, 1.0) }) { mut v =>
+                    draw_item(mut v, m.catalog.items[items[r]], r == quick.chosen, s, .Pointer, .Quick(.Copy(r)))
+                }
+            }
+        }
+        draw_quick_keys(mut v, m.catalog.items[items[std.num.min(quick.chosen, items.len() - 1)]], s)
+    }
+}
+
+priv fn draw_quick_keys(mut v: ui.View<Msg>, item: vault.Item, s: Skin) {
+    divider(mut v, "foot-line", s)
+    v.row("foot", ui.Box { h: px(QUICK_FOOT_HEIGHT - 1.0), align: .Center, gap: 18.0, pad: pad(18.0, 0.0) }) { mut v =>
+        key_hint(mut v, "main", "↩", main_part(item), item, s)
+        key_hint(mut v, "username", "⇧⌘C", username_part(item), item, s)
+        key_hint(mut v, "code", "⌥⌘C", code_part(item), item, s)
+        v.spacer("gap", .Fill, px(1.0))
+        hint(mut v, "open", "⌘O", "Open in Warden", s)
+    }
+}
+
+priv fn key_hint(mut v: ui.View<Msg>, key: str, keys: str, part: Option<Part>, item: vault.Item, s: Skin) {
+    let .Some(p) = part else { return }
+    if part_text(item, p).is_empty() { return }
+    hint(mut v, key, keys, "Copy ${std.text.lower(part_label(item, p))}", s)
+}
+
+priv fn hint(mut v: ui.View<Msg>, key: str, keys: str, label: str, s: Skin) {
+    v.row(key, ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+        words(mut v, "keys", keys, s.words(12.0, s.text, ui.FACE_MEDIUM))
+        words(mut v, "label", label, s.words(12.0, s.muted))
+    }
+}

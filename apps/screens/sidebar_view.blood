@@ -117,5 +117,5 @@ priv fn SyncPhase.label(phase: SyncPhase) -> Option<str> {
 }
 
 priv fn last_sync(sync: Sync, now: i64) -> str {
-    if sync.last_at is .Some(at) { "Synced ${ago(at, now)}" } else { "Never synced" }
+    if sync.last_at is .Some(at) { "Synced ${ago(at, now)}" } else { "Saved copy" }
 }

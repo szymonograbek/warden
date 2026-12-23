@@ -5,7 +5,10 @@ const LIST_WIDTH: f32 = 300.0
 
 pub fn draw(m: Model, mut v: ui.View<Msg>) {
     let s = skin_for(m.environment)
-    v.stack("root", ui.Box { h: .Fill, pad: m.environment.insets, style: v.style(ui.Style { bg: .Some(m.ground(v.width(), s)), color: .Some(s.text) }) }) { mut v =>
+    let edges = m.environment.insets
+    if m.stage is .Open(_) { edges = ui.Insets { top: 0.0, ..edges } }
+    v.stack("root", ui.Box { h: .Fill, pad: edges, style: v.style(ui.Style { bg: .Some(m.ground(v.width(), s)), color: .Some(s.text) }) }) { mut v =>
+        v.key(.Hotkey { id: QUICK_HOTKEY }, ui.Mods {}, .Quick(.Toggle))
         match m.stage {
             .Starting => v.spacer("starting", .Fill, .Fill)
             .SignIn(form) => draw_sign_in(mut v, form, s)
@@ -28,7 +31,8 @@ priv fn draw_session(mut v: ui.View<Msg>, m: Session, model: Model, s: Skin) {
     let shape = shape_for(v.width())
     let height = v.height() - insets.top - insets.bottom
     let page = Page { s, shape, now: model.now, utc_offset_seconds: model.environment.utc_offset_seconds }
-    v.row("body", ui.Box { h: .Fill }) { mut v =>
+    if shape != .Narrow { draw_top_strip(mut v, m, insets.top, shape, s) }
+    v.row("body", ui.Box { h: .Fill, pad: ui.Insets { top: insets.top } }) { mut v =>
         if m.editor is .None && m.overlay is .None { bind_shortcuts(mut v) }
         if shape == .Wide || m.pane == .Sidebar {
             draw_sidebar(mut v, m, s, model.now, ui.Box { h: .Fill, w: match shape {
@@ -50,6 +54,22 @@ priv fn draw_session(mut v: ui.View<Msg>, m: Session, model: Model, s: Skin) {
     }
     draw_overlay(mut v, m, model.environment.biometrics, s)
     if m.toast is .Some(toast) { draw_toast(mut v, toast, s) }
+}
+
+/// The space under the window's buttons, in the colour of the column below it.
+priv fn draw_top_strip(mut v: ui.View<Msg>, m: Session, height: f32, shape: Shape, s: Skin) {
+    if height <= 0.0 { return }
+    v.row("strip", ui.Box { h: px(height) }) { mut v =>
+        let aside = shape == .Wide || m.pane == .Sidebar
+        if aside { strip_part(mut v, "sidebar", px(if shape == .Wide { SIDEBAR_WIDTH } else { LIST_WIDTH }), s.sidebar, s) }
+        if m.place != .Agents && (shape == .Wide || !aside) { strip_part(mut v, "list", px(LIST_WIDTH), s.list, s) }
+        v.rect("rest", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(s.ground) }) })
+    }
+}
+
+priv fn strip_part(mut v: ui.View<Msg>, key: str, w: ui.Sizing, colour: ui.Color, s: Skin) {
+    v.rect(key, ui.Box { w, h: .Fill, style: v.style(ui.Style { bg: .Some(colour) }) })
+    v.rect("$key-edge", ui.Box { w: px(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(s.border) }) })
 }
 
 pub fn Session.detail_width(_m: Session, width: f32, shape: Shape) -> f32 {
