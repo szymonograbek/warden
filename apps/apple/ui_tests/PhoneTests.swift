@@ -117,6 +117,54 @@ final class PhoneTests: WardenCase {
         shot("23-offline")
     }
 
+    func test06FaceID() {
+        Face.enrol(true)
+        app.terminate()
+        app.launch()
+        sleep(2)
+        Face.show(right: true)
+        if !element("All items").waitForExistence(timeout: 5) { open(allowingFace: true) }
+        tap("Show sidebar")
+        tap("Lock")
+        see("Use Face ID")
+        shot("24-locked-face-id")
+        tap("Use Face ID")
+        sleep(1)
+        shot("25-face-id")
+        Face.show(right: false)
+        sleep(2)
+        shot("26-face-id-refused")
+        let retry = springboard.buttons["Try Face ID Again"].firstMatch
+        if retry.waitForExistence(timeout: 3) { retry.tap(); sleep(1) }
+        Face.show(right: true)
+        see("All items", within: 15)
+        shot("27-opened-by-face-id")
+        app.terminate()
+        app.launch()
+        sleep(2)
+        shot("28-launched-with-face-id")
+        Face.show(right: true)
+        see("All items", within: 15)
+    }
+
+    func test07NewFace() {
+        Face.enrol(false)
+        app.terminate()
+        app.launch()
+        see("Unlock")
+        XCTAssertFalse(element("Use Face ID").exists)
+        shot("29-no-face-left")
+        open()
+    }
+
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+
+    func open(allowingFace: Bool) {
+        open()
+        let allow = springboard.buttons["Allow"].exists ? springboard.buttons["Allow"] : springboard.buttons["OK"]
+        if allow.waitForExistence(timeout: 3) { allow.tap() }
+    }
+
     func open() {
         if app.state != .runningForeground { app.launch() }
         if element("Unlock").waitForExistence(timeout: 3) {
