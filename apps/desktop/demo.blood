@@ -1,0 +1,160 @@
+namespace desktop
+
+pub const DEMO_PASSWORD: str = "demo"
+
+pub struct Demo {
+    pub model: screens.Model
+    pub items: Vec<vault.Item>
+    pub focus: Option<screens.FocusTarget> = .None
+    pub copied: Option<str> = .None
+    pub clear_at: Option<i64> = .None
+    pub wants_paste: Option<screens.Slot> = .None
+    priv replies: Vec<screens.Msg> = []
+    priv saved: u64 = 0
+}
+
+pub fn Demo.start(environment: screens.Environment, move items: Vec<vault.Item>, now: i64) -> Demo needs { std.sys.Random } {
+    let d = Demo { model: screens.Model { environment }, items: move items }
+    d.send(.Host(.Clock(now)))
+    d.send(.Host(.NeedsUnlock(account())))
+    d
+}
+
+pub fn Demo.send(mut d: Demo, move msg: screens.Msg) needs { std.sys.Random } {
+    let waiting: Vec<screens.Msg> = [move msg]
+    while !waiting.is_empty() {
+        for next in waiting { d.step(next.clone()) }
+        waiting = std.mem.take(mut d.replies)
+    }
+}
+
+pub fn Demo.tick(mut d: Demo, now: i64) needs { std.sys.Random } {
+    d.send(.Host(.Clock(now)))
+    if d.model.stage is .Open(_) { d.send(.Host(.Codes(codes(d.items, now)))) }
+    if d.clear_at is .Some(at) && at <= now {
+        d.clear_at = .None
+        d.copied = .Some("")
+    }
+}
+
+priv fn Demo.step(mut d: Demo, move msg: screens.Msg) needs { std.sys.Random } {
+    for effect in screens.update(mut d.model, move msg) { d.perform(effect) }
+}
+
+priv fn period_of(generator: otp.Generator) -> u32 {
+    match generator.format {
+        .Decimal { period, .. } => period.to_u64().to_u32()
+        .Steam => 30
+    }
+}
+
+pub fn codes(items: Vec<vault.Item>, now: i64) -> Vec<screens.OneTimeCode> {
+    let out: Vec<screens.OneTimeCode> = []
+    for item in items {
+        if item.content is .Login(l) && !l.totp.is_empty() {
+            let .Ok(generator) = try otp.parse(l.totp) else { continue }
+            let code = generator.code_at(now.to_u64())
+            out.push(screens.OneTimeCode { item_id: item.id.clone(), digits: code.text.clone(), seconds_left: code.seconds_left.to_u32(), period: period_of(generator) })
+        }
+    }
+    out
+}
+
+priv fn Demo.reply(mut d: Demo, move msg: screens.HostMsg) { d.replies.push(.Host(move msg)) }
+
+priv fn Demo.perform(mut d: Demo, effect: screens.Effect) needs { std.sys.Random } {
+    let now = d.model.now
+    match effect {
+        .SignIn { password, two_factor_code, .. } => {
+            if password != DEMO_PASSWORD { d.reply(.Refused("The email or master password is not right.")) }
+            else if two_factor_code is .None { d.reply(.NeedsTwoFactor) }
+            else { d.open() }
+        }
+        .Unlock { password } => if password == DEMO_PASSWORD { d.open() } else { d.reply(.Refused("That master password is not right.")) }
+        .UnlockWithBiometrics => d.open()
+        .Lock => d.focus = .Some(.Password)
+        .Sync => d.reply(.Synced(contents(d.items.clone(), now)))
+        .Save(item) => {
+            let stored = item.clone()
+            if stored.id.is_empty() {
+                d.saved += 1
+                stored.id = "new-${d.saved}"
+                stored.created_at = screens.rfc3339_from_seconds(now)
+            }
+            stored.revised_at = screens.rfc3339_from_seconds(now)
+            d.items = [i.clone() for i in d.items if i.id != stored.id]
+            d.items.push(stored.clone())
+            d.reply(.Saved(move stored))
+        }
+        .SetFavorite { item_id, favorite } => d.change(item_id) { mut i => i.favorite = favorite }
+        .Archive(id) => d.change(id) { mut i => i.archived_at = .Some(screens.rfc3339_from_seconds(now)) }
+        .Unarchive(id) => d.change(id) { mut i => i.archived_at = .None }
+        .Trash(id) => d.change(id) { mut i => i.deleted_at = .Some(screens.rfc3339_from_seconds(now)) }
+        .Restore(id) => d.change(id) { mut i => i.deleted_at = .None }
+        .DeleteForever(id) => d.items = [i.clone() for i in d.items if i.id != id]
+        .Copy { text, clear_after_seconds } => {
+            d.copied = .Some(text.clone())
+            d.clear_at = if clear_after_seconds is .Some(s) { .Some(now + s.to_i64()) } else { .None }
+        }
+        .Paste(slot) => d.wants_paste = .Some(slot)
+        .Generate(recipe) => {
+            let random = std.sys.Random.bytes(1024) catch { std.os.Errno { .. } => return }
+            d.reply(.Generated(sample_password(recipe, random)))
+        }
+        .OpenSite(_) => {}
+        .CheckProof(proof) => d.answer_proof(proof)
+        .Approve { proof, .. } => d.answer_proof(proof)
+        .Deny(_) | .Revoke(_) => {}
+        .Focus(target) => d.focus = .Some(target)
+    }
+}
+
+priv fn Demo.open(mut d: Demo) {
+    let now = d.model.now
+    d.reply(.Opened(contents(d.items.clone(), now)))
+    d.reply(.AgentsChanged(agents(now)))
+    d.reply(.Codes(codes(d.items, now)))
+}
+
+priv fn Demo.answer_proof(mut d: Demo, proof: screens.Proof) {
+    if proof == .Password(DEMO_PASSWORD) || proof is .Biometrics { d.reply(.ProofAccepted) }
+    else { d.reply(.ProofRefused("That master password is not right.")) }
+}
+
+priv fn Demo.change(mut d: Demo, id: str, edit: (mut vault.Item) -> ()) {
+    for item in mut d.items {
+        if item.id == id { edit(mut item) }
+    }
+}
+
+priv const SAMPLE_WORDS: [str; 16] = [
+    "orchard", "kettle", "lantern", "pebble", "meadow", "copper", "willow", "harbour",
+    "thimble", "saddle", "velvet", "bramble", "anchor", "cinder", "marble", "quill",
+]
+
+priv fn sample_password(recipe: screens.Recipe, random: Vec<u8>) -> str {
+    match recipe {
+        .Characters { length, uppercase, digits, symbols } => {
+            let pool = "abcdefghijklmnopqrstuvwxyz"
+            if uppercase { pool.push("ABCDEFGHIJKLMNOPQRSTUVWXYZ") }
+            if digits { pool.push("0123456789") }
+            if symbols { pool.push("!@#$%^&*-_=+?.:/~()[") }
+            let out = ""
+            let fair = 256 - 256 % pool.len()
+            for b in random {
+                let at = b.to_u64()
+                if at < fair && out.len() < length { out.push(pool[at % pool.len()..at % pool.len() + 1]) }
+            }
+            out
+        }
+        .Words { count, capitals, digit } => {
+            let words: Vec<str> = []
+            for i in 0..count {
+                let word = SAMPLE_WORDS[random[i].to_u64() % SAMPLE_WORDS.len()].clone()
+                words.push(if capitals { screens.capitalized(word) } else { word })
+            }
+            let joined = std.text.join(words, "-")
+            if digit { "$joined-${random[64].to_u64() % 10}" } else { joined }
+        }
+    }
+}

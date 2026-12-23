@@ -16,6 +16,7 @@ Generic packages know nothing about Warden, so other projects can use them.
 | `packages/bitwarden` | key derivation, encrypted strings, API payloads | yes, over `vault` types |
 | `apps/cli` | `warden`: vault commands, background agent, MCP server | no |
 | `apps/screens` | the UI shared by Mac, iPhone and the Chrome popup | no |
+| `apps/desktop` | the Mac window around `apps/screens`, with sample data for now | no |
 
 Packages have no I/O. The time, random bytes and network responses are arguments.
 

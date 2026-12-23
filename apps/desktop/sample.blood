@@ -1,0 +1,151 @@
+namespace desktop
+
+pub const SAMPLE_NOW: i64 = 1_797_948_000
+
+pub fn account() -> screens.Account { screens.Account { server: "https://vault.fernhill.example", email: "nora@fernhill.example" } }
+
+pub fn folders() -> Vec<vault.Folder> {
+    [
+        vault.Folder { id: "home", name: "Home" },
+        vault.Folder { id: "studio", name: "Fernhill studio" },
+        vault.Folder { id: "travel", name: "Podróże i wakacje" },
+    ]
+}
+
+priv fn item(id: str, name: str, move content: vault.Content, folder: str = "") -> vault.Item {
+    let i = screens.blank_item(.Note, if folder.is_empty() { .None } else { .Some(folder.clone()) })
+    i.id = id.clone()
+    i.name = name.clone()
+    i.content = move content
+    i.created_at = "2024-03-18T09:12:00Z"
+    i.revised_at = "2026-11-02T16:45:00Z"
+    i
+}
+
+priv fn login(id: str, name: str, username: str, password: str, site: str, folder: str = "") -> vault.Item {
+    let sites: Vec<vault.Site> = []
+    if !site.is_empty() { sites.push(vault.Site { uri: site.clone(), matching: .None }) }
+    item(id, name, .Login(vault.Login {
+        username: username.clone(), password: password.clone(), password_revised_at: .None, totp: ""
+        sites: move sites, autofill_on_page_load: .None, http_authentication: .None, passkeys: []
+    }), folder)
+}
+
+priv fn rich_login() -> vault.Item {
+    let i = item("larch", "Larch Mail", .Login(vault.Login {
+        username: "nora@fernhill.example", password: "tQ7#mVx2!pLw9zRk", password_revised_at: .Some("2026-08-14T08:20:00Z"), totp: "JBSWY3DPEHPK3PXP"
+        sites: [vault.Site { uri: "https://mail.larch.example/", matching: .None }, vault.Site { uri: "https://account.larch.example/security", matching: .Some(.Host) }]
+        autofill_on_page_load: .None, http_authentication: .None
+        passkeys: [vault.Passkey {
+            credential_id: "c2FtcGxl", private_key: "c2FtcGxl", rp_id: "larch.example", rp_name: "Larch", user_handle: "bm9yYQ"
+            user_name: "nora@fernhill.example", user_display_name: "Nora", counter: 0, discoverable: true, created_at: "2026-05-04T11:30:00Z"
+        }]
+    }))
+    i.favorite = true
+    i.fields = [
+        vault.Field { name: "recovery email", value: .Text("backup@fernhill.example") },
+        vault.Field { name: "recovery code", value: .Hidden("9F2K-77QD-M3XA") },
+        vault.Field { name: "newsletter off", value: .Checkbox(true) },
+    ]
+    i.notes = "The recovery phone is the old studio number.\nAsk Tomasz before changing the forwarding rule."
+    i.password_history = [
+        vault.PastPassword { password: "Autumn-Kettle-44", last_used_at: "2026-08-14T08:20:00Z" },
+        vault.PastPassword { password: "larchlarch2023", last_used_at: "2025-01-09T19:02:00Z" },
+    ]
+    i
+}
+
+priv fn long_note() -> vault.Item {
+    let i = item("boiler", "Boiler and heating", .Note, "home")
+    let lines: Vec<str> = ["Service every October. Call Heatwise and give the customer number below.", ""]
+    for n in 1..=60 { lines.push("$n. Reading from the meter in the hallway cupboard, written down on the first of the month so the yearly bill can be checked.") }
+    lines.push("zażółć gęślą jaźń · 日本語のメモ · 👩‍🚀🔑")
+    i.notes = std.text.join(lines, "\n")
+    i.fields = [vault.Field { name: "customer number", value: .Text("HW-204-881") }]
+    i
+}
+
+priv fn migrated_login() -> vault.Item {
+    let i = login("harbour", "Harbour Bank online", "88201734", "Pebble!Orchard-93", "https://online.harbourbank.example", "home")
+    i.reprompt = true
+    for n in 1..=24 {
+        i.fields.push(vault.Field {
+            name: "Security question $n", value: if n % 3 == 0 { .Hidden("answer number $n") } else { .Text("What was the name of the street where your $n. teacher lived?") }
+        })
+    }
+    i.fields.push(vault.Field { name: "", value: .Text("") })
+    i.fields.push(vault.Field { name: "signed in with", value: .Linked { id: 100, text: "username" } })
+    i
+}
+
+pub fn items() -> Vec<vault.Item> {
+    let gone = login("old-forum", "Old forum", "nora_f", "hunter-gatherer", "https://forum.example")
+    gone.deleted_at = .Some("2026-12-01T10:00:00Z")
+    let shelved = login("gym", "Gym from before the move", "nora", "sweatband22", "https://gym.example")
+    shelved.archived_at = .Some("2026-09-01T10:00:00Z")
+    let parcel = login("parcel", "Parcel lockers", "+48 555 010 204", "Zamek-Skrytka-7", "https://paczki.example", "home")
+    parcel.favorite = true
+    let bare = login("router", "Router", "", "admin", "http://192.168.1.1")
+    [
+        rich_login(), long_note(), migrated_login(), move gone, move shelved, move parcel, move bare
+        login("atlas", "Atlas Maps", "nora@fernhill.example", "Compass-Rose-18", "https://maps.atlas.example"),
+        login("birch", "Birchwood Library", "2204 118 903", "overdue-books", "https://catalogue.birchwood.example"),
+        login("canvas", "Canvas & Co", "studio@fernhill.example", "Linseed/Oil/77", "https://shop.canvas.example", "studio"),
+        login("zabka", "Żabka loyalty", "nora@fernhill.example", "Zielona!Zaba5", "https://karta.zabka.example"),
+        login("lodz", "Łódź city portal", "nora.f", "Piotrkowska-104", "https://uslugi.lodz.example", "home"),
+        login("tokyo", "東京メトロ", "nora", "shinjuku-exit-9", "https://metro.tokyo.example", "travel"),
+        login("train", "Northern Rail", "nora@fernhill.example", "Quiet-Coach-B", "https://tickets.northern.example", "travel"),
+        login("wordy", "The very long and official name of a regional water and sewage company that nobody ever shortened on the form", "a.very.long.address.for.the.water.company@fernhill.example", "Tap-Water-1", "https://customers.water-and-sewage-company-of-the-region.example/account/overview/meter-readings", "home"),
+        item("visa", "Everyday card", .Card(vault.Card { cardholder: "Nora Fernhill", brand: "Visa", number: "4242 4242 4242 4242", expiry_month: "09", expiry_year: "2029", code: "314" })),
+        item("nora", "Nora Fernhill", .Identity(vault.Identity {
+            title: "Ms", first_name: "Nora", middle_name: "", last_name: "Fernhill", username: "noraf", company: "Fernhill studio", email: "nora@fernhill.example", phone: "+44 20 7946 0911"
+            address1: "14 Orchard Lane", address2: "", address3: "", city: "Birchwood", state: "", postal_code: "BW4 7QT", country: "United Kingdom"
+            national_id: "QQ 12 34 56 C", passport_number: "", license_number: ""
+        })),
+        item("deploy", "Studio server key", .SshKey(vault.SshKey {
+            private_key: "-----BEGIN OPENSSH PRIVATE KEY-----\nTk9UIEEgUkVBTCBLRVksIFNBTVBMRSBEQVRBIEZPUiBTQ1JFRU5TSE9UUw\n-----END OPENSSH PRIVATE KEY-----"
+            public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISAMPLEONLYSAMPLEONLYSAMPLEONLYSAMPLE nora@studio"
+            fingerprint: "SHA256:sampleSampleSampleSampleSampleSampleSample12"
+        }), "studio"),
+        item("savings", "Savings account", .BankAccount(vault.BankAccount {
+            bank_name: "Harbour Bank", name_on_account: "Nora Fernhill", account_type: "Savings", account_number: "31926819", routing_number: "601613"
+            branch_number: "", pin: "4821", swift_code: "HRBRGB2L", iban: "GB33 HRBR 6016 1331 9268 19", bank_phone: "+44 20 7946 0102"
+        }), "home"),
+        item("passport", "Nora’s passport", .Passport(vault.Passport {
+            surname: "Fernhill", given_name: "Nora", date_of_birth: "1988-04-12", sex: "F", birth_place: "Birchwood", nationality: "British", issuing_country: "United Kingdom"
+            passport_number: "533380006", passport_type: "P", national_id: "", issuing_authority: "HMPO", issued_on: "2021-06-01", expires_on: "2031-06-01"
+        }), "travel"),
+        item("driving", "Driving licence", .DriversLicense(vault.DriversLicense {
+            first_name: "Nora", middle_name: "", last_name: "Fernhill", date_of_birth: "1988-04-12", license_number: "FERNH854128N99XY", issuing_country: "United Kingdom"
+            issuing_state: "", issued_on: "2019-02-11", expires_on: "2029-02-10", issuing_authority: "DVLA", license_class: "B"
+        })),
+    ]
+}
+
+pub fn many_items(count: u64) -> Vec<vault.Item> {
+    let names: [str; 8] = ["Alder", "Birch", "Cedar", "Dogwood", "Elm", "Fir", "Ginkgo", "Żywotnik"]
+    let all = items()
+    for n in all.len()..count { all.push(login("many-$n", "${names[n % 8]} service $n", "nora+$n@fernhill.example", "Sample-$n", "https://service-$n.example")) }
+    all
+}
+
+pub fn agents(now: i64) -> screens.AgentAccess {
+    screens.AgentAccess {
+        requests: [
+            screens.AgentRequest { id: "r1", agent: "Deploy helper", items: ["Studio server key", "Canvas & Co"], reason: "Publish the new portfolio pages and check that the shop link works.", seconds: 1800, reads_values: false, asked_at: now - 40 },
+            screens.AgentRequest { id: "r2", agent: "Research agent", items: ["Birchwood Library"], reason: "Renew three books that are due tomorrow.", seconds: 600, reads_values: true, asked_at: now - 300 },
+        ]
+        leases: [screens.Lease { id: "l1", agent: "Mail sorter", items: ["Larch Mail"], reads_values: false, expires_at: now + 2520 }]
+        activity: [
+            screens.Activity { at: now - 65, agent: "Mail sorter", event: .Used, items: ["Larch Mail"] },
+            screens.Activity { at: now - 1080, agent: "Mail sorter", event: .Approved, items: ["Larch Mail"] },
+            screens.Activity { at: now - 1110, agent: "Mail sorter", event: .Asked, items: ["Larch Mail"] },
+            screens.Activity { at: now - 90000, agent: "Price watcher", event: .Denied, items: ["Everyday card"] },
+            screens.Activity { at: now - 176000, agent: "Deploy helper", event: .Expired, items: ["Studio server key"] },
+        ]
+    }
+}
+
+pub fn contents(move items: Vec<vault.Item>, now: i64) -> screens.Contents {
+    screens.Contents { account: account(), items: move items, folders: folders(), synced_at: .Some(now - 130) }
+}
