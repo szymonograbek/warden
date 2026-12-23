@@ -1,0 +1,61 @@
+namespace ssh
+
+const ED25519: str = "ssh-ed25519"
+const RSA: str = "ssh-rsa"
+
+pub struct PrivateKey {
+    pub secret: SecretKey
+    pub comment: str
+}
+
+pub enum SecretKey {
+    Ed25519(Ed25519Key)
+    Rsa(RsaKey)
+}
+
+pub struct Ed25519Key {
+    priv seed: std.Redacted<[u8; 32]>
+    priv point: [u8; 32]
+}
+
+pub struct RsaKey {
+    pub n: Vec<u8>
+    pub e: Vec<u8>
+    pub d: Vec<u8>
+    pub p: Vec<u8>
+    pub q: Vec<u8>
+}
+
+@derive(Eq, Show)
+pub enum KeyError {
+    Malformed
+    PassphraseProtected
+    Unsupported(str)
+}
+
+pub fn PrivateKey.parse(text: str) -> PrivateKey fails { KeyError } {
+    let block = parse_pem(text)?
+    match block.label {
+        "OPENSSH PRIVATE KEY" => parse_openssh(block.contents)?
+        "PRIVATE KEY" => parse_pkcs8(block.contents)?
+        "ENCRYPTED PRIVATE KEY" => fail .PassphraseProtected
+        _ => fail .Unsupported(block.label.clone())
+    }
+}
+
+pub fn PrivateKey.public_key(k: PrivateKey) -> PublicKey { k.secret.public_key() }
+
+pub fn SecretKey.public_key(k: SecretKey) -> PublicKey {
+    match k {
+        .Ed25519(key) => key.public_key()
+        .Rsa(key) => key.public_key()
+    }
+}
+
+pub fn Ed25519Key.from_seed(seed: [u8; 32]) -> Ed25519Key {
+    Ed25519Key { seed: std.Redacted.new(seed), point: std.crypto.ed25519_public_slice(seed) }
+}
+
+pub fn Ed25519Key.public_key(k: Ed25519Key) -> PublicKey { PublicKey.ed25519(k.point) }
+
+pub fn RsaKey.public_key(k: RsaKey) -> PublicKey { PublicKey.rsa(k.n, k.e) }

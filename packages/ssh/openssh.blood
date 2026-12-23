@@ -1,0 +1,104 @@
+namespace ssh
+
+const OPENSSH_MAGIC: [u8; 15] = b"openssh-key-v1\x00"
+const OPENSSH_BLOCK: u64 = 8
+
+pub fn Ed25519Key.to_openssh(k: Ed25519Key, comment: str, check: u32) -> str {
+    let private = Writer.new()
+    private.uint32(check)
+    private.uint32(check)
+    private.string(ED25519)
+    private.string(k.point)
+    private.uint32(64)
+    private.raw(k.seed.expose()[..])
+    private.raw(k.point)
+    private.string(comment)
+    let padding: u8 = 1
+    while private.len() % OPENSSH_BLOCK != 0 {
+        private.byte(padding)
+        padding += 1
+    }
+
+    let container = Writer.new()
+    container.raw(OPENSSH_MAGIC)
+    container.string("none")
+    container.string("none")
+    container.string("")
+    container.uint32(1)
+    container.string(k.public_key().blob())
+    container.string(Writer.into_vec(move private))
+    render_pem("OPENSSH PRIVATE KEY", Writer.into_vec(move container))
+}
+
+priv fn parse_openssh(bytes: [u8]) -> PrivateKey fails { KeyError } {
+    try { read_openssh(bytes)? } catch {
+        std.Malformed { .. } => fail .Malformed
+        _ => ?
+    }
+}
+
+priv fn read_openssh(bytes: [u8]) -> PrivateKey fails { KeyError, std.Malformed } {
+    let container = Reader.new(bytes)
+    if container.raw(OPENSSH_MAGIC.len())? != OPENSSH_MAGIC { fail KeyError.Malformed }
+    let cipher = container.text()?
+    let _kdf = container.string()?
+    let _kdf_options = container.string()?
+    if cipher != "none" { fail KeyError.PassphraseProtected }
+    if container.uint32()? != 1 { fail KeyError.Unsupported("several keys in one file") }
+    let public_blob = container.string()?
+    let private_section = container.string()?
+    container.finish()?
+
+    let reader = Reader.new(private_section)
+    if reader.uint32()? != reader.uint32()? { fail KeyError.Malformed }
+    let secret = read_secret_key(mut reader)?
+    let comment = std.text.from_utf8_lossy(reader.string()?)
+    read_padding(mut reader)?
+    if secret.public_key().blob() != public_blob.view_of() { fail KeyError.Malformed }
+    PrivateKey { secret, comment }
+}
+
+priv fn read_secret_key(mut reader: Reader) -> SecretKey fails { KeyError, std.Malformed } {
+    let algorithm = reader.text()?
+    match algorithm {
+        "ssh-ed25519" => .Ed25519(read_ed25519(mut reader)?)
+        "ssh-rsa" => .Rsa(read_rsa(mut reader)?)
+        _ => fail KeyError.Unsupported(algorithm.clone())
+    }
+}
+
+priv fn read_ed25519(mut reader: Reader) -> Ed25519Key fails { KeyError, std.Malformed } {
+    let point = reader.string()?
+    let seed_and_point = reader.string()?
+    if seed_and_point.len() != 64 { fail KeyError.Malformed }
+    let key = Ed25519Key.from_seed(seed_from(seed_and_point.view_of()[..32]))
+    if point != key.point || seed_and_point.view_of()[32..] != key.point { fail KeyError.Malformed }
+    key
+}
+
+priv fn seed_from(bytes: [u8]) -> [u8; 32] requires bytes.len() == 32 {
+    let seed: [u8; 32] = [0; 32]
+    for i in 0..32 { seed[i] = bytes[i] }
+    seed
+}
+
+priv fn read_rsa(mut reader: Reader) -> RsaKey fails { KeyError, std.Malformed } {
+    let n = reader.mpint()?
+    let e = reader.mpint()?
+    let d = reader.mpint()?
+    let _inverse_of_q = reader.mpint()?
+    let p = reader.mpint()?
+    let q = reader.mpint()?
+    let has_zero = n.is_empty() || e.is_empty() || d.is_empty() || p.is_empty() || q.is_empty()
+    if has_zero { fail KeyError.Malformed }
+    RsaKey { n, e, d, p, q }
+}
+
+priv fn read_padding(mut reader: Reader) fails { std.Malformed } {
+    let expected: u8 = 1
+    while !reader.is_empty() {
+        let at_most_a_block = expected.to_u64() < OPENSSH_BLOCK
+        if reader.byte()? != expected || !at_most_a_block { fail std.Malformed { at: 0 } }
+        expected += 1
+    }
+}

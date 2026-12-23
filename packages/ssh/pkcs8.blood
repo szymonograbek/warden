@@ -1,0 +1,38 @@
+namespace ssh
+
+const DER_INTEGER: u8 = 0x02
+const DER_OCTET_STRING: u8 = 0x04
+const DER_SEQUENCE: u8 = 0x30
+const ED25519_ALGORITHM: [u8; 5] = [0x06, 0x03, 0x2b, 0x65, 0x70]
+
+priv fn parse_pkcs8(bytes: [u8]) -> PrivateKey fails { KeyError } {
+    try { read_pkcs8(bytes)? } catch {
+        std.Malformed { .. } => fail .Malformed
+        _ => ?
+    }
+}
+
+priv fn read_pkcs8(bytes: [u8]) -> PrivateKey fails { KeyError, std.Malformed } {
+    let outer = Reader.new(bytes)
+    let key_info = read_der(mut outer, DER_SEQUENCE)?
+    outer.finish()?
+    let reader = Reader.new(key_info)
+    let _version = read_der(mut reader, DER_INTEGER)?
+    if read_der(mut reader, DER_SEQUENCE)? != ED25519_ALGORITHM { fail KeyError.Unsupported("PKCS#8 key that is not Ed25519") }
+    let wrapped = Reader.new(read_der(mut reader, DER_OCTET_STRING)?)
+    let seed = read_der(mut wrapped, DER_OCTET_STRING)?
+    wrapped.finish()?
+    if seed.len() != 32 { fail KeyError.Malformed }
+    PrivateKey { secret: .Ed25519(Ed25519Key.from_seed(seed_from(seed))), comment: "" }
+}
+
+priv fn read_der(mut reader: Reader, tag: u8) -> Vec<u8> fails { std.Malformed } {
+    if reader.byte()? != tag { fail std.Malformed { at: 0 } }
+    let length = match reader.byte()? {
+        0x81 => reader.byte()?.to_u64()
+        0x82 => (reader.byte()?.to_u64() << 8) | reader.byte()?.to_u64()
+        short if short < 0x80 => short.to_u64()
+        _ => fail std.Malformed { at: 0 }
+    }
+    reader.raw(length)?
+}

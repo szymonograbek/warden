@@ -1,0 +1,50 @@
+namespace ssh
+
+@derive(Eq)
+pub struct PublicKey {
+    priv algorithm: str
+    priv blob: Vec<u8>
+}
+
+pub fn PublicKey.ed25519(point: [u8; 32]) -> PublicKey {
+    let writer = Writer.new()
+    writer.string(ED25519)
+    writer.string(point)
+    PublicKey { algorithm: ED25519.clone(), blob: Writer.into_vec(move writer) }
+}
+
+pub fn PublicKey.rsa(modulus: [u8], exponent: [u8]) -> PublicKey {
+    let writer = Writer.new()
+    writer.string(RSA)
+    writer.mpint(exponent)
+    writer.mpint(modulus)
+    PublicKey { algorithm: RSA.clone(), blob: Writer.into_vec(move writer) }
+}
+
+pub fn PublicKey.blob(k: PublicKey) -> [u8] from { k } { k.blob.view_of() }
+
+pub fn PublicKey.line(k: PublicKey, comment: str) -> str {
+    let encoded = std.enc.base64_str(k.blob, .Standard)
+    let line = "${k.algorithm} $encoded"
+    let printable = on_one_line(comment)
+    if !printable.is_empty() {
+        line.push(" ")
+        line.push(printable)
+    }
+    line
+}
+
+pub fn PublicKey.fingerprint(k: PublicKey) -> str {
+    let digest = std.crypto.sha256(k.blob)
+    let encoded = std.enc.base64_str(digest, .StandardNoPad)
+    "SHA256:$encoded"
+}
+
+priv fn on_one_line(comment: str) -> str {
+    let bytes = std.bytes.Bytes.new()
+    for byte in std.bytes.of_str(comment) {
+        let is_control = byte < ' ' || byte == 0x7f
+        bytes.push_byte(if is_control { ' ' } else { byte })
+    }
+    std.bytes.Bytes.into_str_lossy(move bytes)
+}
