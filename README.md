@@ -1,15 +1,79 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center"><img src="assets/icon.svg" width="88" height="88" alt=""></p>
 
-# Warden
+<h1 align="center">Warden</h1>
 
-A personal client for a self-hosted [Vaultwarden](https://github.com/dani-garcia/vaultwarden) vault, for Mac, iPhone, Chrome and the command line, written in [Blood](https://github.com/anomalyco/blood).
+<p align="center">Your passwords, on your own server, in an app you'll like opening.<br>For Mac, iPhone, Chrome and the terminal.</p>
 
-- [How it fits together](docs/architecture.md)
-- `packages/` holds the parts, most of them usable in other projects. `apps/` holds what you run.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/mac-dark.webp">
+  <img src="docs/images/mac-light.webp" alt="Warden on a Mac: the vault's sidebar, the list of items, and a login with its password, one-time code and passkey">
+</picture>
+
+Warden is a password manager for people who run their own [Vaultwarden](https://github.com/dani-garcia/vaultwarden). Your vault stays on your server. Warden gives it fast, native apps that work the same way everywhere.
+
+## Everything in one place
+
+Logins, one-time codes, passkeys, cards, notes, identities, bank accounts, passports, driver licenses and SSH keys. Search finds an item as you type, and ⌘⇧Space opens Quick Access over any Mac app. Without a connection, you can still open and read your vault.
+
+## Sign in without typing
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/browser-dark.webp">
+  <img src="docs/images/browser-light.webp" alt="Warden's menu under an email field, offering two saved logins" width="720">
+</picture>
+</p>
+
+Click a field, pick a login, done. Warden fills the password, offers the one-time code on the next step, signs in with passkeys and saves new logins as you make them.
+
+If you use the Mac app, connect the browser to it with one click. You don't type your server, email or master password again.
+
+## The same vault on your phone
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/iphone-dark.webp">
+  <img src="docs/images/iphone-light.webp" alt="Warden on an iPhone: the lock screen, the list of items and a login">
+</picture>
+
+Unlock with Face ID. Your vault stays open while you use it and locks after two days without use, or whenever you lock it.
+
+## Let AI agents help, on your terms
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/agents-dark.webp">
+  <img src="docs/images/agents-light.webp" alt="Agent access: two agents ask for items, each with a reason and a time limit">
+</picture>
+
+An agent asks for the items it needs, says why and for how long. You approve or deny it, and you can take access back at any time. By default the agent can use a password in a command without seeing it.
+
+The `warden` command also keeps secrets out of `.env` files and signs with the SSH keys in your vault. [See what it can do](apps/cli/README.md).
+
+## Get Warden
+
+You build Warden yourself. You need a Vaultwarden server with HTTPS, a Mac with Xcode 26, [Blood](https://github.com/anomalyco/blood) and `brew install xcodegen jq`.
+
+```sh
+git clone https://github.com/szymonograbek/warden.git
+cd warden/apps/apple
+./install.sh mac       # builds Warden and puts it in Applications
+./install.sh iphone    # builds it and installs it on your iPhone
+```
+
+- [Mac and iPhone](apps/apple/README.md): first-time setup, Touch ID and AutoFill
+- [Chrome](apps/extension/README.md): build the extension and add it
+- [Terminal](apps/cli/README.md): the `warden` command
+
+With a free Apple account, the iPhone app runs for 7 days before you install it again. Filling passwords in other iPhone and Mac apps needs a paid Apple Developer membership.
+
+## Before you trust it
+
+Warden is a personal project. It has its own cryptography, written in Blood, and nobody has audited it. Your vault is encrypted on your device before it goes to your server, and Warden sends it nowhere else.
+
+## For developers
+
+Everything except the thin layers that Apple and Chrome require is written in [Blood](https://github.com/anomalyco/blood). `packages/` holds the parts, most of them usable in other projects, and `apps/` holds what you run. [How it fits together](docs/architecture.md).
 
 ```sh
 blood check
-blood test --release packages/bitwarden packages/session apps/client
+blood test --all-reaching
 ```
-
-The cryptography is Blood's and ours, and nobody has audited it.
