@@ -1,0 +1,109 @@
+namespace webauthn
+
+priv const RP_ID: str = "login.example.com"
+priv const RP_ID_HASH: str = "0c6ca0839c3a5683557833f618a2556665df2a088964787d53850b4ad4d3bedc"
+priv const BITWARDEN_AAGUID: str = "d548826e-79b4-db40-a3d8-11116f7e8349"
+priv const BITWARDEN_AAGUID_HEX: str = "d548826e79b4db40a3d811116f7e8349"
+
+priv struct Vector {
+    pkcs8: str
+    credential_id: str
+    credential_id_hex: str
+    cose_key: str
+    client_data_hash: str
+    signature: str
+}
+
+// Node's crypto module accepted both vectors: it verified each signature with the public key it read
+// from the attestation object.
+priv fn short_id_vector() -> Vector {
+    Vector {
+        pkcs8: "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420e220a8397b1dcdaf6e789e6aa1b965f406c45d188009454ff88bb8a8724c81eca14403420004db47b62467251e1e8cbdbc39a8101200b563218bab54ca50364167edb8160705edd758bc101e941c8c22f169e357cc05c0ba27090d68704507e66a6d9a544c9c"
+        credential_id: "b64.Gg"
+        credential_id_hex: "1a"
+        cose_key: "a5010203262001215820db47b62467251e1e8cbdbc39a8101200b563218bab54ca50364167edb8160705225820edd758bc101e941c8c22f169e357cc05c0ba27090d68704507e66a6d9a544c9c"
+        client_data_hash: "83d0dbb996ee592559e67c8424eab64b1340193ca5ee9507082b79fecdb269b4"
+        signature: "304602210081ccce7157c8a49e4c4ce3f7c09d117515be4a69b6a242bb2ece97589f7e180c022100b2682337956d887b7e333d1e6275f6471ccaeb57bfefc06ffa0094efb3575914"
+    }
+}
+
+priv fn uuid_vector() -> Vector {
+    Vector {
+        pkcs8: "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420875b9307abf55005c7b81777bba81f508f7db21c19764e333746860b62f45d47a14403420004a50f66f946087fe3780132a2b2ad3765ad781d9ab899a1c1a1349a1eced999e15b19f75e8e10ad41d0dc350aa0c042de402893eab40d85d1e545368a78ed4058"
+        credential_id: "652ad83b-d1bb-480a-538b-223943b4ac82"
+        credential_id_hex: "652ad83bd1bb480a538b223943b4ac82"
+        cose_key: "a5010203262001215820a50f66f946087fe3780132a2b2ad3765ad781d9ab899a1c1a1349a1eced999e12258205b19f75e8e10ad41d0dc350aa0c042de402893eab40d85d1e545368a78ed4058"
+        client_data_hash: "a4f89cfcbbcca392198ce258f8dd964b6d527921bddef00159cde719b9aa6772"
+        signature: "304402202058908a749de12e262833fd75a5cbab32598ca89cd310b1343f42a9d3e8057d02207b54629bda979ab90dd0b4f604f585b8aca5e3d7e0273b762b25bc2b8a7b06f5"
+    }
+}
+
+priv fn vector_key(vector: Vector) -> PrivateKey fails { std.Malformed, BadPrivateKey } {
+    PrivateKey.from_pkcs8(std.enc.hex_decode_vec(vector.pkcs8)?)?
+}
+
+priv fn vector_hash(vector: Vector) -> [u8; 32] fails { std.Malformed } {
+    let hash: [u8; 32] = [0; 32]
+    let _ = std.enc.hex_decode(vector.client_data_hash, mut hash)?
+    hash
+}
+
+test "creating a passkey with a one-byte ID and a verified user" {
+    let vector = short_id_vector()
+    let made = make_credential(vector_key(vector)?, Registration {
+        rp_id: RP_ID
+        credential_id: CredentialId.parse(vector.credential_id)?
+        aaguid: std.Uuid.parse(BITWARDEN_AAGUID)?
+        user_verified: true
+    })
+    let data = "${RP_ID_HASH}5d00000000${BITWARDEN_AAGUID_HEX}0001${vector.credential_id_hex}${vector.cose_key}"
+    assert std.enc.hex_str(made.authenticator_data) == data
+    assert std.enc.hex_str(made.attestation_object) == "a363666d74646e6f6e656761747453746d74a06861757468446174615885$data"
+}
+
+test "creating a passkey with a UUID ID and an unverified user" {
+    let vector = uuid_vector()
+    let made = make_credential(vector_key(vector)?, Registration {
+        rp_id: RP_ID
+        credential_id: CredentialId.parse(vector.credential_id)?
+        aaguid: std.Uuid.parse(BITWARDEN_AAGUID)?
+        user_verified: false
+    })
+    let data = "${RP_ID_HASH}5900000000${BITWARDEN_AAGUID_HEX}0010${vector.credential_id_hex}${vector.cose_key}"
+    assert std.enc.hex_str(made.authenticator_data) == data
+}
+
+test "the longest ID WebAuthn allows fits in an attestation" {
+    let raw = std.rand.stream_bytes(1, 1023)
+    let made = make_credential(vector_key(uuid_vector())?, Registration {
+        rp_id: RP_ID
+        credential_id: CredentialId.from_bytes(raw)?
+        aaguid: std.Uuid.nil()
+        user_verified: false
+    })
+    assert std.enc.hex_str(made.authenticator_data[53..55]) == "03ff"
+    assert made.authenticator_data[55..1078] == raw
+    assert std.enc.hex_str(made.authenticator_data[1078..]) == uuid_vector().cose_key
+}
+
+test "asserting signs the authenticator data and the client data hash" {
+    let unverified = short_id_vector()
+    let first = get_assertion(vector_key(unverified)?, AssertionRequest {
+        rp_id: RP_ID
+        client_data_hash: vector_hash(unverified)?
+        sign_count: 0
+        user_verified: false
+    })
+    assert std.enc.hex_str(first.authenticator_data) == "${RP_ID_HASH}1900000000"
+    assert std.enc.hex_str(first.signature) == unverified.signature
+
+    let verified = uuid_vector()
+    let second = get_assertion(vector_key(verified)?, AssertionRequest {
+        rp_id: RP_ID
+        client_data_hash: vector_hash(verified)?
+        sign_count: 105_000_000
+        user_verified: true
+    })
+    assert std.enc.hex_str(second.authenticator_data) == "${RP_ID_HASH}1d06422c40"
+    assert std.enc.hex_str(second.signature) == verified.signature
+}
