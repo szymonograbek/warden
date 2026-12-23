@@ -7,3 +7,9 @@ settings:
     CODE_SIGN_IDENTITY: "-"
     "WARDEN_APP_GROUP[sdk=iphonesimulator*]": group.com.ograbek.warden
     "WARDEN_KEYCHAIN_GROUP[sdk=iphonesimulator*]": com.ograbek.warden
+targets:
+  # Without a team, macOS counts the app and its own library as made by different people and refuses to load it.
+  WardenMac:
+    entitlements:
+      path: ../../../build/apple/Mac.entitlements
+      properties: { com.apple.security.cs.disable-library-validation: true }
