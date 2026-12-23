@@ -1,0 +1,67 @@
+namespace session
+
+/// Answers like a server on which only the token `fresh` still works.
+priv layer ExpiredAccess: Server {
+    fn send(request: Request, platform: Platform, access_token: Option<str>) -> Response {
+        if request.path == "/identity/connect/token" {
+            return Response { status: 200, body: "{\"access_token\":\"fresh\",\"refresh_token\":\"next\",\"expires_in\":7200}" }
+        }
+        if access_token == Option<str>.Some("fresh") { Response { status: 200, body: "{\"done\":true}" } } else { Response { status: 401, body: "" } }
+    }
+}
+
+priv layer RevokedDevice: Server {
+    fn send(request: Request, platform: Platform, access_token: Option<str>) -> Response {
+        Response { status: if request.path == "/identity/connect/token" { 400 } else { 401 }, body: "" }
+    }
+}
+
+priv fn signed_in_session() -> Session needs { std.sys.Random } fails { std.os.Errno } {
+    let user_key = bitwarden.SymmetricKey.generate_cbc_hmac()?
+    let rules = PasswordRules { kdf: .Pbkdf2 { iterations: 600000 }, salt: "me@example.com" }
+    let signed_in = SignedIn { tokens: Tokens { access: "old", refresh: "first", lives_seconds: 7200 }, wrapped_user_key: "2.a|b|c" }
+    let account = SavedAccount.new("https://vault.example.com", "me@example.com", "device", rules, signed_in, user_key, "{}")?
+    Session { account, device: Device { platform: .Mac, name: "Mac", id: "device" }, user_key, access_token: .Some("old") }
+}
+
+test "an expired sign-in is renewed and the change is sent again" {
+    provide { std.sys.Random.Live, ExpiredAccess } {
+        let live = signed_in_session()?
+        assert live.perform(move_to_trash("1"))?.status == 200
+        assert live.account.refresh_token(live.user_key)? == "next"
+    }
+}
+
+test "a revoked device has to sign in again" {
+    provide { std.sys.Random.Live, RevokedDevice } {
+        let live = signed_in_session()?
+        let refused = try { live.perform(move_to_trash("1"))?; false } catch { Refusal.SignedOut => true, _ => false }
+        assert refused
+    }
+}
+
+test "the saved account survives being written and never holds the refresh token in the clear" {
+    provide { std.sys.Random.Live } {
+        let account = signed_in_session()?.account
+        let text = account.to_text()
+        assert !text.contains("first")
+        let read = SavedAccount.from_text(text)?
+        assert read.to_text() == text
+        assert (try SavedAccount.from_text("{\"version\":2}")) is .Err(.Unusable)
+    }
+}
+
+test "second steps are offered when the server asks for one" {
+    let reply = Response { status: 400, body: "{\"error\":\"invalid_grant\",\"TwoFactorProviders\":[\"0\",\"1\"],\"TwoFactorProviders2\":{\"0\":null,\"1\":{\"Email\":\"m***@example.com\"},\"7\":{}}}" }
+    let steps: Vec<SecondStep> = [.Authenticator, .Email { address: "m***@example.com" }, .Other { provider: 7 }]
+    assert read_sign_in(reply)? == SignInReply.NeedsSecondStep(steps)
+}
+
+test "the server's explanation reaches the person" {
+    let wrong = Response { status: 400, body: "{\"message\":\"Username or password is incorrect. Try again\",\"errorModel\":{\"message\":\"x\"}}" }
+    assert (try read_sign_in(wrong)) == Result<SignInReply, Refusal>.Err(.Refused { message: "Username or password is incorrect. Try again" })
+    let stale = Response { status: 400, body: "{\"message\":\"The client copy of this cipher is out of date. Resync the client and try again.\"}" }
+    assert stale.refusal() == Option<Refusal>.Some(.OutOfDate)
+    let page = Response { status: 502, body: "<html>Bad gateway</html>" }
+    assert page.refusal() == Option<Refusal>.Some(.Unreadable)
+}
