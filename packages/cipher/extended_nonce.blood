@@ -1,0 +1,115 @@
+namespace cipher
+
+pub const EXTENDED_NONCE: u64 = 24
+
+priv fn xaes_subkey(key: [u8], nonce: [u8]) -> [u8; 32] {
+    let schedule = expand_aes_key(key)
+    let zero: [u8; 32] = [0; 32]
+    encrypt_pair(schedule, mut zero)
+    let carry = std.crypto.ct_select_u8(zero[0] >> 7, 0x87, 0)
+    let mask: [u8; 16] = [0; 16]
+    for i in 0..15 { mask[i] = (zero[i] << 1) | (zero[i + 1] >> 7) }
+    mask[15] = (zero[15] << 1) ^ carry
+    let derived: [u8; 32] = [0; 32]
+    for half in 0..2 {
+        let at = half * AES_BLOCK
+        derived[at + 1] = half.to_u8() + 1
+        derived[at + 2] = 'X'
+        for i in 0..12 { derived[at + 4 + i] = nonce[i] }
+        for i in 0..16 { derived[at + i] = derived[at + i] ^ mask[i] }
+    }
+    encrypt_pair(schedule, mut derived)
+    wipe_aes_key(mut schedule)
+    std.mem.volatile_zero(mut zero)
+    std.mem.volatile_zero(mut mask)
+    derived
+}
+
+pub fn xaes_256_gcm_seal(key: [u8], nonce: [u8], aad: [u8], plaintext: [u8]) -> Vec<u8> fails { std.crypto.AeadError }
+    requires key.len == 32 && nonce.len == EXTENDED_NONCE {
+    let subkey = xaes_subkey(key, nonce)
+    defer std.mem.volatile_zero(mut subkey)
+    let out = std.bytes.Bytes.new()
+    std.crypto.aes_gcm_seal(subkey, nonce[12..24], aad, plaintext, mut out)?
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn xaes_256_gcm_open(key: [u8], nonce: [u8], aad: [u8], sealed: [u8]) -> Vec<u8> fails { Rejected }
+    requires key.len == 32 {
+    if nonce.len != EXTENDED_NONCE { fail Rejected {} }
+    let subkey = xaes_subkey(key, nonce)
+    defer std.mem.volatile_zero(mut subkey)
+    aes_256_gcm_open(subkey, nonce[12..24], aad, sealed)?
+}
+
+pub fn aes_256_gcm_open(key: [u8], nonce: [u8], aad: [u8], sealed: [u8]) -> Vec<u8> fails { Rejected }
+    requires key.len == 32 {
+    let out = std.bytes.Bytes.new()
+    try { std.crypto.aes_gcm_open(key, nonce, aad, sealed, mut out)? } catch { _ => fail Rejected {} }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+@inline
+@overflow(wrap)
+priv fn quarter_round(mut s: [u32; 16], a: u64, b: u64, c: u64, d: u64) {
+    s[a] = s[a] + s[b]
+    s[d] = (s[d] ^ s[a]).rotate_left(16)
+    s[c] = s[c] + s[d]
+    s[b] = (s[b] ^ s[c]).rotate_left(12)
+    s[a] = s[a] + s[b]
+    s[d] = (s[d] ^ s[a]).rotate_left(8)
+    s[c] = s[c] + s[d]
+    s[b] = (s[b] ^ s[c]).rotate_left(7)
+}
+
+priv fn hchacha20(key: [u8], nonce: [u8]) -> [u8; 32] {
+    let s: [u32; 16] = [0; 16]
+    s[0] = 0x61707865
+    s[1] = 0x3320646e
+    s[2] = 0x79622d32
+    s[3] = 0x6b206574
+    for i in 0..8 { s[4 + i] = std.bytes.load_u32_le(key, 4 * i) }
+    for i in 0..4 { s[12 + i] = std.bytes.load_u32_le(nonce, 4 * i) }
+    for _ in 0..10 {
+        quarter_round(mut s, 0, 4, 8, 12)
+        quarter_round(mut s, 1, 5, 9, 13)
+        quarter_round(mut s, 2, 6, 10, 14)
+        quarter_round(mut s, 3, 7, 11, 15)
+        quarter_round(mut s, 0, 5, 10, 15)
+        quarter_round(mut s, 1, 6, 11, 12)
+        quarter_round(mut s, 2, 7, 8, 13)
+        quarter_round(mut s, 3, 4, 9, 14)
+    }
+    let out: [u8; 32] = [0; 32]
+    for i in 0..4 {
+        std.bytes.store_u32_le_slice(mut out, 4 * i, s[i])
+        std.bytes.store_u32_le_slice(mut out, 16 + 4 * i, s[12 + i])
+    }
+    std.mem.volatile_zero_slice(mut s)
+    out
+}
+
+priv fn xchacha_inner_nonce(nonce: [u8]) -> [u8; 12] {
+    let inner: [u8; 12] = [0; 12]
+    for i in 0..8 { inner[4 + i] = nonce[16 + i] }
+    inner
+}
+
+pub fn xchacha20_poly1305_seal(key: [u8], nonce: [u8], aad: [u8], plaintext: [u8]) -> Vec<u8> fails { std.crypto.AeadSealError }
+    requires key.len == 32 && nonce.len == EXTENDED_NONCE {
+    let subkey = hchacha20(key, nonce)
+    defer std.mem.volatile_zero(mut subkey)
+    let out = std.bytes.Bytes.new()
+    std.crypto.chacha20_poly1305_seal(subkey, xchacha_inner_nonce(nonce), aad, plaintext, mut out)?
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn xchacha20_poly1305_open(key: [u8], nonce: [u8], aad: [u8], sealed: [u8]) -> Vec<u8> fails { Rejected }
+    requires key.len == 32 {
+    if nonce.len != EXTENDED_NONCE { fail Rejected {} }
+    let subkey = hchacha20(key, nonce)
+    defer std.mem.volatile_zero(mut subkey)
+    let out = std.bytes.Bytes.new()
+    try { std.crypto.chacha20_poly1305_open(subkey, xchacha_inner_nonce(nonce), aad, sealed, mut out)? } catch { _ => fail Rejected {} }
+    std.bytes.Bytes.into_vec(move out)
+}

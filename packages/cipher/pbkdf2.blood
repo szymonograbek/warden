@@ -1,0 +1,19 @@
+namespace cipher
+
+pub fn pbkdf2_hmac_sha256(password: [u8], salt: [u8], iterations: u32) -> [u8; 32] requires iterations > 0 {
+    let base = std.crypto.HmacSha256.new(password)
+    let first = base.fork()
+    first.update(salt)
+    first.update([0, 0, 0, 1])
+    let link: [u8; 32] = first.finish()
+    let out = link
+    for _ in 1..iterations {
+        let next = base.fork()
+        next.update(link)
+        link = next.finish()
+        for i in 0..32 { out[i] = out[i] ^ link[i] }
+    }
+    base.wipe()
+    std.mem.volatile_zero(mut link)
+    out
+}

@@ -1,0 +1,88 @@
+namespace cipher
+
+pub const CBC_HMAC_KEY: u64 = 64
+pub const HMAC_TAG: u64 = 32
+
+/// The input was not produced with this key, or was changed afterwards.
+@derive(Copy, Eq, Show)
+pub struct Rejected {}
+
+pub struct Sealed {
+    pub ciphertext: Vec<u8>
+    pub tag: [u8; 32]
+}
+
+priv fn cbc_encrypt(key: [u8], iv: [u8], plaintext: [u8]) -> Vec<u8> requires key.len == 32 && iv.len == AES_BLOCK {
+    let schedule = expand_aes_key(key)
+    let padding = AES_BLOCK - plaintext.len % AES_BLOCK
+    let total = plaintext.len + padding
+    let out = Vec.with_capacity<u8>(total)
+    let pair: [u8; 32] = [0; 32]
+    let previous: [u8; 16] = [0; 16]
+    for i in 0..AES_BLOCK { previous[i] = iv[i] }
+    for block in 0..total / AES_BLOCK {
+        for i in 0..AES_BLOCK {
+            let at = block * AES_BLOCK + i
+            let byte = if at < plaintext.len { plaintext[at] } else { padding.to_u8() }
+            pair[i] = byte ^ previous[i]
+        }
+        encrypt_pair(schedule, mut pair)
+        for i in 0..AES_BLOCK {
+            previous[i] = pair[i]
+            out.push(pair[i])
+        }
+    }
+    std.mem.volatile_zero(mut pair)
+    wipe_aes_key(mut schedule)
+    out
+}
+
+priv fn cbc_decrypt(key: [u8], iv: [u8], ciphertext: [u8]) -> Vec<u8> fails { Rejected }
+    requires key.len == 32 && iv.len == AES_BLOCK {
+    if ciphertext.len == 0 || ciphertext.len % AES_BLOCK != 0 { fail Rejected {} }
+    let schedule = expand_aes_key(key)
+    let out = Vec.with_capacity<u8>(ciphertext.len)
+    let pair: [u8; 32] = [0; 32]
+    for index in 0..(ciphertext.len + AES_BLOCK) / PAIR {
+        let start = index * PAIR
+        let count = std.num.min(PAIR, ciphertext.len - start)
+        for i in 0..count { pair[i] = ciphertext[start + i] }
+        decrypt_pair(schedule, mut pair)
+        for i in 0..count {
+            let at = start + i
+            let previous = if at < AES_BLOCK { iv[at] } else { ciphertext[at - AES_BLOCK] }
+            out.push(pair[i] ^ previous)
+        }
+    }
+    std.mem.volatile_zero(mut pair)
+    wipe_aes_key(mut schedule)
+    let padding = out[out.len() - 1].to_u64()
+    if padding == 0 || padding > AES_BLOCK { fail Rejected {} }
+    for i in out.len() - padding..out.len() {
+        if out[i].to_u64() != padding { fail Rejected {} }
+    }
+    out.truncate(out.len() - padding)
+    out
+}
+
+priv fn cbc_tag(mac_key: [u8], iv: [u8], ciphertext: [u8]) -> [u8; 32] {
+    let mac = std.crypto.HmacSha256.new(mac_key)
+    mac.update(iv)
+    mac.update(ciphertext)
+    mac.finish()
+}
+
+/// `key` is the AES-256 key followed by the HMAC-SHA-256 key. Never reuse `iv` with the same key.
+pub fn cbc_hmac_seal(key: [u8], iv: [u8], plaintext: [u8]) -> Sealed
+    requires key.len == CBC_HMAC_KEY && iv.len == AES_BLOCK {
+    let ciphertext = cbc_encrypt(key[0..32], iv, plaintext)
+    let tag = cbc_tag(key[32..64], iv, ciphertext)
+    Sealed { ciphertext, tag }
+}
+
+pub fn cbc_hmac_open(key: [u8], iv: [u8], ciphertext: [u8], tag: [u8]) -> Vec<u8> fails { Rejected }
+    requires key.len == CBC_HMAC_KEY {
+    if iv.len != AES_BLOCK { fail Rejected {} }
+    if !std.crypto.ct_eq(cbc_tag(key[32..64], iv, ciphertext), tag) { fail Rejected {} }
+    cbc_decrypt(key[0..32], iv, ciphertext)?
+}

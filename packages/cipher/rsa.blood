@@ -1,0 +1,294 @@
+namespace cipher
+
+/// The bytes are not an RSA private key this package supports (2048 to 4096 bits).
+@derive(Copy, Eq, Show)
+pub struct UnsupportedKey {}
+
+pub struct RsaPrivateKey {
+    pub modulus: Vec<u8>
+    pub public_exponent: Vec<u8>
+    priv private_exponent: Vec<u8>
+}
+
+@derive(Copy, Eq)
+pub enum RsaDigest {
+    Sha256
+    Sha512
+}
+
+@derive(Copy, Eq)
+pub enum OaepHash {
+    Sha1
+    Sha256
+}
+
+priv const SHA256_INFO: [u8; 19] = [0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20]
+priv const SHA512_INFO: [u8; 19] = [0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40]
+
+priv fn without_leading_zeros(bytes: [u8]) -> Vec<u8> {
+    let start: u64 = 0
+    while start < bytes.len && bytes[start] == 0 { start += 1 }
+    bytes[start..bytes.len].to_vec()
+}
+
+/// All three numbers are unsigned big-endian.
+pub fn RsaPrivateKey.from_parts(modulus: [u8], public_exponent: [u8], private_exponent: [u8]) -> RsaPrivateKey fails { UnsupportedKey } {
+    let n = without_leading_zeros(modulus)
+    let e = without_leading_zeros(public_exponent)
+    let d = without_leading_zeros(private_exponent)
+    if n.len() < 256 || n.len() > 512 || n.len() % 8 != 0 { fail UnsupportedKey {} }
+    if n[0] < 0x80 || n[n.len() - 1] & 1 == 0 { fail UnsupportedKey {} }
+    if e.is_empty() || e.len() > 8 || e[e.len() - 1] & 1 == 0 { fail UnsupportedKey {} }
+    if d.is_empty() || d.len() > n.len() { fail UnsupportedKey {} }
+    RsaPrivateKey { modulus: n, public_exponent: e, private_exponent: d }
+}
+
+pub fn RsaPrivateKey.wipe(mut key: RsaPrivateKey) { std.mem.volatile_zero_slice(mut key.private_exponent) }
+
+priv struct Der {
+    at: u64
+    end: u64
+}
+
+priv fn der_enter(mut reader: Der, bytes: [u8], tag: u8) -> Der fails { UnsupportedKey } {
+    if reader.end - reader.at < 2 || bytes[reader.at] != tag { fail UnsupportedKey {} }
+    let first = bytes[reader.at + 1].to_u64()
+    let at = reader.at + 2
+    let length = first
+    if first >= 0x80 {
+        let count = first - 0x80
+        if count == 0 || count > 4 || reader.end - at < count { fail UnsupportedKey {} }
+        length = 0
+        for i in 0..count { length = (length << 8) | bytes[at + i].to_u64() }
+        at += count
+    }
+    if reader.end - at < length { fail UnsupportedKey {} }
+    reader.at = at + length
+    Der { at, end: at + length }
+}
+
+/// Reads PKCS#8 DER, the form Bitwarden stores.
+pub fn RsaPrivateKey.from_pkcs8(der: [u8]) -> RsaPrivateKey fails { UnsupportedKey } {
+    let file = Der { at: 0, end: der.len }
+    let info = der_enter(mut file, der, 0x30)?
+    der_enter(mut info, der, 0x02)?
+    let algorithm = der_enter(mut info, der, 0x30)?
+    let oid = der_enter(mut algorithm, der, 0x06)?
+    let rsa_encryption: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]
+    if !std.slice.eq(der[oid.at..oid.end], rsa_encryption) { fail UnsupportedKey {} }
+    let wrapped = der_enter(mut info, der, 0x04)?
+    let numbers = der_enter(mut wrapped, der, 0x30)?
+    der_enter(mut numbers, der, 0x02)?
+    let n = der_enter(mut numbers, der, 0x02)?
+    let e = der_enter(mut numbers, der, 0x02)?
+    let d = der_enter(mut numbers, der, 0x02)?
+    RsaPrivateKey.from_parts(der[n.at..n.end], der[e.at..e.end], der[d.at..d.end])?
+}
+
+priv fn limbs_from_be(bytes: [u8], count: u64) -> Vec<u64> {
+    let out = Vec.filled(count, 0u64)
+    for i in 0..bytes.len {
+        let from_end = bytes.len - 1 - i
+        out[i / 8] = out[i / 8] | (bytes[from_end].to_u64() << ((i % 8) * 8))
+    }
+    out
+}
+
+priv fn limbs_to_be(limbs: [u64], size: u64) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(size)
+    for i in 0..size {
+        let from_end = size - 1 - i
+        out.push(((limbs[from_end / 8] >> ((from_end % 8) * 8)) & 0xff).to_u8())
+    }
+    out
+}
+
+priv struct Montgomery {
+    n: Vec<u64>
+    n_inverse: u64
+    r_squared: Vec<u64>
+}
+
+/// Subtracts `n` from `value` (with `carry` as its top bit) when `value` is at least `n`.
+priv fn reduce_once(mut value: [u64], carry: u64, n: [u64]) {
+    let borrow: u64 = 0
+    for i in 0..n.len {
+        let (partial, first) = std.u64.borrowing_sub(value[i], n[i], borrow != 0)
+        borrow = std.u64.carrying_add(0, 0, first).0
+        let _ = partial
+    }
+    let keep = std.crypto.ct_mask_u64(borrow & (carry ^ 1))
+    borrow = 0
+    for i in 0..n.len {
+        let (difference, next) = std.u64.borrowing_sub(value[i], n[i] & ~keep, borrow != 0)
+        value[i] = difference
+        borrow = std.u64.carrying_add(0, 0, next).0
+    }
+}
+
+priv fn Montgomery.new(n: Vec<u64>) -> Montgomery {
+    let inverse = n[0]
+    for _ in 0..5 { inverse = inverse.wrapping_mul(2u64.wrapping_sub(n[0].wrapping_mul(inverse))) }
+    let r_squared = Vec.filled(n.len(), 0u64)
+    r_squared[0] = 1
+    for _ in 0..128 * n.len() {
+        let carry: u64 = 0
+        for i in 0..n.len() {
+            let top = r_squared[i] >> 63
+            r_squared[i] = (r_squared[i] << 1) | carry
+            carry = top
+        }
+        reduce_once(mut r_squared, carry, n)
+    }
+    Montgomery { n: n.clone(), n_inverse: 0u64.wrapping_sub(inverse), r_squared }
+}
+
+@inline
+priv fn multiply_add(accumulator: u64, a: u64, b: u64, carry: u64) -> (u64, u64) {
+    let product = a.mul_wide(b)
+    let (low1, carry1) = std.u64.carrying_add(product.lo, accumulator, false)
+    let (low2, carry2) = std.u64.carrying_add(low1, carry, false)
+    let (high1, _) = std.u64.carrying_add(product.hi, 0, carry1)
+    let (high2, _) = std.u64.carrying_add(high1, 0, carry2)
+    (low2, high2)
+}
+
+priv fn Montgomery.multiply(m: Montgomery, a: [u64], b: [u64], mut out: [u64], mut scratch: [u64]) {
+    let size = m.n.len()
+    for i in 0..size + 2 { scratch[i] = 0 }
+    for i in 0..size {
+        let carry: u64 = 0
+        for j in 0..size {
+            let (low, high) = multiply_add(scratch[j], a[j], b[i], carry)
+            scratch[j] = low
+            carry = high
+        }
+        let (top, overflow) = std.u64.carrying_add(scratch[size], carry, false)
+        scratch[size] = top
+        scratch[size + 1] = std.u64.carrying_add(0, 0, overflow).0
+        let factor = scratch[0].wrapping_mul(m.n_inverse)
+        let (_, first) = multiply_add(scratch[0], factor, m.n[0], 0)
+        carry = first
+        for j in 1..size {
+            let (low, high) = multiply_add(scratch[j], factor, m.n[j], carry)
+            scratch[j - 1] = low
+            carry = high
+        }
+        let (last, spill) = std.u64.carrying_add(scratch[size], carry, false)
+        scratch[size - 1] = last
+        scratch[size] = std.u64.carrying_add(scratch[size + 1], 0, spill).0
+    }
+    let carry = scratch[size]
+    for i in 0..size { out[i] = scratch[i] }
+    reduce_once(mut out, carry, m.n)
+}
+
+/// `base ^ exponent mod n`. The time depends on the lengths, not on the values.
+priv fn power(base: [u8], exponent: [u8], modulus: [u8]) -> Vec<u8> {
+    let size = modulus.len / 8
+    let m = Montgomery.new(limbs_from_be(modulus, size))
+    let scratch = Vec.filled(size + 2, 0u64)
+    let one = Vec.filled(size, 0u64)
+    one[0] = 1
+    let factor = Vec.filled(size, 0u64)
+    m.multiply(limbs_from_be(base, size), m.r_squared, mut factor, mut scratch)
+    let result = Vec.filled(size, 0u64)
+    m.multiply(one, m.r_squared, mut result, mut scratch)
+    let squared = Vec.filled(size, 0u64)
+    let multiplied = Vec.filled(size, 0u64)
+    for byte in exponent {
+        for bit in 0..8 {
+            m.multiply(result, result, mut squared, mut scratch)
+            m.multiply(squared, factor, mut multiplied, mut scratch)
+            let mask = std.crypto.ct_mask_u64((byte.to_u64() >> (7 - bit)) & 1)
+            for i in 0..size { result[i] = std.crypto.ct_pick_u64(mask, multiplied[i], squared[i]) }
+        }
+    }
+    m.multiply(result, one, mut squared, mut scratch)
+    let out = limbs_to_be(squared, modulus.len)
+    std.mem.volatile_zero_slice(mut result)
+    std.mem.volatile_zero_slice(mut squared)
+    std.mem.volatile_zero_slice(mut multiplied)
+    std.mem.volatile_zero_slice(mut factor)
+    std.mem.volatile_zero_slice(mut scratch)
+    out
+}
+
+priv fn hash_with(hash: OaepHash, data: [u8]) -> Vec<u8> {
+    match hash {
+        .Sha1 => std.crypto.sha1(data).to_vec()
+        .Sha256 => std.crypto.sha256(data).to_vec()
+    }
+}
+
+priv fn mask_with(hash: OaepHash, seed: [u8], mut target: [u8]) {
+    let counter: u32 = 0
+    let at: u64 = 0
+    while at < target.len {
+        let input = seed.to_vec()
+        for shift in [24u32, 16, 8, 0] { input.push(((counter >> shift) & 0xff).to_u8()) }
+        for byte in hash_with(hash, input) {
+            if at < target.len { target[at] = target[at] ^ byte }
+            at += 1
+        }
+        counter += 1
+    }
+}
+
+/// Decrypts RSAES-OAEP with an empty label, using `hash` for both the label and MGF1.
+pub fn RsaPrivateKey.decrypt_oaep(key: RsaPrivateKey, hash: OaepHash, ciphertext: [u8]) -> Vec<u8> fails { Rejected } {
+    let size = key.modulus.len()
+    if ciphertext.len != size || !less_than(ciphertext, key.modulus) { fail Rejected {} }
+    let label = hash_with(hash, "")
+    let width = label.len()
+    let block = power(ciphertext, key.private_exponent, key.modulus)
+    defer std.mem.volatile_zero_slice(mut block)
+    let seed = block[1..1 + width].to_vec()
+    mask_with(hash, block[1 + width..size], mut seed)
+    let data = block[1 + width..size].to_vec()
+    mask_with(hash, seed, mut data)
+    let wrong: u8 = block[0]
+    for i in 0..width { wrong = wrong | (data[i] ^ label[i]) }
+    let found: u64 = 0
+    let start: u64 = 0
+    for i in width..data.len() {
+        let is_one = std.crypto.ct_is_zero_u64(data[i].to_u64() ^ 1)
+        let is_zero = std.crypto.ct_is_zero_u64(data[i].to_u64())
+        let first = is_one & (found ^ 1)
+        start = start | (std.crypto.ct_mask_u64(first) & (i + 1))
+        wrong = wrong | ((found ^ 1) & (is_one ^ 1) & (is_zero ^ 1)).to_u8()
+        found = found | is_one
+    }
+    if wrong != 0 || found == 0 { fail Rejected {} }
+    data[start..data.len()].to_vec()
+}
+
+priv fn less_than(a: [u8], b: [u8]) -> bool requires a.len == b.len {
+    for i in 0..a.len {
+        if a[i] != b[i] { return a[i] < b[i] }
+    }
+    false
+}
+
+/// RSASSA-PKCS1-v1_5 over `message`, checked against the public key before it is returned.
+pub fn RsaPrivateKey.sign_pkcs1(key: RsaPrivateKey, digest: RsaDigest, message: [u8]) -> Vec<u8> fails { UnsupportedKey } {
+    let info = match digest {
+        .Sha256 => SHA256_INFO.to_vec()
+        .Sha512 => SHA512_INFO.to_vec()
+    }
+    let hashed = match digest {
+        .Sha256 => std.crypto.sha256(message).to_vec()
+        .Sha512 => std.crypto.sha512(message).to_vec()
+    }
+    let size = key.modulus.len()
+    let block = Vec.filled(size, 0xffu8)
+    let separator = size - hashed.len() - info.len() - 1
+    block[0] = 0
+    block[1] = 1
+    block[separator] = 0
+    for i in 0..info.len() { block[separator + 1 + i] = info[i] }
+    for i in 0..hashed.len() { block[size - hashed.len() + i] = hashed[i] }
+    let signature = power(block, key.private_exponent, key.modulus)
+    if power(signature, key.public_exponent, key.modulus) != block { fail UnsupportedKey {} }
+    signature
+}

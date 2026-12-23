@@ -1,0 +1,106 @@
+namespace cipher
+
+priv fn hex(text: str) -> Vec<u8> { std.enc.hex_decode_vec(text) ?? [] }
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+priv fn base64(text: str) -> Vec<u8> { std.enc.base64_decode_vec(text, .Standard) ?? [] }
+
+priv fn counting(from: u8, count: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..count { out.push(from.wrapping_add(i.to_u8())) }
+    out
+}
+
+test "xaes-256-gcm matches the C2SP vectors" {
+    let key1: [u8; 32] = [1; 32]
+    let key3: [u8; 32] = [3; 32]
+    let nonce = "ABCDEFGHIJKLMNOPQRSTUVWX"
+    assert xaes_256_gcm_seal(key1, nonce, "", "XAES-256-GCM")? == hex("ce546ef63c9cc60765923609b33a9a1974e96e52daf2fcf7075e2271")
+    assert xaes_256_gcm_seal(key3, nonce, "c2sp.org/XAES-256-GCM", "XAES-256-GCM")? == hex("986ec1832593df5443a179437fd083bf3fdb41abd740a21f71eb769d")
+}
+
+test "hchacha20 matches the draft vector" {
+    let key = counting(0, 32)
+    let nonce = hex("000000090000004a0000000031415927")
+    assert std.enc.hex_str(hchacha20(key, nonce)) == "82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc"
+}
+
+test "xchacha20-poly1305 matches the draft vector" {
+    let key = counting(0x80, 32)
+    let nonce = counting(0x40, 24)
+    let aad = hex("50515253c0c1c2c3c4c5c6c7")
+    let text = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+    let sealed = xchacha20_poly1305_seal(key, nonce, aad, text)?
+    assert sealed[0..16] == hex("bd6d179d3e83d43b9576579493c0e939")
+    assert sealed[text.len()..sealed.len()] == hex("c0875924c1c7987947deafd8780acf49")
+    assert xchacha20_poly1305_open(key, nonce, aad, sealed)? == bytes(text)
+}
+
+test "pbkdf2 matches OpenSSL" {
+    assert std.enc.hex_str(pbkdf2_hmac_sha256("password", "salt", 1)) == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+}
+
+test "cbc-hmac matches OpenSSL at every padding length" {
+    let vectors: Vec<(u64, str, str)> = [
+        (0, "600d07a3b9b2c4e4082153d6d1707aa6", "2fa788d7cef60ee87be21795227ec1598e5943993904a44f726233f4fc99ab9f"),
+        (1, "e29524f4d1fbf69a59eaa7f2a350bee7", "225565141f82186b030829b8c08aa9850829fefaae6f7aba0b775396501d9305"),
+        (15, "01784a7a000107a39361a58d24346d38", "56e44320b34cdbd5bb48b430d8d82ab22614229e0b5c5ee6c775d29309cf8734"),
+        (16, "8f01886432ea03dc8854560b9e30de00a0ea92ed68c7e438e8d8bb8e0b2f623a", "0995c13004497e8effc8b0a2d0b83d34120d2e6a3ce7a11bdf7dadc11bd81d70"),
+        (17, "8f01886432ea03dc8854560b9e30de0067119e94791c2bc02738fac8ac0792c5", "03d9cd1cbed1169a93f4b019c22cd579d260db6c63b1d1a45fc586e607071dca"),
+        (33, "8f01886432ea03dc8854560b9e30de00cd5da46299b12f132ca7e363235e5273110be22f35a8bf8308ef0a87e0d6c4fc", "0713c7f597163789db08b1df69df42ae186d297cdb858c41d61522b541584967"),
+        (64, "8f01886432ea03dc8854560b9e30de00cd5da46299b12f132ca7e363235e5273a40d70f47f17de6324bc3ccd7382970061364680244d9b431f7ec0c7245eddd2d752c04c115cf08ce3991c4541033753", "616eea018a6b2c44970c1f6b4eaa60c05996454425a72e8ea5f7b09b294ef9de"),
+    ]
+    let key = counting(0, 64)
+    let iv = counting(160, 16)
+    for (length, ciphertext, tag) in vectors {
+        let plaintext: Vec<u8> = []
+        for i in 0..length { plaintext.push((i * 7 + 3).to_u8()) }
+        let sealed = cbc_hmac_seal(key, iv, plaintext)
+        assert std.enc.hex_str(sealed.ciphertext) == ciphertext
+        assert std.enc.hex_str(sealed.tag) == tag
+        assert cbc_hmac_open(key, iv, sealed.ciphertext, sealed.tag)? == plaintext
+    }
+}
+
+test "every opener refuses a changed bit" {
+    let key = counting(0, 64)
+    let iv = counting(160, 16)
+    let sealed = cbc_hmac_seal(key, iv, "attack at dawn")
+    sealed.ciphertext[3] = sealed.ciphertext[3] ^ 1
+    assert (try cbc_hmac_open(key, iv, sealed.ciphertext, sealed.tag)).is_err()
+    let nonce = counting(1, 24)
+    let gcm = xaes_256_gcm_seal(key[0..32], nonce, "", "attack at dawn")?
+    gcm[3] = gcm[3] ^ 1
+    assert (try xaes_256_gcm_open(key[0..32], nonce, "", gcm)).is_err()
+    let chacha = xchacha20_poly1305_seal(key[0..32], nonce, "", "attack at dawn")?
+    assert (try xchacha20_poly1305_open(key[0..32], nonce, "other", chacha)).is_err()
+}
+
+priv const RSA_KEY: str = "MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCwRmcuMPbBJNGQMoVGvCIaBxGKIijOK5njw3hdJvebvLgioqZxkXm4im1HSxMEotfxyly8khH5wNlHWihiOamImqC9Hm3yr8suJjbsamMblcxyfSs8E0IgawbdqT99yU5iVupXSIyl1/fxpzb9M93Jkw8RQ0YAxt3OjUDH1xdKK3RaFKPNbPtNxasAfMo+95Dz0/jY1VONcFQVVmI16cXWEQSLFV8Xi1Y/mTtjk1F1EaGB62ScsSFGqEmub2KaoIyOWSfsPvww1yeg8+JCE5ZR3Pt7EZwiZRWGXWu9eW8riksoyE0ha4Y+W4Ko744AXDDZLrbTEUanumShoDzw3fZJAgMBAAECggEAF0F+kN1EXLh1Dmtf4nRlIl5u3bTCgerGL4KlIVMIBUupVmZzg5WwA5z9rFN3A5xRVZS/VeCGjxb2g3+dRtI5L+zIipLWahdvvJutkNS7VRMXCT7Cwrb+uSStn/ZZikiR9w7k9VV8us+Kpl7Ldi3O0657ZSllNaqG7l573rGdoLrxVDjsQnCEBsM7Yqzcz6rSuNJbD6JQfpxju0sCxJDa5dKPjCa8jb2sdJG34iSvQVcA8eVP+zGLa2Y+2x52XG0dz3HuqtyC7xsL22uy/gSjAuI4pc30vLxAQZeSeOP6yaitxTsOU2CryDdh5j9uXRjRMMkIe7Rcsks2nXSrOWVTJQKBgQDcehqCJlUTnqtQf/+4jzyU+Wjmn9NpxsdLamOhpWXBgq4+5FCaXrkpiF4z+Wbn2dPQ0nLuQBqTMim3ltzcfRWET39hvhmlirMx9rGEStxr+f6CACdn3G7V/Rebsi/sfpiiIoeixGdEDrsHCDM4VNe8QrW4zYZz+8h0sS+Bao7dfQKBgQDMrR/6i1mIWiRVolSvE05mQo5tRpB3LBgTo70m8ot6r8tWWvSu6oqPt+nw3WJp23vObGKyUXCZ8JbuQGwZtU7cf1/lYO0RFL4WFkh71XzoG+ua1yYV54bgjOHxOKBLU4kbvJmTyBor2ZhpSB+SF5T/dkoOKJLId45Wgwl52CUFvQKBgDncNX64bpVSi6T5onOd64kxFw2HHiVhTEYHapQuYtDw6aeJpXmNqEw1BHvhVNc9vC/OOuk5m3/Lp1UN23JlxTLO5iARkot2JebT1exg9Q3FMryNK8o++DtiS0LJ9Xe8FXRfWXcm0e7zarPCvCZpZaB7ZVNVZJalmgq9wTjWbR3FAoGAGGW6nh7mOT6lfh+vgH8IpV/holz683mqFQ07itz2i1VRI6YL7J3AjokZtcBt7rhe9agty5uxlGf9VcEQIbBfCiGUyL7ZA2Q5lGBrm3dDQFezqe1jeND0XufsNtjNIq1+dnPwypDbrcZuSH50ZPGyrRDomu9zL7owmVddVczR/PECgYBxGZJPUL7RGG314iIlO7W7IWhJmz20vmGPHf2Po3t9Up9jEAm29E3YoSZwqrtCa2+0Ve0lg7Q+MJdLczwv4/q+vXDDWcd0BBhwGn0QiAp7JBUC8uABFc5SbnZPk89BRQ5FGtpTSZo/iISVT3FtJVID2DQzkTpJC/2P/Iykz7ThVQ=="
+
+test "rsa opens what OpenSSL sealed with OAEP" {
+    let key = RsaPrivateKey.from_pkcs8(base64(RSA_KEY))?
+    assert key.decrypt_oaep(.Sha1, base64("i7YO71mMS63lYiYSSUsuNEUm6XxcHA14MHNQAhPZ/ee7SVFh48S0EFYjxU0tC0fN8YS3qgWp+fwt7ERaC/QTB9iWaH31WZt/tp6mgDs7/XVZMPGxha/hhm/Q311qYtA8y1L6pCMHursjAaoRHDhI5yZU7IaSL/KJCY6bKHkN8mMP7tTU/5YDcBizi8io/YzfAue61mc9PeC+o6uHYQ1TTjle/nT9Ckp0/Q1SnNMScfQ0OHmdzRA+ufJ2kANULOjeASvwo4Fsys//zWWDtbffUaMAEFgkaRb6slfvxIRt5QxiTVG6UOQ1rKj+wyBTj7/wAbtEaLc5KiPdUGUpJ5UR0A=="))? == bytes("a secret key")
+    assert key.decrypt_oaep(.Sha256, base64("YTmjsAZdUBBcvMvyE9kIkW7BKOHBW9YTPlkWRkPTQ3f4EWo1X9YqP9aJUGViVm6N/cllP8eM4oxdQeaBn4mgL+mEYUQGg0yNGqXAYHp/xqT16QK9xGoKTD2AaKuYrnyl5P96w4yKV2bCY3EDiLpeaG+UB4fxQSqqJDhYoqb2E6cb++K7X5ddUuX06d1XMUVPtsCX9I9QUPnJCreMdUneJ/A1WMF+8ma4FPGTLkVSTa0K+uXkzheNCQ1bvswEMYDGp9piWXDJ0lPVWtwPDyN0ZL0+XhoVWxylDfjH2INK/FQzcJf69VOKX/wip5BnziXAM39uLS05arc1hWnVODv3Pw=="))? == bytes("a secret key")
+}
+
+test "rsa refuses a changed OAEP ciphertext" {
+    let key = RsaPrivateKey.from_pkcs8(base64(RSA_KEY))?
+    let sealed = base64("DiG/mf5eQtQ0BsqQ7bFCUq8qZyPW/WSCbU6URT2EZi17LqCCxgD3VbJuGJPIJyoZ4m9rrij7VWi7o7ylgQ7HchGs2zKEKr8O54VJAYMr6xSGCXTVOy5YNAGqK6oId0AdZ0zM0fKI9Q1v/4Jcm9Zo2mq40skrgwXfRdLCrTW066Xsp+GS2eV//rj0FYrPxUl9qkt5a2pEOM2t72gn1woDTGT2AzCfW2EGrHY1UYSJQxyYn8XxC0lNohSD0HOuS/3X7tGimATpVnW0GyugOuXBNTaYFES3cpSvwb0p7cQVJYod7wkp1V2HYXFUIDwgiEnVL7s6rbvOvKM9W8yldXNIsQ==")
+    sealed[100] = sealed[100] ^ 1
+    assert (try key.decrypt_oaep(.Sha1, sealed)).is_err()
+}
+
+test "rsa signatures match OpenSSL" {
+    let key = RsaPrivateKey.from_pkcs8(base64(RSA_KEY))?
+    assert key.sign_pkcs1(.Sha256, "warden rsa test")? == base64("qCKxfkdDzGmcIWsqyF7wNgs5VzXd4YJB64A+UyJCHYGPat+QbuMxzO9zGnJMrPwobAKU30XKMUIHgsUMElvmMj5RKDKWt7/7LGPgiQZBMzYKuEnGowys71jEb9I48zkHzwzEGynkVT5PZXk0pC1z6Um69Pt996Lhk89t+JwLXT8sVwiEg0U5jhqZPkZT7P1C5m4yiiJpsQJhP8MFed8j94i2BxwMpALRYX4cQLiyCiBGc4AX9Ea8LprrFCCuhJpF2Q/S+Wyv/Ht4W6p70k2WDZPLhPKl1juXRYXkJrwyMZBZLo8EjcZrqeOBHQUaUZSngUrUrDTEvapTc+Yg35EbkQ==")
+    assert key.sign_pkcs1(.Sha512, "warden rsa test")? == base64("NTLOZXzlcrzxb5yt1K1/FYuuIPxIoFZeums7DOfI9Ac6KXQXOJynirRKqZqCHzeNrCx3Tdfqw+xDOS/Tba+kzmUzBzYOEsMp6siOyzpbup/dCntKsPSJ7/nCL0sQpPzCDaQSAfNMa+FY+pCa8ZUvrZUjlF5a4ZAy7aBk5CLfw2z33tccbwWnvQEkeQc+fvuhHOavzdyCtdcNtsu6rLhtMu5TBMAr5aHLXY4w/T0mkjY7WW/gYb03y9xPfJu49fixBKnzHzs+LvegMIsHfHT7AKJyQG1xGpjk6ZZ2pkiphh2KIJ3pR86atIiqXgAz88+UjnzDtDOrVr2kghP5QIHXaw==")
+}
+
+test "rsa refuses a truncated key" {
+    let der = base64(RSA_KEY)
+    for length in [0u64, 1, 40, 300, 1000] {
+        assert (try RsaPrivateKey.from_pkcs8(der[0..length])).is_err()
+    }
+}
