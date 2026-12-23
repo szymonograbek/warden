@@ -1,14 +1,14 @@
 namespace ssh
 
-fn key_error(text: str) -> Option<KeyError> { (try PrivateKey.parse(text)).err() }
+priv fn key_error(text: str) -> Option<KeyError> { (try PrivateKey.parse(text)).err() }
 
-fn hex(text: str) -> Vec<u8> fails { std.Malformed } {
+priv fn hex(text: str) -> Vec<u8> fails { std.Malformed } {
     let bytes = std.bytes.Bytes.new()
     let _ = bytes.push_hex_decoded(text)?
     std.bytes.Bytes.into_vec(move bytes)
 }
 
-fn replace_container_byte(text: str, at: u64, value: u8) -> str fails { KeyError } {
+priv fn replace_container_byte(text: str, at: u64, value: u8) -> str fails { KeyError } {
     let block = parse_pem(text)?
     block.contents[at] = value
     render_pem(block.label, block.contents)

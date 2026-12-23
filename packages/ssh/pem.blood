@@ -1,6 +1,6 @@
 namespace ssh
 
-const PEM_COLUMNS: u64 = 70
+priv const PEM_COLUMNS: u64 = 70
 
 priv struct PemBlock {
     label: str

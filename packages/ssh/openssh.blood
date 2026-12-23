@@ -1,7 +1,7 @@
 namespace ssh
 
-const OPENSSH_MAGIC: [u8; 15] = b"openssh-key-v1\x00"
-const OPENSSH_BLOCK: u64 = 8
+priv const OPENSSH_MAGIC: [u8; 15] = b"openssh-key-v1\x00"
+priv const OPENSSH_BLOCK: u64 = 8
 
 pub fn Ed25519Key.to_openssh(k: Ed25519Key, comment: str, check: u32) -> str {
     let private = Writer.new()

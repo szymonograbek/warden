@@ -1,6 +1,6 @@
 namespace ssh
 
-fn framed(kind: u8, fields: [Vec<u8>], tail: [u8]) -> Vec<u8> {
+priv fn framed(kind: u8, fields: [Vec<u8>], tail: [u8]) -> Vec<u8> {
     let message = Writer.new()
     message.byte(kind)
     for field in fields { message.string(field) }
@@ -10,15 +10,15 @@ fn framed(kind: u8, fields: [Vec<u8>], tail: [u8]) -> Vec<u8> {
     Writer.into_vec(move frame)
 }
 
-fn only_request(bytes: [u8]) -> Option<AgentRequest> fails { BadFrameLength } {
+priv fn only_request(bytes: [u8]) -> Option<AgentRequest> fails { BadFrameLength } {
     let requests = AgentRequests.new()
     requests.push(bytes)
     requests.next()?
 }
 
-fn sign_frame(flags: u8) -> Vec<u8> { framed(13, [b"key", b"data"], [0, 0, 0, flags]) }
+priv fn sign_frame(flags: u8) -> Vec<u8> { framed(13, [b"key", b"data"], [0, 0, 0, flags]) }
 
-fn sign_request(digest: Option<RsaDigest>) -> AgentRequest {
+priv fn sign_request(digest: Option<RsaDigest>) -> AgentRequest {
     .Sign(SignRequest { key_blob: b"key", data: b"data", rsa_digest: digest })
 }
 

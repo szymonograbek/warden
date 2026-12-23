@@ -2,16 +2,16 @@ namespace ssh
 
 pub const MAX_AGENT_FRAME: u64 = 256 * 1024
 
-const AGENT_FAILURE: u8 = 5
-const AGENT_SUCCESS: u8 = 6
-const AGENT_REQUEST_IDENTITIES: u8 = 11
-const AGENT_IDENTITIES_ANSWER: u8 = 12
-const AGENT_SIGN_REQUEST: u8 = 13
-const AGENT_SIGN_RESPONSE: u8 = 14
-const AGENT_EXTENSION: u8 = 27
+priv const AGENT_FAILURE: u8 = 5
+priv const AGENT_SUCCESS: u8 = 6
+priv const AGENT_REQUEST_IDENTITIES: u8 = 11
+priv const AGENT_IDENTITIES_ANSWER: u8 = 12
+priv const AGENT_SIGN_REQUEST: u8 = 13
+priv const AGENT_SIGN_RESPONSE: u8 = 14
+priv const AGENT_EXTENSION: u8 = 27
 
-const FLAG_RSA_SHA2_256: u32 = 2
-const FLAG_RSA_SHA2_512: u32 = 4
+priv const FLAG_RSA_SHA2_256: u32 = 2
+priv const FLAG_RSA_SHA2_512: u32 = 4
 
 @derive(Eq)
 pub enum AgentRequest {

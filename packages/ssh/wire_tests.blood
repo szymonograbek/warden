@@ -17,7 +17,7 @@ test "strings, integers and big numbers read back as written" (seed: u64) {
     }
 }
 
-fn without_leading_zeros(bytes: [u8]) -> Vec<u8> {
+priv fn without_leading_zeros(bytes: [u8]) -> Vec<u8> {
     for i in 0..bytes.len() {
         if bytes[i] != 0 { return bytes[i..].to_vec() }
     }
@@ -31,7 +31,7 @@ test "big numbers use the encodings from RFC 4251" {
     assert mpint_bytes([0x09, 0xa3, 0x78]) == [0, 0, 0, 3, 0x09, 0xa3, 0x78]
 }
 
-fn mpint_bytes(magnitude: [u8]) -> Vec<u8> {
+priv fn mpint_bytes(magnitude: [u8]) -> Vec<u8> {
     let writer = Writer.new()
     writer.mpint(magnitude)
     Writer.into_vec(move writer)
@@ -44,7 +44,7 @@ test "negative and padded big numbers are refused" {
     assert !reads_mpint([0, 0, 0, 2, 0, 0x7f])
 }
 
-fn reads_mpint(bytes: [u8]) -> bool {
+priv fn reads_mpint(bytes: [u8]) -> bool {
     let reader = Reader.new(bytes)
     (try reader.mpint()).is_ok()
 }
@@ -57,7 +57,7 @@ test "a length beyond the input is refused" {
     assert !reads_string([0xff, 0xff, 0xff, 0xff, 7])
 }
 
-fn reads_string(bytes: [u8]) -> bool {
+priv fn reads_string(bytes: [u8]) -> bool {
     let reader = Reader.new(bytes)
     (try reader.string()).is_ok()
 }

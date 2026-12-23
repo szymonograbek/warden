@@ -1,6 +1,6 @@
 namespace ssh
 
-fn login_data(user: str, method: str, key: str, has_signature: u8) -> Vec<u8> {
+priv fn login_data(user: str, method: str, key: str, has_signature: u8) -> Vec<u8> {
     let data = Writer.new()
     data.string("session")
     data.byte(50)
@@ -14,7 +14,7 @@ fn login_data(user: str, method: str, key: str, has_signature: u8) -> Vec<u8> {
     Writer.into_vec(move data)
 }
 
-fn file_data(signature_namespace: str) -> Vec<u8> {
+priv fn file_data(signature_namespace: str) -> Vec<u8> {
     let data = Writer.new()
     data.raw(b"SSHSIG")
     data.string(signature_namespace)
@@ -24,7 +24,7 @@ fn file_data(signature_namespace: str) -> Vec<u8> {
     Writer.into_vec(move data)
 }
 
-fn purpose_of(move data: Vec<u8>) -> SignPurpose {
+priv fn purpose_of(move data: Vec<u8>) -> SignPurpose {
     SignRequest { key_blob: b"key", data, rsa_digest: .None }.purpose()
 }
 

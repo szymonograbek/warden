@@ -1,9 +1,9 @@
 namespace ssh
 
-const DER_INTEGER: u8 = 0x02
-const DER_OCTET_STRING: u8 = 0x04
-const DER_SEQUENCE: u8 = 0x30
-const ED25519_ALGORITHM: [u8; 5] = [0x06, 0x03, 0x2b, 0x65, 0x70]
+priv const DER_INTEGER: u8 = 0x02
+priv const DER_OCTET_STRING: u8 = 0x04
+priv const DER_SEQUENCE: u8 = 0x30
+priv const ED25519_ALGORITHM: [u8; 5] = [0x06, 0x03, 0x2b, 0x65, 0x70]
 
 priv fn parse_pkcs8(bytes: [u8]) -> PrivateKey fails { KeyError } {
     try { read_pkcs8(bytes)? } catch {

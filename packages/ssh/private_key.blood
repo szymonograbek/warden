@@ -1,7 +1,7 @@
 namespace ssh
 
-const ED25519: str = "ssh-ed25519"
-const RSA: str = "ssh-rsa"
+priv const ED25519: str = "ssh-ed25519"
+priv const RSA: str = "ssh-rsa"
 
 pub struct PrivateKey {
     pub secret: SecretKey
