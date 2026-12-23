@@ -4,6 +4,8 @@ import XCTest
 final class PhoneTests: WardenCase {
     let made = "Apple iPhone login"
 
+    override class func setUp() { Face.enrol(false) }
+
     func test01SignIn() {
         app.launch()
         if element("Unlock").waitForExistence(timeout: 3) { return }
