@@ -21,7 +21,7 @@ priv fn signed_in_session() -> Session needs { std.sys.Random } fails { std.os.E
     let rules = PasswordRules { kdf: .Pbkdf2 { iterations: 600000 }, salt: "me@example.com" }
     let signed_in = SignedIn { tokens: Tokens { access: "old", refresh: "first", lives_seconds: 7200 }, wrapped_user_key: "2.a|b|c" }
     let account = SavedAccount.new("https://vault.example.com", "me@example.com", "device", rules, signed_in, user_key, "{}")?
-    Session { account, device: Device { platform: .Mac, name: "Mac", id: "device" }, user_key, access_token: .Some("old") }
+    Session { account, unsaved: false, device: Device { platform: .Mac, name: "Mac", id: "device" }, user_key, access_token: .Some("old") }
 }
 
 test "an expired sign-in is renewed and the change is sent again" {
@@ -29,6 +29,7 @@ test "an expired sign-in is renewed and the change is sent again" {
         let live = signed_in_session()?
         assert live.perform(move_to_trash("1"))?.status == 200
         assert live.account.refresh_token(live.user_key)? == "next"
+        assert live.unsaved
     }
 }
 
@@ -90,5 +91,15 @@ test "a saved item is taken into the vault from the server's answer" {
         assert open.accept(stored_answer(open.update_item(created)?))?.name == "Market"
         assert open.items == [created]
         assert (try open.accept(Response { status: 200, body: "{}" })) is .Err(.Unreadable)
+    }
+}
+
+test "the kept key unlocks its own account and no other" {
+    provide { std.sys.Random.Live } {
+        let live = signed_in_session()?
+        let kept = live.user_key.to_encoded()
+        assert Session.unlock_with_key(live.account, live.device, kept)?.user_key.to_encoded() == kept
+        let other = signed_in_session()?
+        assert (try Session.unlock_with_key(other.account, other.device, kept)) is .Err(.Unusable)
     }
 }

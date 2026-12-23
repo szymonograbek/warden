@@ -13,6 +13,8 @@ pub service Server {
 /// A signed-in device with its keys in memory.
 pub struct Session {
     pub account: SavedAccount
+    /// Whether `account` has changed since it was last written to disk. The caller writes it and clears this.
+    pub unsaved: bool
     pub device: Device
     pub user_key: bitwarden.SymmetricKey
     priv access_token: Option<str>
@@ -37,12 +39,19 @@ pub fn sign_in(address: str, email: str, password: str, device: Device, second_s
     let access_token = signed_in.tokens.access.clone()
     let sync = read_sync(Server.send(sync_request(), device.platform, .Some(access_token.clone()))?)?
     let account = SavedAccount.new(address, email, device.id, rules, signed_in, user_key, sync)?
-    .Done(Session { account, device: device.clone(), user_key, access_token: .Some(access_token) })
+    .Done(Session { account, unsaved: true, device: device.clone(), user_key, access_token: .Some(access_token) })
 }
 
 /// Unlocks without a connection.
 pub fn Session.unlock(account: SavedAccount, device: Device, password: str) -> Session fails { UnlockError } {
-    Session { account: account.clone(), device: device.clone(), user_key: account.unlock(password)?, access_token: .None }
+    Session { account: account.clone(), unsaved: false, device: device.clone(), user_key: account.unlock(password)?, access_token: .None }
+}
+
+/// Unlocks with `SymmetricKey.to_encoded` of the user key, kept where only the system can open it.
+pub fn Session.unlock_with_key(account: SavedAccount, device: Device, encoded_key: [u8]) -> Session fails { UnlockError } {
+    let user_key = try { bitwarden.SymmetricKey.from_encoded(encoded_key)? } catch { _ => fail .Unusable }
+    let _ = account.refresh_token(user_key)?
+    Session { account: account.clone(), unsaved: false, device: device.clone(), user_key, access_token: .None }
 }
 
 priv fn renew_access(mut session: Session) -> str needs { Server, std.sys.Random } fails { Offline, Refusal, UnlockError, std.os.Errno } {
@@ -51,6 +60,7 @@ priv fn renew_access(mut session: Session) -> str needs { Server, std.sys.Random
     let tokens = read_refresh(reply)?
     session.account.set_refresh_token(session.user_key, tokens.refresh)?
     session.access_token = .Some(tokens.access.clone())
+    session.unsaved = true
     tokens.access
 }
 
@@ -73,6 +83,7 @@ pub fn Session.perform(mut session: Session, request: Request) -> Response needs
 
 pub fn Session.sync(mut session: Session) needs { Server, std.sys.Random } fails { Offline, Refusal, UnlockError, std.os.Errno } {
     session.account.sync = read_sync(session.perform(sync_request())?)?
+    session.unsaved = true
 }
 
 pub fn Session.open_vault(session: Session) -> OpenVault fails { Refusal } {

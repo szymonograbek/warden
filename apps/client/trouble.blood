@@ -1,0 +1,31 @@
+namespace client
+
+@derive(Eq)
+priv enum Trouble {
+    Offline
+    SignedOut
+    OutOfDate
+    Said(str)
+}
+
+priv fn trouble_from(refusal: session.Refusal) -> Trouble {
+    match refusal {
+        .SignedOut => .SignedOut
+        .OutOfDate => .OutOfDate
+        .Refused { message } => .Said(message.clone())
+        .Unreadable => .Said("The server gave an answer Warden doesn't understand. Check the server's address.")
+    }
+}
+
+priv fn explain(trouble: Trouble) -> str {
+    match trouble {
+        .Offline => "The server can't be reached. Check your connection and try again."
+        .SignedOut => "The server has ended this sign-in. Lock Warden, choose another account and sign in again."
+        .OutOfDate => "This item was changed on another device. Warden has loaded the newer version, so check it and save again."
+        .Said(message) => message.clone()
+    }
+}
+
+priv const NO_RANDOM: str = "The system gave no random numbers, so nothing was encrypted or saved."
+
+priv const UNWRITABLE: str = "Warden couldn't write to its folder on this device."

@@ -1,0 +1,13 @@
+Package {
+    name: "client"
+    version: "0.1.0"
+    caps: [.Fs, .Random]
+    deps: [
+        Dep { name: "screens", allow_ffi: true }
+        Dep { name: "session", caps: [.Random] }
+        Dep { name: "bitwarden", caps: [.Random] }
+        Dep { name: "vault" }
+        Dep { name: "otp" }
+        Dep { name: "generator", caps: [.Random] }
+    ]
+}

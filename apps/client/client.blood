@@ -1,0 +1,297 @@
+namespace client
+
+/// One person's vault on this device. It carries out what the screens ask for and answers with what they show.
+pub struct Client {
+    priv device: session.Device
+    priv account_file: str
+    priv saved: Option<session.SavedAccount>
+    priv open: Option<Open>
+    priv second_step: session.SecondStep
+}
+
+priv struct Open {
+    live: session.Session
+    vault: session.OpenVault
+}
+
+/// Replies in order. When `sync_next` is set, perform `.Sync` afterwards to read what else changed.
+pub struct Answer {
+    pub replies: Vec<screens.HostMsg>
+    pub sync_next: bool
+}
+
+priv fn answer(move reply: screens.HostMsg) -> Answer { Answer { replies: [move reply], sync_next: false } }
+
+priv fn nothing() -> Answer { Answer { replies: [], sync_next: false } }
+
+priv fn random_id() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let hex = ""
+    for b in std.sys.Random.bytes(16)? {
+        for digit in [b / 16, b % 16] { hex.push("0123456789abcdef"[digit.to_u64()..digit.to_u64() + 1]) }
+    }
+    "${hex[0..8]}-${hex[8..12]}-4${hex[13..16]}-a${hex[17..20]}-${hex[20..32]}"
+}
+
+/// Opens the account kept in `folder`, which is made when missing.
+pub fn Client.start(folder: str, platform: session.Platform, device_name: str) -> Client needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.Fs.make_dir_all(folder)?
+    let account_file = std.path.join(folder, "account.json")
+    let saved = (try read_account(account_file)).ok()
+    let id = if saved is .Some(account) { account.device_id.clone() } else { random_id()? }
+    let device = session.Device { platform, name: device_name.clone(), id }
+    Client { device, account_file, saved, open: .None, second_step: .Authenticator }
+}
+
+/// A missing or damaged file means the person signs in again.
+priv fn read_account(file: str) -> session.SavedAccount needs { std.sys.Fs } fails { NotFound } {
+    try { session.SavedAccount.from_text(std.sys.Fs.read_text(file)?)? } catch { _ => fail NotFound {} }
+}
+
+priv fn account_of(saved: session.SavedAccount) -> screens.Account {
+    screens.Account { server: saved.server.clone(), email: saved.email.clone() }
+}
+
+pub fn Client.greeting(client: Client) -> screens.HostMsg {
+    match client.saved {
+        .Some(saved) => .NeedsUnlock(account_of(saved))
+        .None => .NeedsSignIn
+    }
+}
+
+/// `now` is in Unix seconds. Effects that belong to the window, such as copying, are answered with nothing.
+pub fn Client.perform(mut client: Client, effect: screens.Effect, now: i64) -> Answer needs { session.Server, KeyStore, std.sys.Fs, std.sys.Random } {
+    match effect {
+        .SignIn { account, password, two_factor_code } => client.sign_in(account, password, two_factor_code, now)
+        .Unlock { password } => client.unlock(password)
+        .UnlockWithBiometrics => client.unlock_with_biometrics()
+        .Lock => {
+            client.lock()
+            nothing()
+        }
+        .Sync => client.sync(now)
+        .Save(item) => client.save(item)
+        .SetFavorite { item_id, favorite } => client.set_favorite(item_id, favorite)
+        .Archive(id) => client.move_item(id, session.archive(id))
+        .Unarchive(id) => client.move_item(id, session.unarchive(id))
+        .Trash(id) => client.move_item(id, session.move_to_trash(id))
+        .Restore(id) => client.move_item(id, session.restore_from_trash(id))
+        .DeleteForever(id) => client.move_item(id, session.delete_forever(id))
+        .Generate(recipe) => generate(recipe)
+        .CheckProof(proof) => client.check_proof(proof)
+        .Approve { proof, .. } => client.check_proof(proof)
+        .Deny(_) | .Revoke(_) | .Copy { .. } | .Paste(_) | .OpenSite(_) | .Focus(_) => nothing()
+    }
+}
+
+/// Wipes the keys and forgets the readable vault.
+pub fn Client.lock(mut client: Client) {
+    let .Some(open) = std.mem.replace(mut client.open, .None) else { return }
+    let Open { live, vault } = move open
+    session.OpenVault.lock(move vault)
+    session.Session.lock(move live)
+}
+
+priv fn contents(account: session.SavedAccount, vault: session.OpenVault, synced_at: Option<i64>) -> screens.Contents {
+    screens.Contents { account: account_of(account), items: vault.items.clone(), folders: vault.folders.clone(), synced_at }
+}
+
+priv fn Client.write_account(client: Client, account: session.SavedAccount) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(client.account_file, std.bytes.of_str(account.to_text()))?
+}
+
+priv fn Client.sign_in(mut client: Client, account: screens.Account, password: str, code: Option<str>, now: i64) -> Answer needs { session.Server, KeyStore, std.sys.Fs, std.sys.Random } {
+    let second_step: Option<session.SecondStepCode> = match code {
+        .Some(typed) => .Some(session.SecondStepCode { step: client.second_step.clone(), code: typed.clone(), remember: true })
+        .None => .None
+    }
+    let outcome = try { session.sign_in(account.server, account.email, password, client.device, second_step)? } catch {
+        session.Offline { .. } => return answer(.Refused(explain(.Offline)))
+        session.Refusal.SignedOut => return answer(.Refused("The server refused this sign-in."))
+        session.Refusal.OutOfDate | session.Refusal.Unreadable => return answer(.Refused(explain(trouble_from(.Unreadable))))
+        session.Refusal.Refused { message } => return answer(.Refused(message))
+        session.UnlockError.WrongPassword | session.UnlockError.Unusable => return answer(.Refused("This account uses a kind of encryption Warden can't open."))
+        std.os.Errno { .. } => return answer(.Refused(NO_RANDOM.clone()))
+    }
+    match move outcome {
+        .NeedsSecondStep(steps) => {
+            let .Some(step) = usable_step(steps) else {
+                return answer(.Refused("Warden can use an authenticator app, an email code or a YubiKey as the second step. This account asks for something else."))
+            }
+            client.second_step = step
+            answer(.NeedsTwoFactor)
+        }
+        .Done(live) => {
+            if (try client.write_account(live.account)) is .Err(_) { return answer(.Refused(UNWRITABLE.clone())) }
+            live.unsaved = false
+            client.saved = .Some(live.account.clone())
+            client.opened(move live, .Some(now), false)
+        }
+    }
+}
+
+priv fn usable_step(steps: [session.SecondStep]) -> Option<session.SecondStep> {
+    for step in steps { if step is .Authenticator { return .Some(step.clone()) } }
+    for step in steps { if !(step is .Other { .. }) { return .Some(step.clone()) } }
+    .None
+}
+
+priv fn Client.opened(mut client: Client, move live: session.Session, synced_at: Option<i64>, sync_next: bool) -> Answer needs { KeyStore } {
+    let vault = try { live.open_vault()? } catch { refusal => return answer(.Refused(explain(trouble_from(refusal)))) }
+    let key = live.user_key.to_encoded()
+    // Without Touch ID or Face ID the master password is asked for again, which is all a failure here means.
+    let _ = try KeyStore.keep(key)
+    std.mem.volatile_zero_slice(mut key)
+    let shown = contents(live.account, vault, synced_at)
+    client.lock()
+    client.open = .Some(Open { live, vault })
+    Answer { replies: [.Opened(shown)], sync_next }
+}
+
+priv fn Client.unlock(mut client: Client, password: str) -> Answer needs { KeyStore } {
+    let .Some(saved) = client.saved.clone() else { return answer(.NeedsSignIn) }
+    let live = try { session.Session.unlock(saved, client.device, password)? } catch {
+        session.UnlockError.WrongPassword => return answer(.Refused("That master password isn't right."))
+        session.UnlockError.Unusable => return answer(.Refused("The vault kept on this device is damaged. Choose another account and sign in again."))
+    }
+    client.opened(move live, .None, true)
+}
+
+priv fn Client.unlock_with_biometrics(mut client: Client) -> Answer needs { KeyStore } {
+    let .Some(saved) = client.saved.clone() else { return answer(.NeedsSignIn) }
+    let encoded = try { KeyStore.release("unlock your vault")? } catch {
+        KeyStoreError.Unavailable => return answer(.Refused("Enter your master password this time. After that, Warden can unlock without it."))
+        KeyStoreError.Refused => return answer(.Refused("Not recognized. Try again or enter your master password."))
+    }
+    let live = try { session.Session.unlock_with_key(saved, client.device, encoded)? } catch {
+        session.UnlockError.WrongPassword | session.UnlockError.Unusable => {
+            KeyStore.forget()
+            return answer(.Refused("Enter your master password this time. After that, Warden can unlock without it."))
+        }
+    }
+    std.mem.volatile_zero_slice(mut encoded)
+    client.opened(move live, .None, true)
+}
+
+/// Lends the open vault to `work`, then writes the account to disk when `work` changed it.
+priv fn Client.with_open<T>(mut client: Client, work: (mut Open) -> Result<T, Trouble>) -> T needs { std.sys.Fs } fails { Trouble } {
+    let .Some(open) = std.mem.replace(mut client.open, .None) else { fail .Said("Warden is locked.") }
+    let outcome = work(mut open)
+    let changed = std.mem.replace(mut open.live.unsaved, false)
+    if changed { client.saved = .Some(open.live.account.clone()) }
+    client.open = .Some(move open)
+    if changed && client.saved is .Some(account) {
+        try { client.write_account(account)? } catch { std.sys.IoError { .. } => fail .Said(UNWRITABLE.clone()) }
+    }
+    match move outcome {
+        .Ok(value) => value
+        .Err(trouble) => fail move trouble
+    }
+}
+
+priv fn Open.ask(mut open: Open, request: session.Request) -> session.Response needs { session.Server, std.sys.Random } fails { Trouble } {
+    try { open.live.perform(request)? } catch {
+        session.Offline { .. } => fail .Offline
+        session.UnlockError.WrongPassword | session.UnlockError.Unusable => fail .SignedOut
+        std.os.Errno { .. } => fail .Said(NO_RANDOM.clone())
+        refusal => fail trouble_from(refusal)
+    }
+}
+
+priv fn Open.sync(mut open: Open, now: i64) -> screens.Contents needs { session.Server, std.sys.Random } fails { Trouble } {
+    let response = open.ask(session.sync_request())?
+    open.live.account.sync = try { session.read_sync(response)? } catch { refusal => fail trouble_from(refusal) }
+    open.live.unsaved = true
+    let vault = try { open.live.open_vault()? } catch { refusal => fail trouble_from(refusal) }
+    session.OpenVault.lock(std.mem.replace(mut open.vault, move vault))
+    contents(open.live.account, open.vault, .Some(now))
+}
+
+priv fn Client.sync(mut client: Client, now: i64) -> Answer needs { session.Server, std.sys.Fs, std.sys.Random } {
+    let outcome = try client.with_open({ mut open => try open.sync(now) })
+    match move outcome {
+        .Ok(shown) => answer(.Synced(shown.clone()))
+        .Err(.Offline) => answer(.SyncFailed(.Offline))
+        .Err(trouble) => answer(.SyncFailed(.Failed(explain(trouble))))
+    }
+}
+
+priv fn Open.save(mut open: Open, item: vault.Item) -> vault.Item needs { session.Server, std.sys.Random } fails { Trouble } {
+    let request = try { if item.id.is_empty() { open.vault.create_item(item)? } else { open.vault.update_item(item)? } } catch {
+        NotFound {} => fail .OutOfDate
+        std.os.Errno { .. } => fail .Said(NO_RANDOM.clone())
+        _ => fail .Said("This item belongs to an organization whose key Warden can't open.")
+    }
+    let response = open.ask(request)?
+    try { open.vault.accept(response)? } catch { refusal => fail trouble_from(refusal) }
+}
+
+priv fn Client.save(mut client: Client, item: vault.Item) -> Answer needs { session.Server, std.sys.Fs, std.sys.Random } {
+    match (try client.with_open({ mut open => try open.save(item) })) {
+        .Ok(stored) => Answer { replies: [.Saved(stored)], sync_next: true }
+        .Err(trouble) => Answer { replies: [.SaveFailed(explain(trouble))], sync_next: trouble is .OutOfDate }
+    }
+}
+
+priv fn Client.stored_item(client: Client, id: str) -> Option<vault.Item> {
+    let .Some(open) = client.open else { return .None }
+    for item in open.vault.items { if item.id == id { return .Some(item.clone()) } }
+    .None
+}
+
+/// The screens show a change at once, so a failed one puts the stored item back.
+priv fn undo(move stored: Option<vault.Item>, trouble: Trouble) -> Answer {
+    match move stored {
+        .Some(item) => Answer { replies: [.ChangeFailed { reason: explain(trouble), item }], sync_next: true }
+        .None => Answer { replies: [], sync_next: true }
+    }
+}
+
+priv fn Client.set_favorite(mut client: Client, id: str, favorite: bool) -> Answer needs { session.Server, std.sys.Fs, std.sys.Random } {
+    let .Some(stored) = client.stored_item(id) else { return Answer { replies: [], sync_next: true } }
+    let changed = stored.clone()
+    changed.favorite = favorite
+    match (try client.with_open({ mut open => try open.save(changed) })) {
+        .Ok(_) => nothing()
+        .Err(trouble) => undo(.Some(stored), trouble)
+    }
+}
+
+priv fn Client.move_item(mut client: Client, id: str, request: session.Request) -> Answer needs { session.Server, std.sys.Fs, std.sys.Random } {
+    let stored = client.stored_item(id)
+    match (try client.with_open({ mut open => try open.ask(request) })) {
+        .Ok(_) => Answer { replies: [], sync_next: true }
+        .Err(trouble) => undo(move stored, trouble)
+    }
+}
+
+priv fn generate(recipe: screens.Recipe) -> Answer needs { std.sys.Random } {
+    let made = try {
+        match recipe {
+            .Characters { length, uppercase, digits, symbols } => generator.characters(generator.Characters { length, uppercase, digits, symbols })?
+            .Words { count, capitals, digit } => generator.words(generator.Words { count, capitals, digit })?
+        }
+    } catch { std.os.Errno { .. } => return nothing() }
+    answer(.Generated(made))
+}
+
+priv fn Client.check_proof(client: Client, proof: screens.Proof) -> Answer needs { KeyStore } {
+    match proof {
+        .Biometrics => {
+            let key = try { KeyStore.release("show a protected item")? } catch {
+                KeyStoreError.Unavailable | KeyStoreError.Refused => return answer(.ProofRefused("Not recognized. Try again or enter your master password."))
+            }
+            std.mem.volatile_zero_slice(mut key)
+            answer(.ProofAccepted)
+        }
+        .Password(typed) => {
+            let .Some(saved) = client.saved else { return answer(.NeedsSignIn) }
+            match (try saved.unlock(typed)) {
+                .Ok(key) => {
+                    bitwarden.SymmetricKey.wipe(move key)
+                    answer(.ProofAccepted)
+                }
+                .Err(_) => answer(.ProofRefused("That master password isn't right."))
+            }
+        }
+    }
+}

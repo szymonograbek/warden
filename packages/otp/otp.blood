@@ -42,6 +42,13 @@ pub fn Generator.code_at(generator: Generator, unix_seconds: u64) -> Code {
     }
 }
 
+pub fn Generator.period(generator: Generator) -> PeriodSeconds {
+    match generator.format {
+        .Decimal { period, .. } => period
+        .Steam => STEAM_PERIOD
+    }
+}
+
 pub fn hotp(secret: [u8], counter: u64, algorithm: Algorithm, digits: Digits) -> str {
     let modulus: u64 = 1
     for _ in 0..digits.to_u64() { modulus *= 10 }

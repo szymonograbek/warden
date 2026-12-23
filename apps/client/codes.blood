@@ -1,0 +1,13 @@
+namespace client
+
+/// The one-time code of each login that has one, at `now` in Unix seconds.
+pub fn codes(items: [vault.Item], now: i64) -> Vec<screens.OneTimeCode> {
+    let shown: Vec<screens.OneTimeCode> = []
+    for item in items {
+        if item.content is .Login(login) && !login.totp.is_empty() && (try otp.parse(login.totp)) is .Ok(source) {
+            let code = source.code_at(now.to_u64())
+            shown.push(screens.OneTimeCode { item_id: item.id.clone(), digits: code.text.clone(), seconds_left: code.seconds_left.to_u32(), period: source.period() })
+        }
+    }
+    shown
+}

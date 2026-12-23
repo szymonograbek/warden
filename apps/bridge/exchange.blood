@@ -60,7 +60,7 @@ priv fn second_steps_reply(steps: [session.SecondStep]) -> str {
     std.json.Writer.finish(move writer)
 }
 
-priv fn send_to_vault(mut state: State, request: session.Request, purpose: Purpose) -> str needs { std.sys.Random } fails { Problem } {
+priv fn send_to_vault(mut state: State, request: session.Request, purpose: Purpose) -> str fails { Problem } {
     let server = saved(state)?.server.clone()
     if state.access_token.is_none() { return renew_access(mut state, request, purpose)? }
     send(mut state, server, request, true, .Vault { request: request.clone(), purpose, is_renewed: false })

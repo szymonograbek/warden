@@ -1,0 +1,128 @@
+namespace client
+
+priv const PASSWORD: str = "correct horse battery staple 42"
+priv const ACCOUNT_EMAIL: str = "warden-test@example.com"
+priv const WRAPPED_USER_KEY: str = "2.v3mwSkwvwQ2CbEHxeztvcg==|4H9fjkQ2HpMPRu8hgCBqGHc77qTlry50zqTCR9FqG5Je6wGo2D8cnHqOV9q4KG4uc+qOEOPeeqaY8hSxR0cVAL5H9LwUhLRGfc7SiLHS1lk=|wNsus1NcZ9LTNKdccHgEyDwH6YNe8ZiMapzWbHrPe94="
+
+/// A server that holds one account and answers a change to item 7 by storing it.
+priv layer OneAccount: session.Server {
+    fn send(request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response { reply_to(request) }
+}
+
+priv layer Unreachable: session.Server {
+    fn send(request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline } { fail session.Offline { detail: "no route" } }
+}
+
+priv layer FixedKey(key: Vec<u8>): KeyStore {
+    fn keep(key: [u8]) {}
+    fn release(reason: str) -> Vec<u8> { key.clone() }
+    fn forget() {}
+}
+
+priv fn ok(body: str) -> session.Response { session.Response { status: 200, body: body.clone() } }
+
+priv fn reply_to(request: session.Request) -> session.Response {
+    if request.path.contains("prelogin") { return ok("{\"kdf\":0,\"kdfIterations\":600000}") }
+    if request.path.contains("connect/token") {
+        if request.body is .Form(form) && form.contains("grant_type=password") && !form.contains("twoFactorToken") {
+            return session.Response { status: 400, body: "{\"TwoFactorProviders\":[\"0\"],\"TwoFactorProviders2\":{\"0\":null}}" }
+        }
+        return ok("{\"access_token\":\"a\",\"refresh_token\":\"r\",\"expires_in\":7200,\"Key\":\"$WRAPPED_USER_KEY\"}")
+    }
+    if request.path.contains("/sync") { return ok("{\"profile\":{},\"folders\":[],\"ciphers\":[]}") }
+    if request.body is .Json(body) {
+        let dates = "\"creationDate\":\"2026-12-23T10:00:00Z\",\"revisionDate\":\"2026-12-23T10:00:00Z\""
+        return ok("{\"id\":\"7\",$dates,${body[1..body.len()]}")
+    }
+    session.Response { status: 404, body: "{\"message\":\"Cipher doesn't exist\"}" }
+}
+
+priv fn account() -> screens.Account { screens.Account { server: "https://vault.example.com", email: ACCOUNT_EMAIL.clone() } }
+
+priv fn note(name: str) -> vault.Item {
+    vault.Item {
+        id: "", folder_id: .None, organization_id: .None, name: name.clone(), notes: "", favorite: false, reprompt: false
+        content: .Note, fields: [], password_history: [], created_at: "", revised_at: "", archived_at: .None, deleted_at: .None
+    }
+}
+
+priv fn signed_in() -> Client needs { session.Server, KeyStore, std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let client = Client.start("/warden", .Mac, "Mac")?
+    let _ = client.perform(.SignIn { account: account(), password: PASSWORD, two_factor_code: .None }, 100)
+    let _ = client.perform(.SignIn { account: account(), password: PASSWORD, two_factor_code: .Some("123456") }, 100)
+    client
+}
+
+test "a new device asks for a sign-in, then for the second step, then opens" {
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore } {
+        let client = Client.start("/warden", .Mac, "Mac")?
+        assert client.greeting() is .NeedsSignIn
+        let first = client.perform(.SignIn { account: account(), password: PASSWORD, two_factor_code: .None }, 100)
+        assert first.replies[0] is .NeedsTwoFactor
+        let second = client.perform(.SignIn { account: account(), password: PASSWORD, two_factor_code: .Some("123456") }, 100)
+        assert second.replies[0] is .Opened(shown) && shown.synced_at == Option<i64>.Some(100)
+    }
+}
+
+test "a signed-in device unlocks again without a connection and says it is offline" {
+    provide { std.sys.Random.Live, std.sys.MemFs, NoKeyStore } {
+        provide { OneAccount } { let _ = signed_in()? }
+        provide { Unreachable } {
+            let client = Client.start("/warden", .Mac, "Mac")?
+            assert client.greeting() is .NeedsUnlock(a) && a == account()
+            assert client.perform(.Unlock { password: "wrong" }, 200).replies[0] is .Refused(_)
+            let opened = client.perform(.Unlock { password: PASSWORD }, 200)
+            assert opened.replies[0] is .Opened(_) && opened.sync_next
+            assert client.perform(.Sync, 200).replies[0] is .SyncFailed(.Offline)
+            assert client.perform(.Save(note("Kept")), 200).replies[0] is .SaveFailed(_)
+        }
+    }
+}
+
+test "a saved item comes back with the server's ID, and a failed change puts the item back" {
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore } {
+        let client = signed_in()?
+        let saved = client.perform(.Save(note("Shop")), 100)
+        assert saved.replies[0] is .Saved(item) && item.id == "7" && item.name == "Shop"
+        assert saved.sync_next
+        assert client.perform(.Archive("7"), 100).replies[0] is .ChangeFailed { item, .. } && item.name == "Shop"
+        assert client.perform(.SetFavorite { item_id: "7", favorite: true }, 100).replies.is_empty()
+    }
+}
+
+test "a locked vault gives nothing away" {
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore } {
+        let client = signed_in()?
+        let _ = client.perform(.Lock, 100)
+        assert client.perform(.Save(note("Shop")), 100).replies[0] is .SaveFailed(_)
+        assert client.perform(.Sync, 100).replies[0] is .SyncFailed(.Failed(_))
+        assert client.perform(.UnlockWithBiometrics, 100).replies[0] is .Refused(_)
+    }
+}
+
+test "the key behind Touch ID unlocks the vault and proves the person is there" {
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount } {
+        let key = provide { NoKeyStore } { signed_in()?.kept_key() }
+        provide { FixedKey(key) } {
+            let client = Client.start("/warden", .Mac, "Mac")?
+            assert client.perform(.UnlockWithBiometrics, 100).replies[0] is .Opened(_)
+            assert client.perform(.CheckProof(.Biometrics), 100).replies[0] is .ProofAccepted
+            assert client.perform(.CheckProof(.Password("wrong")), 100).replies[0] is .ProofRefused(_)
+            assert client.perform(.CheckProof(.Password(PASSWORD)), 100).replies[0] is .ProofAccepted
+        }
+        provide { FixedKey([1, 2, 3]) } {
+            let client = Client.start("/warden", .Mac, "Mac")?
+            assert client.perform(.UnlockWithBiometrics, 100).replies[0] is .Refused(_)
+        }
+    }
+}
+
+priv fn Client.kept_key(client: Client) -> Vec<u8> {
+    if client.open is .Some(open) { open.live.user_key.to_encoded() } else { [] }
+}
+
+test "each login with a one-time password shows its current code" {
+    let login = vault.Login { username: "me", password: "", password_revised_at: .None, totp: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", sites: [], autofill_on_page_load: .None, http_authentication: .None, passkeys: [] }
+    let item = vault.Item { id: "7", content: .Login(login), ..note("Shop") }
+    assert codes([item, note("No code")], 59) == [screens.OneTimeCode { item_id: "7", digits: "287082", seconds_left: 1, period: 30 }]
+}

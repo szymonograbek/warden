@@ -1,0 +1,23 @@
+namespace client
+
+@derive(Eq, Show)
+pub enum KeyStoreError {
+    /// The device has no Touch ID or Face ID, or it holds no key.
+    Unavailable
+    /// The person cancelled, or was not recognized.
+    Refused
+}
+
+/// Keeps the vault's key where only the system can open it, after Touch ID or Face ID.
+pub shareable service KeyStore {
+    fn keep(key: [u8]) fails { KeyStoreError };
+    fn release(reason: str) -> Vec<u8> fails { KeyStoreError };
+    fn forget();
+}
+
+/// For devices without Touch ID or Face ID. The master password is always asked for.
+pub layer NoKeyStore: KeyStore {
+    fn keep(key: [u8]) fails { KeyStoreError } { fail .Unavailable }
+    fn release(reason: str) -> Vec<u8> fails { KeyStoreError } { fail .Unavailable }
+    fn forget() {}
+}
