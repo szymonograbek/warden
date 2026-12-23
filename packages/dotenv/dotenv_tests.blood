@@ -1,0 +1,126 @@
+namespace dotenv
+
+priv fn value_of(text: str) -> Option<str> fails { ParseError } { parse(text)?.get("A") }
+
+priv fn problem_of(text: str) -> Option<ParseError> { (try parse(text)).err() }
+
+priv fn any_value(mut tape: std.Tape) -> str {
+    if tape.bool() { return tape.utf8(30) }
+    let pieces = ["'", "\"", "\\", "$", "`", "#", " #", "\n", "\r", "\t", " ", "=", "n", "é", "\u{feff}", "A=1"]
+    let value = ""
+    for _ in 0..tape.pick(12) { value.push(pieces[tape.pick(pieces.len())]) }
+    value
+}
+
+priv fn any_file(mut tape: std.Tape) -> str {
+    let pieces = ["A=1\n", "B = two words # note\r\n", "\n", "# note\n", "export C='x\ny'#z\n", "A=\"q\\n\" \n", "D=#no\n", "D= #yes\n", "  \t\n"]
+    let text = if tape.bool() { "\u{feff}" } else { "" }
+    for _ in 0..tape.pick(8) { text.push(pieces[tape.pick(pieces.len())]) }
+    if tape.bool() { text.push("E=é") }
+    text
+}
+
+test "values follow the common .env rules" {
+    assert value_of("A=plain")? == .Some("plain")
+    assert value_of("export A = spaced out  \n")? == .Some("spaced out")
+    assert value_of("A=")? == .Some("")
+    assert value_of("A=x # note")? == .Some("x")
+    assert value_of("A=x#y")? == .Some("x#y")
+    assert value_of("A= # note")? == .Some("")
+    assert value_of("A='x # y' # note")? == .Some("x # y")
+    assert value_of("A=\"x\\n\\t\\\"\\\\\\q\"")? == .Some("x\n\t\"\\\\q")
+    assert value_of("A='x\\n'")? == .Some("x\\n")
+    assert value_of("A=\"one\ntwo\"\nB=1")? == .Some("one\ntwo")
+    assert value_of("A=one\r\nB=1")? == .Some("one")
+    assert value_of("\u{feff}A=1")? == .Some("1")
+    assert value_of("A=1\nA=2")? == .Some("2")
+    assert value_of("B=1")? == .None
+    assert parse("export=1")?.get("export") == .Some("1")
+}
+
+test "nothing is expanded or run" {
+    assert value_of(r"A=$HOME")? == .Some(r"$HOME")
+    assert value_of(r#"A="$(id) ${B} `id`""#)? == .Some(r"$(id) ${B} `id`")
+}
+
+test "a broken line is reported by number" {
+    assert problem_of("A=1\n\nB") == .Some(ParseError { line: 3, problem: .MissingEquals })
+    assert problem_of("A='x\ny'\nB C=1") == .Some(ParseError { line: 3, problem: .InvalidKey })
+    assert problem_of("=1") == .Some(ParseError { line: 1, problem: .InvalidKey })
+    assert problem_of("A='x") == .Some(ParseError { line: 1, problem: .UnclosedQuote })
+    assert problem_of("A=\"x\\\"") == .Some(ParseError { line: 1, problem: .UnclosedQuote })
+    assert problem_of("A='x'y") == .Some(ParseError { line: 1, problem: .TextAfterQuote })
+}
+
+test "an edit leaves the rest of the file as it was" {
+    let file = parse("# settings\n\nexport A = 'old' # keep\nB=2\n")?
+    file.set("A", "new value")?
+    file.set("C", "3")?
+    assert file.to_text() == "# settings\n\nexport A = 'new value' # keep\nB=2\nC=3\n"
+    file.remove("B")
+    file.remove("missing")
+    assert file.to_text() == "# settings\n\nexport A = 'new value' # keep\nC=3\n"
+}
+
+test "a new key starts its own line with the file's line ending" {
+    let file = parse("A=1\r\nB=2")?
+    file.set("C", "3")?
+    assert file.to_text() == "A=1\r\nB=2\r\nC=3\r\n"
+}
+
+test "a repeated key is updated where it counts and removed everywhere" {
+    let file = parse("A=1\nA=2\n")?
+    file.set("A", "3")?
+    assert file.to_text() == "A=1\nA=3\n"
+    file.remove("A")
+    assert file.to_text() == ""
+}
+
+test "a key that would break the file is refused" {
+    let file = Document.new()
+    assert (try file.set("A B", "1")).is_err()
+    assert (try file.set("", "1")).is_err()
+    assert (try file.set("A\nB", "1")).is_err()
+    assert file.to_text() == ""
+}
+
+test "a rendered value parses back to itself" (seed: u64) {
+    let tape = std.tape.fresh_biased(seed)
+    for _ in 0..500 {
+        let value = any_value(mut tape)
+        assert value_of("A=${render_value(value)} # note\nB=1")? == .Some(value)
+    }
+}
+
+test "values are rendered with the lightest quoting" {
+    assert render_value("https://example.com:80/a") == "https://example.com:80/a"
+    assert render_value(r"pa$$word #1") == r"'pa$$word #1'"
+    assert render_value(r"it's $5") == r#""it's \$5""#
+}
+
+test "a parsed file is written back unchanged" (seed: u64) {
+    let tape = std.tape.fresh_biased(seed)
+    for _ in 0..300 {
+        let text = any_file(mut tape)
+        assert parse(text)?.to_text() == text
+    }
+    assert parse("\u{feff}")?.to_text() == "\u{feff}"
+}
+
+test "an edited file parses to what was set" (seed: u64) {
+    let tape = std.tape.fresh_biased(seed)
+    for _ in 0..200 {
+        let original = parse(any_file(mut tape))?
+        let file = original.clone()
+        let value = any_value(mut tape)
+        let key = ["A", "B", "C", "D", "NEW"][tape.pick(5)]
+        file.set(key, value)?
+        let reread = parse(file.to_text())?
+        assert reread.get(key) == .Some(value)
+        for other in ["A", "B", "C", "D", "E"] {
+            if other != key { assert reread.get(other) == original.get(other) }
+        }
+        file.remove(key)
+        assert parse(file.to_text())?.get(key) == .None
+    }
+}
