@@ -1,0 +1,71 @@
+namespace otp
+
+priv const RFC_SHA1_SECRET: str = "12345678901234567890"
+priv const RFC_SHA256_SECRET: str = "12345678901234567890123456789012"
+priv const RFC_SHA512_SECRET: str = "1234567890123456789012345678901234567890123456789012345678901234"
+priv const BITWARDEN_TEST_TIME: u64 = 1672531200
+
+test "hotp gives the RFC 4226 appendix D codes" {
+    let expected = ["755224", "287082", "359152", "969429", "338314", "254676", "287922", "162583", "399871", "520489"]
+    for counter in 0..10 {
+        assert hotp(RFC_SHA1_SECRET, counter, .Sha1, 6) == expected[counter]
+    }
+}
+
+test "totp gives the RFC 6238 appendix B codes" {
+    let times: [u64; 6] = [59, 1111111109, 1111111111, 1234567890, 2000000000, 20000000000]
+    let sha1 = ["94287082", "07081804", "14050471", "89005924", "69279037", "65353130"]
+    let sha256 = ["46119246", "68084774", "67062674", "91819424", "90698825", "77737706"]
+    let sha512 = ["90693936", "25091201", "99943326", "93441116", "38618901", "47863826"]
+    for i in 0..6 {
+        assert totp(RFC_SHA1_SECRET, times[i], .Sha1, 8, 30).text == sha1[i]
+        assert totp(RFC_SHA256_SECRET, times[i], .Sha256, 8, 30).text == sha256[i]
+        assert totp(RFC_SHA512_SECRET, times[i], .Sha512, 8, 30).text == sha512[i]
+    }
+}
+
+test "hotp keeps the digits RFC 4226 truncates and pads past them" {
+    assert hotp(RFC_SHA1_SECRET, 0, .Sha1, 1) == "4"
+    assert hotp(RFC_SHA1_SECRET, 0, .Sha1, 10) == "1284755224"
+    assert hotp(RFC_SHA1_SECRET, 1, .Sha1, 10) == "1094287082"
+    assert hotp(RFC_SHA1_SECRET, 2, .Sha1, 10) == "0137359152"
+}
+
+test "a code says how long it stays valid" {
+    assert totp(RFC_SHA1_SECRET, 0, .Sha1, 6, 30).seconds_left == 30
+    assert totp(RFC_SHA1_SECRET, 29, .Sha1, 6, 30).seconds_left == 1
+    assert totp(RFC_SHA1_SECRET, 30, .Sha1, 6, 30).seconds_left == 30
+    assert totp(RFC_SHA1_SECRET, 59, .Sha1, 6, 60).seconds_left == 1
+    assert steam(RFC_SHA1_SECRET, 31).seconds_left == 29
+}
+
+test "a code changes exactly when its seconds run out" (seed: u64) {
+    let now = seed * 7_919 + 1_700_000_000
+    let generator = parse("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&digits=10&period=45")?
+    let code = generator.code_at(now)
+    assert generator.code_at(now + code.seconds_left - 1).text == code.text
+    let next = generator.code_at(now + code.seconds_left)
+    assert next.text != code.text
+    assert next.seconds_left == 45
+}
+
+// Expected codes come from the tests of Bitwarden's own generator:
+// https://github.com/bitwarden/sdk-internal/blob/main/crates/bitwarden-vault/src/totp.rs
+test "stored secrets give the codes Bitwarden gives" {
+    let cases: [(str, str); 11] = [
+        ("WQIQ25BRKZYCJVYP", "194506"),
+        ("wqiq25brkzycjvyp", "194506"),
+        ("wqiq 25br-kzyc jvyp", "194506"),
+        ("PIUDISEQYA", "829846"),
+        ("PIUDISEQYA======", "829846"),
+        ("ddfdf", "932653"),
+        ("HJSGFJHDFDJDJKSDFD", "000034"),
+        ("otpauth://totp/test-account?secret=WQIQ25BRKZYCJVYP", "194506"),
+        ("steam://HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ", "7W6CJ"),
+        ("StEam://HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ", "7W6CJ"),
+        ("  steam://hxdm vjec jjws rb3h wizr 4ifu gftm xboz\n", "7W6CJ"),
+    ]
+    for (stored, expected) in cases {
+        assert parse(stored)?.code_at(BITWARDEN_TEST_TIME) == Code { text: expected.clone(), seconds_left: 30 }
+    }
+}
