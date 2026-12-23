@@ -87,12 +87,12 @@ Requests show up as a number in the menu bar, as a notification if you allow it,
 
 ## Test
 
-`blood test apps/apple` covers the shared logic. The tests in `ui_tests` need a throwaway Vaultwarden at `https://localhost:35391` with the account in `ui_tests/Warden.swift`, and a simulator that trusts its certificate:
+`blood test apps/apple` covers the shared logic. The tests in `ui_tests` need a throwaway Vaultwarden with the account in `ui_tests/Warden.swift`, and a simulator that trusts its certificate:
 
 ```sh
 ./build.sh simulator
 xcrun simctl keychain booted add-root-cert ca.pem
-xcodebuild test-without-building -project Warden.xcodeproj -scheme WardenPhone \
+TEST_RUNNER_WARDEN_SERVER=https://localhost:PORT xcodebuild test-without-building -project Warden.xcodeproj -scheme WardenPhone \
     -derivedDataPath ../../build/apple/xcode -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
     -only-testing:WardenPhoneTests/PhoneTests
 ```
@@ -105,6 +105,8 @@ xcodebuild test-without-building -project Warden.xcodeproj -scheme WardenPhone \
 python3 ui_tests/site/serve.py cert.pem key.pem
 ```
 
-Run them on iOS 26.5. The iOS 27.0 simulator can't start the system service that holds suggestions, and Safari on iOS 18.6 doesn't suggest codes.
+It prints its port. Pass it on as `TEST_RUNNER_WARDEN_SITE=https://site.localhost:PORT`.
+
+Run them on iOS 26.5. The iOS 27.0 simulator can't start the system service that holds suggestions ([others see calls to it hang](https://github.com/JunWeiUp/PasswordVault/pull/44)). Safari on iOS 18.6 doesn't suggest codes, and other password managers [report trouble with codes on iOS 18](https://developer.apple.com/forums/thread/771948) too.
 
 A debug build of the Mac app reads these variables, and a release build ignores them: `WARDEN_FOLDER` (where the account is kept), `WARDEN_CA_FILE` (a certificate to trust), `WARDEN_SHARE_SCREEN` (lets screenshots show the window) and `WARDEN_DRIVE` (a file of input to play, see `native/drive_mac.m`).

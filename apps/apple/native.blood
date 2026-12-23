@@ -1,4 +1,3 @@
-/// The calls only the operating system answers. Each has a few lines of Objective-C in `native/`.
 namespace apple
 
 pub shareable extern service NativeSys {

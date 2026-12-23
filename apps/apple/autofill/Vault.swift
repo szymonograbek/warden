@@ -90,7 +90,6 @@ final class Vault {
         return answer
     }
 
-    /// Makes the requests a command asks for until it is done, then stores what changed.
     func finish(_ answer: Fields) async throws {
         var answer = answer
         while let send = answer["send"] as? Fields {

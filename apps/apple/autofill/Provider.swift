@@ -78,7 +78,7 @@ final class Provider: ASCredentialProviderViewController {
     }
 
     override func prepareInterface(forPasskeyRegistration registrationRequest: any ASCredentialRequest) {
-        guard let passkey = registrationRequest as? ASPasskeyCredentialRequest else { return extensionContext.cancelRequest(withError: ASExtensionError(.failed)) }
-        show(.newPasskey(passkey))
+        guard let passkey = registrationRequest as? ASPasskeyCredentialRequest, let identity = passkey.credentialIdentity as? ASPasskeyCredentialIdentity else { return extensionContext.cancelRequest(withError: ASExtensionError(.failed)) }
+        show(.newPasskey(passkey, identity))
     }
 }

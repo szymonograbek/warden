@@ -1,7 +1,7 @@
 import XCTest
 
 struct Account {
-    static let server = "https://localhost:35391"
+    static let server = ProcessInfo.processInfo.environment["WARDEN_SERVER"] ?? ""
     static let email = "warden-test@example.com"
     static let password = "correct horse battery staple 42"
 }

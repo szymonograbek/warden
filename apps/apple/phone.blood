@@ -1,4 +1,3 @@
-/// Warden for iPhone. UIKit owns the loop: it calls in with each touch, key and frame.
 namespace apple.phone
 
 pub shareable extern service NativePhone {
@@ -171,7 +170,6 @@ priv fn Phone.frame(mut phone: Phone, handle: u64) needs { ui.WindowHost, Native
     let _ = NativePhone.show_names(handle, nodes.view_of(), [], window.a11y.curr.bytes.view_of(), window.focused().bits, 0)
 }
 
-/// Trades with the vault's thread and the system until nothing is left to do, and returns the field to focus.
 priv fn Phone.carry_out(mut phone: Phone) -> Option<screens.FocusTarget> needs { apple.NativeSys } {
     let focus: Option<screens.FocusTarget> = .None
     let end = std.hot.box_take<apple.ScreenEnd>(phone.end)
@@ -202,7 +200,7 @@ priv fn Phone.requests(phone: Phone) -> u32 {
     let focused = window.focused()
     let .Some(node) = window.a11y.node(focused) else { return frame }
     if !(node.role is .TextField) { return frame }
-    let keyboard: u32 = match screens.typing_at(focused) {
+    let keyboard: u32 = match phone.hand.app.model.typing_at(focused) {
         .Text => 1
         .Address => 2
         .Email => 3

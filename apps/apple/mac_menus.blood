@@ -1,4 +1,3 @@
-/// The menu bar, the menu bar item, and what the system tells the app.
 namespace apple.mac
 
 @derive(Copy, Eq)

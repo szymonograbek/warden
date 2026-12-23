@@ -3,8 +3,7 @@ import XCTest
 /// Runs in order after PhoneTests, with ui_tests/site served at `site`.
 final class AutoFillTests: WardenCase {
     let login = "Apple site login"
-    let site = "https://site.localhost:35392"
-    /// The system's passkey sheet, which also shows Warden's part of it.
+    let site = ProcessInfo.processInfo.environment["WARDEN_SITE"] ?? ""
     let passkeys = XCUIApplication(bundleIdentifier: "com.apple.AuthenticationServicesUI")
     let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
 
@@ -60,7 +59,7 @@ final class AutoFillTests: WardenCase {
 
     func test3FillPassword() {
         visit()
-        safari.textFields["Site username"].tap()
+        choose("Site username")
         suggestion("apple@example.com")
         shot("33-suggestion")
         fillSuggested()
@@ -68,7 +67,7 @@ final class AutoFillTests: WardenCase {
         says("apple@example.com / Apple-secret-1", after: "Show what was filled")
         shot("35-filled")
         visit(again: true)
-        safari.textFields["Site username"].tap()
+        choose("Site username")
         suggestion("apple@example.com")
         fillSuggested()
         showFace()
@@ -77,7 +76,7 @@ final class AutoFillTests: WardenCase {
 
     func test4FillCode() {
         visit()
-        safari.textFields["Site code"].tap()
+        choose("Site code")
         sleep(3)
         shot("36-code-suggestion")
         fillSuggested()
@@ -89,7 +88,7 @@ final class AutoFillTests: WardenCase {
 
     func test5ChooseFromList() {
         visit()
-        safari.textFields["Site username"].tap()
+        choose("Site username")
         suggestion("apple@example.com")
         if safari.buttons["Close"].exists { safari.buttons["Close"].tap() }
         safari.buttons.matching(NSPredicate(format: "label IN {'Passwords', 'Password Auto-fill'}")).firstMatch.tap()
@@ -156,6 +155,15 @@ final class AutoFillTests: WardenCase {
             _ = answer.waitForExistence(timeout: 2)
         }
         XCTAssertTrue(answer.exists, "the page does not say \(text)")
+    }
+
+    /// Suggestions are part of the keyboard, and Safari's first page in a new simulator can take the focus without showing one.
+    private func choose(_ field: String) {
+        for _ in 0..<3 where !safari.keyboards.firstMatch.exists {
+            safari.textFields[field].tap()
+            _ = safari.keyboards.firstMatch.waitForExistence(timeout: 5)
+        }
+        XCTAssertTrue(safari.keyboards.firstMatch.exists, "no keyboard for \(field)")
     }
 
     /// Warden's AutoFill ends with Safari, and stays unlocked for a while when Safari goes on.

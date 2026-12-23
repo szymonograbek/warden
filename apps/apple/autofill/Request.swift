@@ -1,6 +1,5 @@
 import AuthenticationServices
 
-/// One thing the system asked Warden for, and how to answer it.
 @MainActor
 final class Request: ObservableObject {
     enum Want {
@@ -8,7 +7,7 @@ final class Request: ObservableObject {
         case code(String)
         case passkey(Signing, id: Data)
         case choice(sites: [String], codes: Bool, Signing?)
-        case newPasskey(ASPasskeyCredentialRequest)
+        case newPasskey(ASPasskeyCredentialRequest, ASPasskeyCredentialIdentity)
     }
 
     struct Signing {
@@ -41,7 +40,6 @@ final class Request: ObservableObject {
     let biometrics: String?
     private let vault = Vault.shared
     private weak var context: ASCredentialProviderExtensionContext?
-    /// Whether the person proved who they are since the system asked.
     private var isProven = false
 
     init(_ want: Want, _ context: ASCredentialProviderExtensionContext) {
@@ -58,7 +56,7 @@ final class Request: ObservableObject {
         }
     }
 
-    var newPasskeySite: String? { if case .newPasskey(let request) = want { identity(of: request).relyingPartyIdentifier } else { nil } }
+    var newPasskeySite: String? { if case .newPasskey(_, let identity) = want { identity.relyingPartyIdentifier } else { nil } }
 
     func cancel(_ code: ASExtensionError.Code = .userCanceled) { context?.cancelRequest(withError: ASExtensionError(code)) }
 
@@ -105,8 +103,8 @@ final class Request: ObservableObject {
     func choose(_ entry: Entry) async { await work { try await self.use(entry) } }
 
     func savePasskey(in entry: Entry?) async {
-        guard case .newPasskey(let request) = want else { return }
-        await work { try await self.asking(entry?.name ?? "") { try await self.make(request, in: entry, password: $0) } }
+        guard case .newPasskey(let request, let identity) = want else { return }
+        await work { try await self.asking(entry?.name ?? "") { try await self.make(request, identity, in: entry, password: $0) } }
     }
 
     private func work(_ body: @escaping () async throws -> Void) async {
@@ -126,7 +124,7 @@ final class Request: ObservableObject {
             guard let known else { throw Trouble(code: "no_item", message: "That passkey is no longer in the vault.") }
             try await use(known)
         case .choice(let sites, let codes, let signing): stage = .choosing(try entries(sites, codes: codes) + (signing.map(passkeys) ?? []))
-        case .newPasskey(let request): stage = .saving(try logins("logins", ["address": "https://\(identity(of: request).relyingPartyIdentifier)"], codes: false))
+        case .newPasskey(_, let identity): stage = .saving(try logins("logins", ["address": "https://\(identity.relyingPartyIdentifier)"], codes: false))
         }
     }
 
@@ -149,7 +147,6 @@ final class Request: ObservableObject {
         return fitting + rest.map { Entry(id: $0.id, name: $0.name, username: $0.username, isForSite: false) }
     }
 
-    /// Runs `body`, and once more with the master password when the item asks for it.
     private func asking(_ name: String, _ body: @escaping (String?) async throws -> Void) async throws {
         do { try await body(nil) } catch let trouble as Trouble where trouble.code == "asks_password" { stage = .confirming(name) { try await body($0) } }
     }
@@ -196,11 +193,8 @@ final class Request: ObservableObject {
         noteMemory()
     }
 
-    private func identity(of request: ASPasskeyCredentialRequest) -> ASPasskeyCredentialIdentity { request.credentialIdentity as! ASPasskeyCredentialIdentity }
-
-    private func make(_ request: ASPasskeyCredentialRequest, in entry: Entry?, password: String?) async throws {
+    private func make(_ request: ASPasskeyCredentialRequest, _ identity: ASPasskeyCredentialIdentity, in entry: Entry?, password: String?) async throws {
         guard request.supportedAlgorithms.isEmpty || request.supportedAlgorithms.contains(.ES256) else { return cancel(.failed) }
-        let identity = identity(of: request)
         var fields: Fields = [
             "rp_id": identity.relyingPartyIdentifier, "client_data_hash": request.clientDataHash.base64url, "user_handle": identity.userHandle.base64url,
             "username": identity.userName, "display_name": identity.userName, "user_verified": isProven,

@@ -28,7 +28,6 @@ pub fn ScreenEnd.answers(end: ScreenEnd) -> Vec<Done> {
     }
 }
 
-/// Ends the vault's thread once it has done what it was asked.
 pub fn ScreenEnd.close(move end: ScreenEnd) {
     let ScreenEnd { jobs, done } = move end
     std.sync.Sink.close(jobs)

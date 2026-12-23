@@ -93,7 +93,6 @@ static void take_over_app(void) {
     [app_menu insertItem:NSMenuItem.separatorItem atIndex:1];
 }
 
-/// The menu with this title, made just before the Window menu when there is none.
 static NSMenu *menu_named(NSString *title) {
     if (title.length == 0) return status_item.menu;
     NSArray<NSMenuItem *> *tops = NSApp.mainMenu.itemArray;

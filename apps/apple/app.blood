@@ -4,7 +4,6 @@ namespace apple
 
 pub const SYNC_EVERY_SECONDS: i64 = 5 * 60
 
-/// The person has left the computer, or has left the iPhone app.
 pub const LOCK_WHEN_IDLE_SECONDS: i64 = 15 * 60
 pub const LOCK_WHEN_AWAY_SECONDS: i64 = 5 * 60
 
@@ -19,7 +18,6 @@ pub struct App {
     priv greeted: bool = false
 }
 
-/// Something only the vault's thread can do.
 pub struct Job {
     pub lock_count: u64
     pub effect: screens.Effect
@@ -50,7 +48,6 @@ pub fn App.start(environment: screens.Environment, now: i64) -> App {
 
 pub fn App.is_open(app: App) -> bool { app.model.stage is .Open(_) }
 
-/// Nothing the person did is still on its way to the server.
 pub fn App.is_settled(app: App) -> bool { app.unanswered == 0 }
 
 pub fn App.send(mut app: App, move msg: screens.Msg) -> Vec<Act> {
@@ -113,7 +110,6 @@ pub fn App.hear(mut app: App, move done: Done) -> Vec<Act> {
     acts
 }
 
-/// What agents ask for and nobody has answered. A locked vault shows none.
 pub fn App.waiting_requests(app: App) -> Vec<screens.AgentRequest> {
     if app.model.stage is .Open(session) { session.agents.requests.clone() } else { [] }
 }
@@ -142,7 +138,6 @@ pub fn App.tick(mut app: App, now: i64, idle_seconds: i64) -> Vec<Act> {
     acts
 }
 
-/// Locks whatever is on the screen, an unsaved edit included.
 pub fn App.lock(mut app: App) -> Vec<Act> {
     let account = if app.model.stage is .Open(session) { session.account.clone() } else { return [] }
     let acts = [app.act_for(.Lock)]

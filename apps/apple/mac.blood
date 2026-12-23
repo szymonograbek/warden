@@ -1,4 +1,3 @@
-/// Warden for Mac: one window for the vault, one small panel for Quick Access.
 namespace apple.mac
 
 pub shareable extern service NativeMac {
@@ -139,11 +138,11 @@ priv fn show(mut desk: Desk, end: apple.ScreenEnd) needs { std.sys.Clock, ui.Win
             desk.act(desk.app.hear(move done))
             changed = true
         }
-        loop {
-            let code = NativeMac.next_command()
-            if code == 0 { break }
+        let code = NativeMac.next_command()
+        while code != 0 {
             if command_for(code) is .Some(command) { desk.obey(command) }
             changed = true
+            code = NativeMac.next_command()
         }
         if desk.app.model.quick is .Some(_) { desk.follow_quick(mut runner) } else { desk.quick_had_key = false }
         for act in std.mem.take(mut desk.acts) { desk.carry_out(act, end, mut runner) }
