@@ -36,12 +36,11 @@ To use another team, change `DEVELOPMENT_TEAM` in `signing/team.yml`.
 
 ## Install on your Mac
 
-Without an Apple account, build and copy the app. It asks for the master password each time.
-
 ```sh
-app=$(./build.sh mac --release | tail -1)
-ditto "$app" /Applications/Warden.app
+./install.sh mac
 ```
+
+It builds the app, replaces the one in `/Applications` and opens it. Your vault and settings stay. Without an Apple account macOS takes each build for a new app, so Warden asks for the master password once after an update.
 
 For Touch ID, sign it with your team. Do this once:
 
@@ -49,16 +48,21 @@ For Touch ID, sign it with your team. Do this once:
 2. Run `WARDEN_SIGNING=team ./build.sh mac --release`. If it stops at signing, that is expected the first time.
 3. Open `Warden.xcodeproj`, choose the scheme WardenMac and the destination My Mac, and press Run. Xcode registers this Mac and makes the profile.
 
-After that, `WARDEN_SIGNING=team ./build.sh mac --release` works by itself.
+After that, `WARDEN_SIGNING=team ./install.sh mac` works by itself. An app signed by a free team stops opening after 7 days, also on a Mac.
 
 ## Install on your iPhone
 
 1. On the iPhone, turn on Developer Mode in Settings, under Privacy & Security. Connect it with a cable.
-2. Run `WARDEN_SIGNING=team ./build.sh iphone --release`. The first time it may stop at signing.
-3. Open `Warden.xcodeproj`, choose the scheme WardenPhone and your iPhone, and press Run.
-4. On the iPhone, open Settings, then General, then VPN & Device Management, and trust your developer certificate.
+2. In Xcode, open Settings, then Apple Accounts, and sign in.
+3. Unlock the iPhone and run this in Terminal:
 
-An app signed by a free team stops opening after 7 days. Press Run again to renew it.
+   ```sh
+   ./install.sh iphone
+   ```
+
+4. The first time, open Settings on the iPhone, then General, then VPN & Device Management, and trust your developer certificate.
+
+An app signed by a free team stops opening after 7 days. Run the command again to renew it. With several iPhones, add the name of one.
 
 ## Turn on AutoFill
 

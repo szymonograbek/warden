@@ -33,6 +33,6 @@ fi
 
 cd "$here"
 xcodegen generate --quiet
-xcodebuild -quiet -project Warden.xcodeproj -scheme "$scheme" -configuration $config -destination "$destination" \
+xcodebuild -quiet -project Warden.xcodeproj -scheme "$scheme" -configuration $config -destination "${WARDEN_DESTINATION:-$destination}" \
     -derivedDataPath "$out/xcode" ${WARDEN_XCODE_FLAGS:-} ${action:-build}
 echo "$out/xcode/Build/Products/$config${suffix:-}/Warden.app"
