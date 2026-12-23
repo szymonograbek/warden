@@ -104,14 +104,13 @@ export class Vault {
     return this.#connectionProblem;
   }
 
-  /** Signs in with the account of the Warden app on this computer. Answers whether that opened the vault. */
   async connectToApp(): Promise<boolean> {
     if (this.#connecting) return false;
     const connecting = new AbortController();
     this.#connecting = connecting;
     this.#connectionProblem = undefined;
     try {
-      await this.#takeAccount(await accountFromApp(connecting.signal));
+      await this.#takeAccount(await accountFromApp(connecting.signal), connecting.signal);
       return true;
     } catch (problem) {
       if (!connecting.signal.aborted) this.#connectionProblem = problem instanceof Error ? problem.message : 'Something went wrong.';
@@ -126,14 +125,20 @@ export class Vault {
     this.#connecting?.abort();
   }
 
-  /** The app's account comes without items. Until they are read from the server, the saved account stays as it was. */
-  async #takeAccount({ account, key }: { account: string; key: string }): Promise<void> {
+  /** The app's account comes without items, so it counts only once they are read from the server. */
+  async #takeAccount({ account, key }: { account: string; key: string }, cancelled: AbortSignal): Promise<void> {
+    const { account: before } = await chrome.storage.local.get<{ account?: string }>('account');
+    const own = await this.run({ do: 'status' });
     try {
       await this.run({ do: 'load', account });
+      const offered = await this.run({ do: 'status' });
+      if (own.signed_in && (own.server !== offered.server || own.email?.toLowerCase() !== offered.email?.toLowerCase())) throw new Error(`The Warden app is signed in as ${offered.email}. Sign out here first to use that account.`);
       await this.run({ do: 'unlock_with_key', key });
       await this.run({ do: 'sync' });
+      cancelled.throwIfAborted();
     } catch (problem) {
       await this.run({ do: 'lock' });
+      await (before ? chrome.storage.local.set({ account: before }) : chrome.storage.local.remove('account'));
       this.#bridge = await openBridge();
       await this.#loadSaved();
       throw problem;
@@ -156,6 +161,7 @@ export class Vault {
   }
 
   async #opened(): Promise<void> {
+    this.#connectionProblem = undefined;
     await chrome.storage.session.set({ key: (await this.run({ do: 'key' })).key });
     await chrome.storage.local.set({ asksForPassword: false });
     await this.#keepLink();

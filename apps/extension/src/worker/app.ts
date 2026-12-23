@@ -3,11 +3,11 @@ import { optional, record, text } from '../shared/parse.ts';
 const HOST = 'com.ograbek.warden';
 const parseReply = record({ key: optional(text), account: optional(text), problem: optional(text) });
 
-type Question = { ask: 'hello' | 'key' | 'connect'; link: string };
+type Question = { ask: 'hello' } | { ask: 'key'; link: string } | { ask: 'connect' };
 
 const answerTo = async (question: Question) => parseReply(await chrome.runtime.sendNativeMessage(HOST, question));
 
-export const isAppInstalled = (): Promise<boolean> => answerTo({ ask: 'hello', link: '' }).then(() => true, () => false);
+export const isAppInstalled = (): Promise<boolean> => answerTo({ ask: 'hello' }).then(() => true, () => false);
 
 /** The vault's key from the Warden app on this computer, while the app is open. Asking counts as using the app. */
 export const keyFromApp = (link: string): Promise<string | undefined> => answerTo({ ask: 'key', link }).then(({ key }) => key, () => undefined);
@@ -26,6 +26,6 @@ export function accountFromApp(cancelled: AbortSignal): Promise<{ account: strin
     port.disconnect();
     reject(cancelled.reason);
   });
-  port.postMessage({ ask: 'connect', link: '' } satisfies Question);
+  port.postMessage({ ask: 'connect' } satisfies Question);
   return promise;
 }

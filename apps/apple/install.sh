@@ -7,9 +7,9 @@ cd "$(dirname "$0")"
 fail() { echo "$1" >&2 && exit 1; }
 
 quit_warden() {
-    pkill -x Warden || return 0
+    pkill -f "^$installed/Contents/MacOS/Warden" || return 0
     for _ in {1..40}; do
-        pgrep -xq Warden || return 0
+        pgrep -fq "^$installed/Contents/MacOS/Warden" || return 0
         sleep 0.25
     done
     fail "Warden is still open. Quit it and try again."

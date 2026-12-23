@@ -7,21 +7,36 @@ priv const LONGEST_BROWSER_MESSAGE: u64 = 4096
 pub fn is_started_by_browser(arguments: [str]) -> bool { arguments.len() > 0 && arguments[0].starts_with("chrome-extension://") }
 
 @derive(Eq, std.Json)
-priv struct BrowserQuestion {
+priv struct BrowserMessage {
     ask: str
-    link: str
+    link: Option<str>
 }
 
-priv struct BrowserReply {
-    key: Option<str> = .None
-    account: Option<str> = .None
-    problem: Option<str> = .None
+priv enum BrowserQuestion {
+    Hello
+    Key { link: str }
+    Connect
 }
 
-priv fn BrowserReply.to_text(move reply: BrowserReply) -> str {
+priv enum BrowserReply {
+    Nothing
+    Key(str)
+    Account { account: str, key: str }
+    Problem(str)
+}
+
+priv fn BrowserReply.to_text(reply: BrowserReply) -> str {
     let writer = std.json.Writer.new()
     writer.begin_object()
-    for (name, value) in [("key", reply.key), ("account", reply.account), ("problem", reply.problem)] { if value is .Some(text) { writer.field_str(name, text) } }
+    match reply {
+        .Nothing => {}
+        .Key(key) => writer.field_str("key", key)
+        .Account { account, key } => {
+            writer.field_str("account", account)
+            writer.field_str("key", key)
+        }
+        .Problem(problem) => writer.field_str("problem", problem)
+    }
     writer.end_object()
     std.json.Writer.finish(move writer)
 }
@@ -29,12 +44,12 @@ priv fn BrowserReply.to_text(move reply: BrowserReply) -> str {
 pub fn answer_browser(home: leases.Home, origin: str) -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
     let .Some(question) = browser_question() else { return 1 }
     if origin != leases.EXTENSION_ORIGIN { return 1 }
-    let reply = match question.ask {
-        "key" => key_for(home, question.link)
-        "connect" => connection_for(home)
-        _ => BrowserReply {}
+    let reply = match question {
+        .Hello => BrowserReply.Nothing
+        .Key { link } => key_for(home, link)
+        .Connect => connection_for(home)
     }
-    let text = BrowserReply.to_text(move reply)
+    let text = reply.to_text()
     defer std.text.zeroize(mut text)
     let message = std.bytes.Bytes.new()
     defer message.zeroize()
@@ -44,7 +59,7 @@ pub fn answer_browser(home: leases.Home, origin: str) -> u8 needs { std.sys.Stdi
 }
 
 priv fn key_for(home: leases.Home, link: str) -> BrowserReply needs { std.sys.Unix, std.sys.Net } {
-    if (try leases.ask(home, .OpenBrowser { link: link.clone() })) is .Ok(.UserKey { base64url }) { BrowserReply { key: .Some(base64url) } } else { BrowserReply {} }
+    if (try leases.ask(home, .OpenBrowser { link: link.clone() })) is .Ok(.UserKey { base64url }) { .Key(base64url) } else { .Nothing }
 }
 
 /// Waits while the person opens and unlocks the app, and then for their answer there. Chrome ends this process
@@ -53,13 +68,13 @@ priv fn connection_for(home: leases.Home) -> BrowserReply needs { std.sys.Unix, 
     let _: Option<()> = try show_app()
     for _ in 0..APPROVAL_SECONDS {
         match (try leases.ask(home, .ConnectBrowser)) {
-            .Ok(.Connected { account, base64url }) => return BrowserReply { key: .Some(base64url), account: .Some(account) }
-            .Ok(_) => return BrowserReply { problem: .Some("The Warden app gave an answer this version doesn't know.") }
-            .Err(trouble) => if !(trouble.problem is .Locked | .NotSignedIn | .NoAgent) { return BrowserReply { problem: .Some(trouble.message) } }
+            .Ok(.Connected { account, base64url }) => return .Account { account, key: base64url }
+            .Ok(_) => return .Problem("The Warden app gave an answer this version doesn't know.")
+            .Err(trouble) => if !(trouble.problem is .Locked | .NotSignedIn | .NoAgent) { return .Problem(trouble.message) }
         }
         std.sys.Clock.sleep(std.time.seconds(1))
     }
-    BrowserReply { problem: .Some("The Warden app was not unlocked in time.") }
+    .Problem("The Warden app was not unlocked in time.")
 }
 
 /// This program is `Warden.app/Contents/Helpers/warden` when the app registered it.
@@ -77,6 +92,12 @@ priv fn browser_question() -> Option<BrowserQuestion> needs { std.sys.Stdio } {
         while received.len() < 4 || received.len() < 4 + std.bytes.load_u32_le(received, 0).to_u64() {
             if received.len() > LONGEST_BROWSER_MESSAGE || std.sys.Stdio.read_in(mut received)? == 0 { return .None }
         }
-        .Some(std.json.decode<BrowserQuestion>(std.text.from_utf8_slice(received.view_of()[4..])?)?)
+        let message = std.json.decode<BrowserMessage>(std.text.from_utf8_slice(received.view_of()[4..])?)?
+        match message.ask {
+            "hello" => .Some(.Hello)
+            "key" => .Some(.Key { link: message.link? })
+            "connect" => .Some(.Connect)
+            _ => .None
+        }
     } catch { _ => .None }
 }

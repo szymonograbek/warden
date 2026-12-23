@@ -2,14 +2,14 @@
 
 <h1 align="center">Warden</h1>
 
-<p align="center">Your passwords, on your own server, in an app you'll like opening.<br>For Mac, iPhone, Chrome and the terminal.</p>
+<p align="center">Your passwords, on your own server.<br>For Mac, iPhone, Chrome and the terminal.</p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/mac-dark.webp">
   <img src="docs/images/mac-light.webp" alt="Warden on a Mac: the vault's sidebar, the list of items, and a login with its password, one-time code and passkey">
 </picture>
 
-Warden is a password manager for people who run their own [Vaultwarden](https://github.com/dani-garcia/vaultwarden). Your vault stays on your server. Warden gives it fast, native apps that work the same way everywhere.
+Warden is a password manager for people who run their own [Vaultwarden](https://github.com/dani-garcia/vaultwarden). Your vault stays on your server, and Warden fills your passwords, one-time codes and passkeys from it.
 
 ## Everything in one place
 

@@ -11,7 +11,6 @@ pub enum Access {
     Run
     Read
     SignOnce
-    /// A browser's extension signs in with the account and the key, once.
     Connect
 }
 
@@ -60,9 +59,12 @@ pub fn LeaseState.deadline(state: LeaseState) -> Option<u64> {
 }
 
 pub fn Lease.item_names(lease: Lease) -> str {
-    let names: Vec<str> = []
-    for item in lease.items { names.push(item.name.clone()) }
-    std.text.join(names, ", ")
+    std.text.join(lease.shown_items(), ", ")
+}
+
+pub fn Lease.shown_items(lease: Lease) -> Vec<str> {
+    if lease.access is .Connect { return ["Whole vault"] }
+    [item.name.clone() for item in lease.items]
 }
 
 pub fn LeaseState.describe(state: LeaseState) -> str {

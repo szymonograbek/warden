@@ -251,6 +251,9 @@ priv fn Agent.asked_to_connect(mut agent: Agent, is_browser: bool, id: str) {
 
 test "a trusted browser gets the account and the key once a person approves, and never before" {
     let agent = unlocked_agent([login_named("1", "GitHub")])?
+    let .Some(synced) = agent.unlocked.take() else { fail NotFound {} }
+    synced.live.account.sync = "{\"profile\":{},\"ciphers\":[{\"id\":\"cipher-from-the-server\"}]}"
+    agent.unlocked = .Some(move synced)
     agent.asked_to_connect(false, "stranger")
     assert agent.only_reply()? is .Failed { problem: .Other, .. }
     agent.asked_to_connect(true, "first")
@@ -261,7 +264,7 @@ test "a trusted browser gets the account and the key once a person approves, and
     let .Some(.Connected { account, base64url }) = connected else { fail NotFound {} }
     let .Some(held) = agent.unlocked else { fail NotFound {} }
     assert base64url == std.enc.base64_str(held.live.user_key.to_encoded(), .UrlNoPad)
-    assert account == held.live.account.without_items().to_text() && !account.contains("GitHub")
+    assert account.contains("ada@example.com") && !account.contains("cipher-from-the-server")
     agent.asked(PERSON, .ListLeases)
     assert agent.only_reply()? is .Leases { leases: all } && all.len() == 1 && all[0].state is .Used
 }

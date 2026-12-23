@@ -39,6 +39,7 @@ pub fn approval_text(lease: leases.Lease) -> str {
         "Duration:     ${if lease.access is .SignOnce | .Connect { "once" } else { describe_seconds(lease.seconds) }}",
         "Items:",
     ].to_vec()
+    if lease.access is .Connect { lines.push("  Whole vault") }
     for name in names { lines.push(name.clone()) }
     std.text.join(lines, "\n")
 }

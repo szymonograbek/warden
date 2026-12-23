@@ -613,6 +613,44 @@ if (WARDEN) {
         await popup.click('[aria-label="Lock Warden"]');
         await popup.waitForSelector('form ~ .button');
         await shoot(popup, 'locked-with-app-light');
+        check('no old problem comes back', (await popup.$$eval('.problem', (lines) => lines.map((line) => line.textContent).join(''))) === '');
+        const worker = await tester.worker();
+        const saved = await worker.evaluate(async () => (await chrome.storage.local.get<{ account: string }>('account')).account);
+        await worker.evaluate(async () => {
+          const send = globalThis.fetch;
+          globalThis.fetch = Object.assign(async (...request: Parameters<typeof fetch>) => {
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            return send(...request);
+          }, send);
+        });
+        await popup.click('form ~ .button');
+        await answerInWarden(['approve', await waitingRequest()]);
+        await popup.click('.choices .plain');
+        await popup.waitForSelector('form ~ .button');
+        const after = await worker.evaluate(async () => ({ account: (await chrome.storage.local.get<{ account: string }>('account')).account, isOpen: 'key' in (await chrome.storage.session.get('key')) }));
+        check('cancelling during the first sync leaves it locked, with its own account', !after.isOpen && after.account === saved);
+        await worker.evaluate(async (account) => chrome.storage.local.set({ account: account.replace('warden-test@example.com', 'someone-else@example.com') }), saved);
+        await popup.close();
+        await tester.stopWorker();
+      });
+      await visit('/login', async (page) => {
+        const popup = await tester.popup(page, 'dark');
+        await popup.waitForSelector('form ~ .button');
+        await popup.click('form ~ .button');
+        await answerInWarden(['approve', await waitingRequest()]);
+        await popup.waitForFunction(() => document.querySelector('form ~ .problem')?.textContent?.includes('signed in as'));
+        await shoot(popup, 'connect-other-account-dark');
+        const worker = await tester.worker();
+        await worker.evaluate(async () => {
+          const { account } = await chrome.storage.local.get<{ account: string }>('account');
+          await chrome.storage.local.set({ account: account.replace('someone-else@example.com', 'warden-test@example.com') });
+        });
+        await popup.close();
+        await tester.stopWorker();
+      });
+      await visit('/login', async (page) => {
+        const popup = await tester.popup(page);
+        await popup.waitForSelector('form ~ .button');
         await popup.click('form ~ .button');
         await answerInWarden(['approve', await waitingRequest()]);
         await popup.waitForSelector('.entry');

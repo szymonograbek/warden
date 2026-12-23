@@ -258,7 +258,7 @@ priv fn Agent.answer(mut agent: Agent, question: Question, now: u64, new_id: str
         .ConnectBrowser => {
             let _ = agent.items()?
             if !question.requester.is_browser { fail leases.trouble(.Other, UNKNOWN_BROWSER) }
-            let request = LeaseRequest { items: [leases.ItemRef { id: "", name: "Whole vault" }], access: .Connect, reason: "Sign in to Warden's extension", requester: question.requester.clone(), seconds: APPROVAL_SECONDS }
+            let request = LeaseRequest { items: [], access: .Connect, reason: "Sign in to Warden's extension", requester: question.requester.clone(), seconds: APPROVAL_SECONDS }
             let lease = agent.request_lease(request, new_id, now)?
             agent.waiting.push(Waiting { connection: question.connection, lease: lease.id, until: now + APPROVAL_SECONDS, wants: .Connection })
             .None
@@ -700,7 +700,7 @@ priv fn Agent.reply(mut agent: Agent, connection: u64, reply: leases.Reply) {
 }
 
 priv fn Agent.record_lease(mut agent: Agent, event: leases.AuditEvent, lease: leases.Lease, requester: str, detail: str) {
-    agent.audit.push(AuditEntry { event, requester: requester.clone(), agent: lease.agent.clone(), items: [item.name.clone() for item in lease.items], lease: lease.id.clone(), detail: detail.clone() })
+    agent.audit.push(AuditEntry { event, requester: requester.clone(), agent: lease.agent.clone(), items: lease.shown_items(), lease: lease.id.clone(), detail: detail.clone() })
 }
 
 priv fn Agent.agent_of(agent: Agent, lease_id: str) -> str { if (try agent.leases.get(lease_id)) is .Ok(lease) { lease.agent.clone() } else { "" } }

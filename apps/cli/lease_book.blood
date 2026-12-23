@@ -38,7 +38,7 @@ pub fn LeaseBook.new() -> LeaseBook { LeaseBook { leases: [] } }
 pub fn LeaseBook.leases(book: LeaseBook) -> [leases.Lease] from { book } { book.leases.view_of() }
 
 pub fn LeaseBook.request(mut book: LeaseBook, request: LeaseRequest, id: str, now: u64) -> leases.Lease fails { LeaseRefusal } {
-    if request.items.is_empty() { fail .NoItems }
+    if request.items.is_empty() && !(request.access is .Connect) { fail .NoItems }
     if request.reason.trim().is_empty() { fail .NoReason }
     if request.reason.len() > MAX_REASON_BYTES { fail .ReasonTooLong }
     if request.seconds == 0 || request.seconds > MAX_LEASE_SECONDS { fail .BadDuration }

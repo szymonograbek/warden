@@ -17,7 +17,7 @@ pub enum Request {
     UseAccount { account: str, key: str }
     /// Only for a trusted browser. `link` is what `session.browser_link` makes.
     OpenBrowser { link: str }
-    /// Only for a trusted browser without an account. The answer comes once a person has approved it.
+    /// Only for a trusted browser. The answer comes once a person has approved it.
     ConnectBrowser
     Lock
     Stop

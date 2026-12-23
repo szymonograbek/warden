@@ -186,7 +186,7 @@ priv fn access_in(overview: leases.Overview) -> screens.AgentAccess {
     for lease in overview.leases {
         let id = lease.id.clone()
         let agent = leases.on_one_line(lease.agent, 60)
-        let items = [leases.on_one_line(item.name, 200) for item in lease.items]
+        let items = [leases.on_one_line(name, 200) for name in lease.shown_items()]
         match lease.state {
             .Waiting { .. } => access.requests.push(screens.AgentRequest { id, agent, items, reason: leases.on_one_line(lease.reason, 500), seconds: lease.seconds.to_i64(), access: requested_access(lease.access), asked_at: lease.asked_at.to_i64() })
             .Active { until } => access.leases.push(screens.Lease { id, agent, items, reads_values: lease.access == .Read, expires_at: until.to_i64() })
