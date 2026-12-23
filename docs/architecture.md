@@ -25,14 +25,23 @@ Generic packages know nothing about Warden, so other projects can use them.
 | `apps/extension` | the Chrome extension, thin TypeScript around `apps/bridge` | no |
 | `apps/client` | carries out what the screens ask for, on the account kept on this device | no |
 | `apps/cli` | `warden`: vault commands, background agent, MCP server | no |
-| `apps/screens` | the UI shared by Mac, iPhone and the Chrome popup | no |
-| `apps/desktop` | the Mac window around `apps/screens`, with sample data for now | no |
+| `apps/screens` | the UI shared by Mac and iPhone | no |
+| `apps/apple` | the Mac app, the iPhone app and their AutoFill extensions | no |
+| `apps/desktop` | the screens with sample data and no vault, to look at a design or take pictures | no |
 
 Packages have no I/O, except `connection` and the socket client in `leases`. The time and network responses are arguments, and random bytes come from the `std.sys.Random` service.
 
 ## On this device
 
 `session.SavedAccount` is one text file: the server's address, the email, the wrapped user key, the refresh token sealed with the user key, and the last sync. Nothing in it opens without the master password, so the vault unlocks without a connection. The user key itself is kept only where the system guards it: the Keychain behind Touch ID or Face ID, or Chrome's in-memory session storage.
+
+## Apple apps
+
+The vault runs on its own thread, because unlocking takes a second and the network can take a minute. `apps/apple/worker.blood` receives effects from the screens and sends back answers. When the app locks, an answer that was already on its way is dropped.
+
+AutoFill is a separate process that the system starts, and Blood can't draw inside it, so its picker is SwiftUI. It reads the same account file through `apps/bridge` and gets the vault key from the shared Keychain group behind Touch ID or Face ID. After each sync the app gives the system the site, username and item ID of each login for its suggestions, and no secret.
+
+The iPhone app and AutoFill send requests with Apple's `NSURLSession`. The Mac app and `warden` use Blood's HTTP client, which needs a server with TLS 1.3 and IPv4.
 
 ## Changes
 

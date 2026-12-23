@@ -23,6 +23,8 @@ settings:
     LIBRARY_SEARCH_PATHS: [$(SRCROOT)/../../build/apple/$(PLATFORM_NAME)]
   configs:
     Debug: { GCC_PREPROCESSOR_DEFINITIONS: [DEBUG=1] }
+    # Xcode's base entitlements let any program of the same person read the app's memory.
+    Release: { "CODE_SIGN_INJECT_BASE_ENTITLEMENTS[sdk=macosx*]": NO }
 
 targetTemplates:
   AutoFill:
