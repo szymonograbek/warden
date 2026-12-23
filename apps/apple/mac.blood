@@ -46,11 +46,16 @@ priv fn debug_setting(name: str) -> Option<str> needs { apple.NativeSys, std.sys
     if apple.NativeSys.is_debug() { std.sys.Env.var(name) } else { .None }
 }
 
-/// A test build leaves the Chrome of the person at this Mac alone.
-priv fn chrome_folder() -> str needs { apple.NativeSys, std.sys.Env } fails { NotFound } {
-    if apple.NativeSys.is_debug() { return std.sys.Env.var("WARDEN_CHROME_FOLDER") ?? fail NotFound {} }
-    let .Some(home) = std.sys.Env.var("HOME") else { fail NotFound {} }
-    std.path.join(home, "Library/Application Support/Google/Chrome")
+/// A test build leaves the browsers of the person at this Mac alone.
+priv fn browser_folders() -> Vec<str> needs { apple.NativeSys, std.sys.Env } {
+    if apple.NativeSys.is_debug() { return if std.sys.Env.var("WARDEN_CHROME_FOLDER") is .Some(folder) { [folder] } else { [] } }
+    let .Some(home) = std.sys.Env.var("HOME") else { return [] }
+    [std.path.join(home, "Library/Application Support/$folder") for folder in ["Google/Chrome", "com.ardia.browser/Chromium"]]
+}
+
+priv fn register_with_browsers() needs { apple.NativeSys, std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, NotFound } {
+    let program = client.bundled_program()?
+    for folder in browser_folders() { let _: Option<()> = try client.register_with_browser(folder, program) }
 }
 
 priv layer HttpNetwork: apple.Network needs { http.Client } {
@@ -83,7 +88,7 @@ priv fn run() needs { std.sys.Host, std.tasks.Tasks, ui.WindowHost, apple.Native
     let certificate = debug_setting("WARDEN_CA_FILE")
     let desk = Desk { app: apple.App.start(environment(), apple.seconds_now()), share_screen: debug_setting("WARDEN_SHARE_SCREEN") is .Some(_) }
     let agent_home = leases.Home.find() ?? leases.Home { directory: "" }
-    let _: Option<()> = try { client.register_with_chrome(chrome_folder()?, client.bundled_program()?)? }
+    let _: Option<()> = try register_with_browsers()
     let (jobs, done, screen_end) = apple.connect()
     scope {
         let vault = fork { keep_vault(jobs, done, folder, certificate, agent_home) }

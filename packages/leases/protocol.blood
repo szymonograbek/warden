@@ -15,7 +15,7 @@ pub enum Request {
     Unlock { proof: Proof, seconds: Option<u64> }
     /// Gives an agent without an account the one the Warden app is signed in to. `account` is a saved account file.
     UseAccount { account: str, key: str }
-    /// Only for Google Chrome. `link` is what `session.browser_link` makes.
+    /// Only for a trusted browser. `link` is what `session.browser_link` makes.
     OpenBrowser { link: str }
     Lock
     Stop

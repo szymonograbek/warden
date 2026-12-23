@@ -381,11 +381,11 @@ test "what agents read counts as use, but a time ahead of the clock does not" {
 
 test "Chrome's file for the app's helper is written once and only where Chrome is" {
     provide { std.sys.MemFs } {
-        register_with_chrome("/chrome", "/Warden.app/Contents/Helpers/warden")?
+        register_with_browser("/chrome", "/Warden.app/Contents/Helpers/warden")?
         assert !std.sys.Fs.exists("/chrome")?
         std.sys.Fs.make_dir_all("/chrome")?
-        register_with_chrome("/chrome", "/Warden.app/Contents/Helpers/warden")?
-        register_with_chrome("/chrome", "/Warden.app/Contents/Helpers/warden")?
+        register_with_browser("/chrome", "/Warden.app/Contents/Helpers/warden")?
+        register_with_browser("/chrome", "/Warden.app/Contents/Helpers/warden")?
         let text = std.sys.Fs.read_text("/chrome/NativeMessagingHosts/com.ograbek.warden.json")?
         assert text.contains("/Warden.app/Contents/Helpers/warden") && text.contains(leases.EXTENSION_ORIGIN)
     }

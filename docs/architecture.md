@@ -46,13 +46,13 @@ One rule decides when the vault locks: two days without use, or the person locks
 
 An open Mac app opens the Chrome extension, also after Chrome restarts.
 
-1. The app writes `NativeMessagingHosts/com.ograbek.warden.json` in Chrome's folder, so Chrome may start the app's `warden` for Warden's extension only.
+1. The app writes `NativeMessagingHosts/com.ograbek.warden.json` in the folders of Google Chrome and Ardia, so they may start the app's `warden` for Warden's extension only.
 2. After the extension was opened once with the master password, it keeps `session.browser_link` on disk. The link is derived from the user key, one way.
-3. When the person opens a menu or the popup of a locked extension, it sends the link through `warden` to the agent. The agent answers with the user key when the vault is open, the link fits, and the process that started `warden` is Google Chrome by its code signature.
+3. When the person opens a menu or the popup of a locked extension, it sends the link through `warden` to the agent. The agent answers with the user key when the vault is open, the link fits, and the process that started `warden` is one of these browsers by its code signature.
 
 Asking counts as use, and the extension also asks once an hour while it is used. A page load never asks, so browsing alone keeps nothing open. After the Lock button, or a time in the popup shorter than two days, the extension waits for the master password.
 
-Whoever can read Chrome's profile has the link, but still needs a real Chrome with an extension of Warden's identity to use it. On Linux only the browser's process name is checked.
+Whoever can read Chrome's profile has the link, but still needs one of these browsers with an extension of Warden's identity to use it. On Linux only the browser's process name is checked.
 
 ## Apple apps
 

@@ -237,7 +237,7 @@ priv fn ask_from_client(mut agent: Agent, mut wire: Wire, now: u64) -> bool need
     let .Ok(lease_id) = (try new_lease_id()) else { return false }
     wire.is_finished = false
     let requester = wire.requester.clone()
-    requester.is_chrome = request is .OpenBrowser { .. } && is_started_by_chrome(wire.peer)
+    requester.is_browser = request is .OpenBrowser { .. } && is_started_by_trusted_browser(wire.peer)
     agent.ask(Question { connection: wire.connection, requester, request }, now, lease_id)
     true
 }

@@ -228,12 +228,12 @@ test "an agent takes the app's account only while it has none of its own" {
     assert signed_in.only_reply()? is .Failed { problem: .Other, .. }
 }
 
-priv fn Agent.asked_by_browser(mut agent: Agent, link: str, is_chrome: bool, now: u64) -> leases.Reply fails { NotFound } {
-    agent.ask(Question { connection: PROGRAM, requester: Requester { chain: "warden (8) < chrome (7)", name: "chrome", is_chrome }, request: .OpenBrowser { link: link.clone() } }, now, "")
+priv fn Agent.asked_by_browser(mut agent: Agent, link: str, is_browser: bool, now: u64) -> leases.Reply fails { NotFound } {
+    agent.ask(Question { connection: PROGRAM, requester: Requester { chain: "warden (8) < chrome (7)", name: "chrome", is_browser }, request: .OpenBrowser { link: link.clone() } }, now, "")
     agent.only_reply()?
 }
 
-test "only Chrome with this vault's link gets the key, and only while the vault is open" {
+test "only a trusted browser with this vault's link gets the key, and only while the vault is open" {
     let agent = unlocked_agent([login_named("1", "GitHub")])?
     let .Some(held) = agent.unlocked else { fail NotFound {} }
     let key = held.live.user_key.to_encoded()
