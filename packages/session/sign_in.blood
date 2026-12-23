@@ -1,6 +1,5 @@
 namespace session
 
-/// How the server turns this account's master password into a key.
 @derive(Eq)
 pub struct PasswordRules {
     pub kdf: bitwarden.Kdf

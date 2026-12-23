@@ -1,6 +1,5 @@
 namespace bitwarden
 
-/// The keys that open an unlocked vault: the user's own and one for each organization.
 pub struct Keys {
     pub user: SymmetricKey
     priv organizations: Map<str, SymmetricKey>

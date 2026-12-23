@@ -54,7 +54,6 @@ priv fn explain_tls(kind: http.TlsErrorKind, detail: str) -> str {
     }
 }
 
-/// Talks to the server at `address`, such as `https://vault.example.com`.
 pub layer Https(address: str): session.Server needs { http.Client } {
     fn send(request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline } {
         let made = try { http_request(address, request, platform, access_token)? } catch { _ => fail session.Offline { detail: "The request could not be written." } }

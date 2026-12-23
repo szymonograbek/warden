@@ -44,7 +44,6 @@ pub fn MasterKey.derive(password: str, salt: str, kdf: Kdf) -> MasterKey fails {
     }
 }
 
-/// What the server checks at login. It does not reveal the master key.
 pub fn MasterKey.login_hash(key: MasterKey, password: str) -> str {
     to_base64(cipher.pbkdf2_hmac_sha256(key.secret, password, 1))
 }

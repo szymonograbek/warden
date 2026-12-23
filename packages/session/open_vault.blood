@@ -87,7 +87,6 @@ pub fn OpenVault.accept(mut open: OpenVault, response: Response) -> vault.Item f
     item
 }
 
-/// Wipes the keys. The decrypted items are freed with the value.
 pub fn OpenVault.lock(move open: OpenVault) {
     let OpenVault { keys, .. } = move open
     bitwarden.Keys.wipe(move keys)

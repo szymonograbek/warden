@@ -1,6 +1,5 @@
 namespace bitwarden
 
-/// The decrypted part of an item, which both of Bitwarden's formats hold.
 priv struct Secrets {
     name: str
     notes: str

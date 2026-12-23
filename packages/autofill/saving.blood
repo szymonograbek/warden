@@ -1,6 +1,5 @@
 namespace autofill
 
-/// What a person submitted on a page. `old_password` is there when the page asked for the current one.
 @derive(Eq)
 pub struct Typed {
     pub username: str

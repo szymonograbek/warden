@@ -25,7 +25,6 @@ test "opens a whole sealed item Bitwarden recorded" {
     assert secrets.content == vault.Content.Note
 }
 
-/// Turns a request into what the server would send back, adding the details the server owns.
 priv fn stored(request: str, item: vault.Item) -> std.json.Value fails { std.json.Bad } {
     let body: str = request[1..request.len()]
     std.json.Value.parse("{\"id\":\"${item.id}\",\"creationDate\":\"${item.created_at}\",\"revisionDate\":\"${item.revised_at}\",\"deletedDate\":null,$body")?

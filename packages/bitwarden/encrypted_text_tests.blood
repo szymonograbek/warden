@@ -1,0 +1,23 @@
+namespace bitwarden
+
+test "encrypted data of any length survives its text form" {
+    for length in 0u64..=80 {
+        let bytes = std.rand.stream_bytes(length + 1, length)
+        for encrypted in [Encrypted.Cose(bytes.clone()), .CbcHmac { iv: std.rand.stream_bytes(length, 16), ciphertext: bytes.clone(), tag: std.rand.stream_bytes(length, 32) }] {
+            assert Encrypted.parse(encrypted.to_text())? == encrypted
+        }
+    }
+}
+
+test "damaged text is refused and never opens" {
+    provide { std.sys.Random.Live } {
+        let key = SymmetricKey.from_encoded(std.rand.stream_bytes(7, 64))?
+        let text = key.seal_text("a secret of some length")?
+        assert key.open_text(text)? == "a secret of some length"
+        for at in 0..text.len() {
+            let replacement = if text.byte(at) == 'A' { "B" } else { "A" }
+            let damaged = "${text[0..at]}$replacement${text[at + 1..text.len()]}"
+            assert (try key.open_text(damaged)).is_err()
+        }
+    }
+}

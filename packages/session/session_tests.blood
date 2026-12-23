@@ -1,6 +1,5 @@
 namespace session
 
-/// Answers like a server on which only the token `fresh` still works.
 priv layer ExpiredAccess: Server {
     fn send(request: Request, platform: Platform, access_token: Option<str>) -> Response {
         if request.path == "/identity/connect/token" {
@@ -74,7 +73,6 @@ priv fn note(name: str) -> vault.Item {
     }
 }
 
-/// The item a server would answer with after storing `sent`.
 priv fn stored_answer(sent: Request) -> Response {
     let .Json(body) = sent.body else { return Response { status: 400, body: "" } }
     let dates = "\"creationDate\":\"2026-12-23T10:00:00Z\",\"revisionDate\":\"2026-12-23T10:00:00Z\""
