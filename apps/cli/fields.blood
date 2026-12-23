@@ -145,7 +145,7 @@ priv fn built_in_fields(item: vault.Item) -> Vec<ItemField> {
     fields
 }
 
-priv fn custom_field(field: vault.Field) -> ItemField {
+pub fn custom_field(field: vault.Field) -> ItemField {
     match field.value {
         .Text(text) | .Hidden(text) => hidden(field.name, text)
         .Checkbox(is_on) => hidden(field.name, if is_on { "true" } else { "false" })

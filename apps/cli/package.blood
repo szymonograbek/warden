@@ -2,7 +2,7 @@ Package {
     name: "cli"
     version: "0.1.0"
     entry: "warden.main"
-    ffi: Ffi { symbols: ["setrlimit"] }
+    ffi: Ffi { symbols: ["getsockopt", "proc_pidinfo", "setrlimit", "umask"] }
     deps: [
         Dep { name: "bitwarden", caps: [.Random] }
         Dep { name: "cipher" }

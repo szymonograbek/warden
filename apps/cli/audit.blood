@@ -1,0 +1,59 @@
+namespace warden
+
+@derive(Copy, Eq, Show)
+pub enum AuditEvent {
+    SignedIn
+    Unlocked
+    Locked
+    WrongPassword
+    Revealed
+    Changed
+    Requested
+    Approved
+    Denied
+    Revoked
+    Expired
+    Unanswered
+    Used
+    Refused
+}
+
+pub struct AuditEntry {
+    pub event: AuditEvent
+    pub requester: str
+    pub items: str
+    pub lease: str
+    pub detail: str
+}
+
+pub fn AuditEntry.to_line(entry: AuditEntry, time: str) -> str {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("time", time)
+    writer.field_str("event", entry.event.name())
+    if !entry.requester.is_empty() { writer.field_str("requester", entry.requester) }
+    if !entry.items.is_empty() { writer.field_str("items", entry.items) }
+    if !entry.lease.is_empty() { writer.field_str("lease", entry.lease) }
+    if !entry.detail.is_empty() { writer.field_str("detail", entry.detail) }
+    writer.end_object()
+    "${std.json.Writer.finish(move writer)}\n"
+}
+
+priv fn AuditEvent.name(event: AuditEvent) -> str {
+    match event {
+        .SignedIn => "signed-in"
+        .Unlocked => "unlocked"
+        .Locked => "locked"
+        .WrongPassword => "wrong-password"
+        .Revealed => "revealed"
+        .Changed => "changed"
+        .Requested => "requested"
+        .Approved => "approved"
+        .Denied => "denied"
+        .Revoked => "revoked"
+        .Expired => "expired"
+        .Unanswered => "unanswered"
+        .Used => "used"
+        .Refused => "refused"
+    }
+}

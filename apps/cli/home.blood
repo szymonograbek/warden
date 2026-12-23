@@ -1,0 +1,60 @@
+namespace warden
+
+priv const OWNER_ONLY_DIRECTORY: u32 = 448
+
+pub struct Home {
+    pub directory: str
+}
+
+pub fn Home.find() -> Home needs { std.sys.Env } fails { Trouble } {
+    if std.sys.Env.var("WARDEN_HOME") is .Some(chosen) && !chosen.is_empty() { return Home { directory: chosen } }
+    let .Some(user_home) = std.sys.Env.var("HOME") else { fail trouble(.Other, "HOME is not set, so Warden cannot find its files.") }
+    Home { directory: std.path.join(user_home, ".config/warden") }
+}
+
+pub fn Home.account_file(home: Home) -> str { std.path.join(home.directory, "account.json") }
+
+pub fn Home.device_file(home: Home) -> str { std.path.join(home.directory, "device-id") }
+
+pub fn Home.certificate_file(home: Home) -> str { std.path.join(home.directory, "server-ca.pem") }
+
+pub fn Home.new_certificate_file(home: Home) -> str { std.path.join(home.directory, "server-ca.new.pem") }
+
+pub fn Home.audit_file(home: Home) -> str { std.path.join(home.directory, "audit.log") }
+
+pub fn Home.lock_file(home: Home) -> str { std.path.join(home.directory, "agent.lock") }
+
+pub fn Home.agent_socket(home: Home) -> str { std.path.join(home.directory, "agent.sock") }
+
+pub fn Home.ssh_socket(home: Home) -> str { std.path.join(home.directory, "ssh.sock") }
+
+pub fn Home.prepare(home: Home) needs { std.sys.Fs } fails { Trouble } {
+    if home.ssh_socket().len() > 100 { fail trouble(.Other, "The path ${home.directory} is too long for a socket. Set WARDEN_HOME to a shorter one.") }
+    try {
+        if !std.sys.Fs.exists(home.directory)? {
+            let parent = std.path.parent(home.directory) ?? "/"
+            std.sys.Fs.make_dir_all(parent)?
+            std.sys.Fs.create_dir_mode(home.directory, OWNER_ONLY_DIRECTORY)?
+        }
+        let mode = std.sys.Fs.stat(home.directory)?.mode & 511
+        if mode != OWNER_ONLY_DIRECTORY { fail trouble(.Other, "Other users can open ${home.directory}. Run `chmod 700 '${home.directory}'` first.") }
+    } catch {
+        std.sys.IoError { .. } => fail trouble(.Other, "Warden cannot use the directory ${home.directory}.")
+        refused => fail move refused
+    }
+}
+
+pub fn Home.saved_account(home: Home) -> Option<session.SavedAccount> needs { std.sys.Fs } fails { Trouble } {
+    try {
+        if !std.sys.Fs.exists(home.account_file())? { return .None }
+        .Some(session.SavedAccount.from_text(std.sys.Fs.read_text(home.account_file())?)?)
+    } catch { _ => fail trouble(.Other, "The saved account in ${home.account_file()} cannot be read. Run `warden login` again.") }
+}
+
+pub fn Home.append_audit(home: Home, line: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let path = home.audit_file()
+    if !std.sys.Fs.exists(path)? { std.os.save_atomic(path, "")? }
+    let file = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, line)?
+}
