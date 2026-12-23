@@ -1,0 +1,186 @@
+namespace screens
+
+pub struct Catalog {
+    items: Vec<vault.Item> = []
+    names: Vec<str> = []
+    haystacks: Vec<str> = []
+}
+
+struct Indexed { name: str, item: vault.Item }
+
+pub fn Catalog.from_items(move items: Vec<vault.Item>) -> Catalog {
+    let indexed: Vec<Indexed> = []
+    for item in move items {
+        indexed.push(Indexed { name: fold(title_of(item)), item: move item })
+    }
+    indexed.sort_by { a, b =>
+        if starts_with_letter(a.name) == starts_with_letter(b.name) { a.name.cmp(b.name) }
+        else if starts_with_letter(a.name) { Ordering.Less }
+        else { Ordering.Greater }
+    }
+    let catalog = Catalog {}
+    for entry in move indexed {
+        catalog.haystacks.push(haystack(entry.item))
+        catalog.names.push(move entry.name)
+        catalog.items.push(move entry.item)
+    }
+    catalog
+}
+
+pub fn Catalog.len(c: Catalog) -> u64 { c.items.len() }
+
+pub fn Catalog.find(c: Catalog, id: str) -> Option<u64> {
+    for i in 0..c.items.len() {
+        if c.items[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Catalog.put(mut c: Catalog, move item: vault.Item) {
+    let items = std.mem.take(mut c.items)
+    let kept: Vec<vault.Item> = [i.clone() for i in items if i.id != item.id]
+    kept.push(move item)
+    c = Catalog.from_items(move kept)
+}
+
+pub fn Catalog.drop(mut c: Catalog, id: str) {
+    let items = std.mem.take(mut c.items)
+    c = Catalog.from_items([i.clone() for i in items if i.id != id])
+}
+
+pub fn Catalog.count(c: Catalog, place: Place) -> u64 {
+    let n: u64 = 0
+    for item in c.items {
+        if belongs(item, place) { n += 1 }
+    }
+    n
+}
+
+pub fn belongs(item: vault.Item, place: Place) -> bool {
+    if item.deleted_at is .Some(_) { return place is .Trash }
+    if item.archived_at is .Some(_) { return place is .Archive }
+    match place {
+        .All => true
+        .Favorites => item.favorite
+        .Type(kind) => kind_of(item.content) == kind
+        .Folder(id) => item.folder_id is .Some(f) && f == id
+        .Archive | .Trash | .Agents => false
+    }
+}
+
+@derive(Eq)
+pub enum ListRow {
+    Letter(str)
+    Item(u64)
+}
+
+pub fn Catalog.rows(c: Catalog, place: Place, query: str) -> Vec<ListRow> {
+    let words = fold(query).split(" ")
+    let wanted: Vec<str> = [w.clone() for w in words if !w.is_empty()]
+    if wanted.is_empty() { return c.lettered_rows(place) }
+    let named_first: Vec<ListRow> = []
+    let named: Vec<ListRow> = []
+    let other: Vec<ListRow> = []
+    for i in 0..c.items.len() {
+        if !belongs(c.items[i], place) || !contains_all(c.haystacks[i], wanted) { continue }
+        if c.names[i].starts_with(wanted[0]) { named_first.push(.Item(i)) }
+        else if c.names[i].contains(wanted[0]) { named.push(.Item(i)) }
+        else { other.push(.Item(i)) }
+    }
+    for row in move named { named_first.push(move row) }
+    for row in move other { named_first.push(move row) }
+    named_first
+}
+
+priv fn Catalog.lettered_rows(c: Catalog, place: Place) -> Vec<ListRow> {
+    let rows: Vec<ListRow> = []
+    let current = ""
+    for i in 0..c.items.len() {
+        if !belongs(c.items[i], place) { continue }
+        let letter = section_letter(c.names[i])
+        if letter != current {
+            rows.push(.Letter(letter.clone()))
+            current = move letter
+        }
+        rows.push(.Item(i))
+    }
+    rows
+}
+
+priv fn contains_all(haystack: str, words: Vec<str>) -> bool {
+    for word in words {
+        if !haystack.contains(word) { return false }
+    }
+    true
+}
+
+priv fn haystack(item: vault.Item) -> str {
+    let parts: Vec<str> = [title_of(item), subtitle_of(item), item.notes.clone()]
+    for g in content_groups(item.content) {
+        for e in g.entries {
+            if !e.look.is_secret() { parts.push(e.value.clone()) }
+        }
+    }
+    if item.content is .Login(l) {
+        for site in l.sites { parts.push(site.uri.clone()) }
+    }
+    for field in item.fields {
+        parts.push(field.name.clone())
+        if field.value is .Text(t) { parts.push(t.clone()) }
+    }
+    fold(std.text.join(parts, "\n"))
+}
+
+fn starts_with_letter(name: str) -> bool {
+    if name.is_empty() { return false }
+    let first = std.text.decode_char(name, 0).c
+    std.text.upper(std.text.from_scalar(first)) != std.text.from_scalar(first)
+}
+
+priv fn section_letter(name: str) -> str {
+    if !starts_with_letter(name) { return "#" }
+    std.text.upper(std.text.from_scalar(std.text.decode_char(name, 0).c))
+}
+
+struct Accents { base: str, letters: str }
+
+const ACCENTS: [Accents; 22] = [
+    Accents { base: "a", letters: "àáâãäåāăąǎ" }
+    Accents { base: "ae", letters: "æ" }
+    Accents { base: "c", letters: "çćĉċč" }
+    Accents { base: "d", letters: "ďđð" }
+    Accents { base: "e", letters: "èéêëēĕėęě" }
+    Accents { base: "g", letters: "ĝğġģ" }
+    Accents { base: "h", letters: "ĥħ" }
+    Accents { base: "i", letters: "ìíîïĩīĭįı" }
+    Accents { base: "j", letters: "ĵ" }
+    Accents { base: "k", letters: "ķ" }
+    Accents { base: "l", letters: "ĺļľŀł" }
+    Accents { base: "n", letters: "ñńņňŋ" }
+    Accents { base: "o", letters: "òóôõöøōŏő" }
+    Accents { base: "oe", letters: "œ" }
+    Accents { base: "r", letters: "ŕŗř" }
+    Accents { base: "s", letters: "śŝşšș" }
+    Accents { base: "ss", letters: "ß" }
+    Accents { base: "t", letters: "ţťŧțþ" }
+    Accents { base: "u", letters: "ùúûüũūŭůűų" }
+    Accents { base: "w", letters: "ŵ" }
+    Accents { base: "y", letters: "ýÿŷ" }
+    Accents { base: "z", letters: "źżž" }
+]
+
+pub fn fold(text: str) -> str {
+    let out = ""
+    for c in std.text.lower(text).chars() {
+        if c < 128 { out.push_char(c) } else { out.push(unaccented(c)) }
+    }
+    out
+}
+
+priv fn unaccented(c: u32) -> str {
+    let letter = std.text.from_scalar(c)
+    for a in ACCENTS {
+        if a.letters.contains(letter) { return a.base.clone() }
+    }
+    letter
+}

@@ -1,0 +1,490 @@
+namespace screens
+
+pub fn Session.from_contents(move contents: Contents) -> Session {
+    Session {
+        account: contents.account.clone()
+        catalog: Catalog.from_items(move contents.items)
+        folders: contents.folders.clone()
+        sync: Sync { last_at: contents.synced_at }
+    }
+}
+
+pub fn Session.selected_item(s: Session) -> Option<vault.Item> {
+    let .Some(id) = s.selected else { return .None }
+    let .Some(ix) = s.catalog.find(id) else { return .None }
+    .Some(s.catalog.items[ix].clone())
+}
+
+pub fn Session.rows(s: Session) -> Vec<ListRow> { s.catalog.rows(s.place, s.query) }
+
+pub fn Session.code_for(s: Session, item_id: str) -> Option<OneTimeCode> {
+    for code in s.codes {
+        if code.item_id == item_id { return .Some(code.clone()) }
+    }
+    .None
+}
+
+fn Session.update(mut s: Session, move msg: Msg, now: i64, input: InputStyle) -> Vec<Effect> {
+    match move msg {
+        .Host(h) => s.hear(move h, now)
+        .Browse(b) => s.browse(move b, now, input)
+        .Edit(e) => s.edit(move e, now)
+        .Agents(a) => s.answer_agent(move a)
+        .Proof(p) => s.prove(move p)
+        .Gate(_) => []
+    }
+}
+
+fn Session.receive(mut s: Session, move contents: Contents) -> Vec<Effect> {
+    s.account = contents.account.clone()
+    s.folders = contents.folders.clone()
+    s.sync = Sync { last_at: contents.synced_at }
+    s.catalog = Catalog.from_items(move contents.items)
+    if s.selected is .Some(id) && s.catalog.find(id) is .None { s.select(.None) }
+    []
+}
+
+fn Session.hear(mut s: Session, move msg: HostMsg, now: i64) -> Vec<Effect> {
+    match move msg {
+        .Synced(contents) => return s.receive(move contents)
+        .SyncFailed(problem) => s.sync.phase = match problem {
+            .Offline => .Offline
+            .Failed(reason) => .Failed(reason.clone())
+        }
+        .Codes(codes) => s.codes = move codes
+        .Generated(value) => s.show_generated(value)
+        .Saved(item) => s.saved(move item, now)
+        .SaveFailed(reason) => s.with_editor { mut e => e.progress = .Refused(reason.clone()) }
+        .ChangeFailed { reason, item } => {
+            s.catalog.put(move item)
+            s.say(reason, "", .Problem, now)
+        }
+        .AgentsChanged(agents) => s.agents = move agents
+        .ProofAccepted => return s.proof_accepted(now)
+        .ProofRefused(reason) => {
+            s.with_prompt { mut p => p.progress = .Refused(reason.clone()) }
+            return [.Focus(.ProofPassword)]
+        }
+        .Pasted { slot, text } => s.with_editor { mut e => e.type_area(slot, .Insert(text.clone())) }
+        .Clock(at) => if s.toast is .Some(toast) && toast.until <= at { s.toast = .None }
+        .Changed(_) | .NeedsSignIn | .NeedsUnlock(_) | .NeedsTwoFactor | .Refused(_) | .Opened(_) => {}
+    }
+    []
+}
+
+priv fn Session.with_editor(mut s: Session, act: (mut Editor) -> ()) {
+    let held = std.mem.take(mut s.editor)
+    if move held is .Some(editor) {
+        act(mut editor)
+        s.editor = .Some(move editor)
+    }
+}
+
+priv fn Session.with_prompt(mut s: Session, act: (mut ProofPrompt) -> ()) {
+    let held = std.mem.replace(mut s.overlay, Overlay.None)
+    match move held {
+        .Proof(prompt) => {
+            act(mut prompt)
+            s.overlay = .Proof(move prompt)
+        }
+        other => s.overlay = move other
+    }
+}
+
+priv fn Session.say(mut s: Session, text: str, detail: str, tone: ToastTone, now: i64) {
+    s.toast = .Some(Toast { text: text.clone(), detail: detail.clone(), tone, until: now + TOAST_SECONDS })
+}
+
+priv fn Session.select(mut s: Session, id: Option<str>) {
+    if s.selected != id {
+        s.revealed = []
+        s.history_open = false
+        s.proven_item = .None
+    }
+    s.selected = id.clone()
+}
+
+priv fn Session.saved(mut s: Session, move item: vault.Item, now: i64) {
+    let id = item.id.clone()
+    let was_editing = s.is_saving()
+    let shown = belongs(item, s.place)
+    s.catalog.put(move item)
+    if !was_editing { return }
+    s.editor = .None
+    s.select(.Some(id.clone()))
+    if !shown { s.place = .All }
+    if !s.lists(id) { s.query = "" }
+    s.say("Saved", "", .Done, now)
+}
+
+priv fn Session.lists(s: Session, id: str) -> bool {
+    for row in s.rows() {
+        if row is .Item(ix) && s.catalog.items[ix].id == id { return true }
+    }
+    false
+}
+
+fn Session.browse(mut s: Session, move msg: BrowseMsg, now: i64, input: InputStyle) -> Vec<Effect> {
+    match move msg {
+        .Show(place) => return s.leave(.Show(move place))
+        .ShowSidebar => s.pane = .Sidebar
+        .Back => return s.leave(.Back)
+        .Search(text) => s.search(move text)
+        .FocusSearch => {
+            if s.pane != .List { return s.leave(.Search) }
+            return [.Focus(.Search)]
+        }
+        .Step { by, list_height } => s.step(by, list_height, input)
+        .ScrollList { by, list_height } => s.list_offset = clamp_offset(s.rows(), input, list_height, s.list_offset + by)
+        .Open(id) => return s.leave(.Select(move id))
+        .OpenSelected => {
+            if s.selected is .None { s.select(s.first_listed()) }
+            if s.selected is .Some(_) { s.pane = .Detail }
+        }
+        .PickType => return s.leave(.PickType)
+        .Create(kind) => return s.leave(.Create(kind))
+        .Edit => return s.guard(.Edit, now)
+        .ToggleReveal(part) => {
+            if s.revealed.contains(part) {
+                s.revealed = [p for p in s.revealed if p != part]
+                return []
+            }
+            return s.guard(.Reveal(part), now)
+        }
+        .Copy(part) => return s.guard(.Copy(part), now)
+        .CopyMain => if s.selected_item() is .Some(item) { return s.guard(.Copy(.Slot(main_slot(kind_of(item.content)))), now) }
+        .CopyUsername => if s.selected_item() is .Some(item) {
+            let slot = username_slot(kind_of(item.content)) ?? return []
+            return s.guard(.Copy(.Slot(slot)), now)
+        }
+        .CopyCode => return s.guard(.Copy(.Slot(.Login(.Totp))), now)
+        .OpenSite(uri) => if opens_in_browser(uri) { return [.OpenSite(move uri)] }
+        .ToggleHistory => s.history_open = !s.history_open
+        .ToggleFavorite => return s.toggle_favorite()
+        .Archive => return s.move_away(.Archive, now)
+        .Unarchive => return s.move_away(.Unarchive, now)
+        .Trash => return s.move_away(.Trash, now)
+        .Restore => return s.move_away(.Restore, now)
+        .AskDelete => if s.selected_item() is .Some(item) { s.overlay = .Delete { item_id: item.id.clone(), name: title_of(item) } }
+        .ConfirmDelete => return s.delete_forever(now)
+        .ConfirmDiscard => {
+            let held = std.mem.replace(mut s.overlay, Overlay.None)
+            if move held is .Discard(leave) {
+                s.editor = .None
+                return s.go(move leave)
+            }
+        }
+        .CloseOverlay => s.overlay = .None
+        .Sync => if !(s.sync.phase is .Working) {
+            s.sync.phase = .Working
+            return [.Sync]
+        }
+        .Lock => return s.leave(.Lock)
+    }
+    []
+}
+
+pub fn opens_in_browser(uri: str) -> bool {
+    uri.starts_with("https://") || uri.starts_with("http://")
+}
+
+priv fn Session.leave(mut s: Session, move leave: Leave) -> Vec<Effect> {
+    if s.editor is .Some(e) {
+        if e.progress is .Working && leave != .Lock { return [] }
+        if e.is_dirty() {
+            s.overlay = .Discard(move leave)
+            return []
+        }
+    }
+    s.go(move leave)
+}
+
+priv fn Session.go(mut s: Session, move leave: Leave) -> Vec<Effect> {
+    let was_new = s.editor is .Some(e) && e.is_new()
+    s.editor = .None
+    s.overlay = .None
+    match move leave {
+        .Close => if was_new && s.selected is .None { s.pane = .List }
+        .Show(place) => {
+            s.place = move place
+            s.query = ""
+            s.list_offset = 0.0
+            s.pane = .List
+            s.select(.None)
+        }
+        .Select(id) => {
+            s.select(.Some(move id))
+            s.pane = .Detail
+        }
+        .Back => s.pane = if s.pane == .Detail { .List } else { .Sidebar }
+        .Search => {
+            s.pane = .List
+            return [.Focus(.Search)]
+        }
+        .PickType => s.overlay = .NewItem
+        .Create(kind) => {
+            s.start_creating(kind)
+            return [.Focus(.ItemName)]
+        }
+        .Lock => return [.Lock]
+    }
+    []
+}
+
+priv fn Session.start_creating(mut s: Session, kind: Kind) {
+    let folder: Option<str> = match s.place {
+        .Folder(id) => .Some(id.clone())
+        _ => .None
+    }
+    s.editor = .Some(Editor.open(blank_item(kind, folder)))
+    s.pane = .Detail
+}
+
+priv fn Session.search(mut s: Session, move text: str) {
+    s.query = move text
+    s.list_offset = 0.0
+    if s.place == .Agents { s.place = .All }
+    if s.editor is .Some(_) || s.query.trim().is_empty() { return }
+    if s.selected is .Some(id) && s.lists(id) { return }
+    s.select(s.first_listed())
+}
+
+priv fn Session.first_listed(s: Session) -> Option<str> {
+    for row in s.rows() {
+        if row is .Item(ix) { return .Some(s.catalog.items[ix].id.clone()) }
+    }
+    .None
+}
+
+priv fn Session.step(mut s: Session, by: i64, list_height: f32, input: InputStyle) {
+    if s.editor is .Some(_) { return }
+    let rows = s.rows()
+    let places: Vec<u64> = []
+    let at: Option<u64> = .None
+    for r in 0..rows.len() {
+        if rows[r] is .Item(ix) {
+            if s.selected is .Some(id) && s.catalog.items[ix].id == id { at = .Some(places.len()) }
+            places.push(r)
+        }
+    }
+    if places.is_empty() { return }
+    let last = places.len() - 1
+    let next = match at {
+        .None => if by < 0 { last } else { 0 }
+        .Some(i) => if by < 0 { if i == 0 { 0 } else { i - 1 } } else { if i == last { last } else { i + 1 } }
+    }
+    let row = places[next]
+    if rows[row] is .Item(ix) { s.select(.Some(s.catalog.items[ix].id.clone())) }
+    s.list_offset = offset_showing(rows, input, list_height, s.list_offset, row)
+}
+
+priv fn Session.neighbour(s: Session, id: str) -> Option<str> {
+    let ids: Vec<str> = []
+    for row in s.rows() {
+        if row is .Item(ix) { ids.push(s.catalog.items[ix].id.clone()) }
+    }
+    for i in 0..ids.len() {
+        if ids[i] != id { continue }
+        if i + 1 < ids.len() { return .Some(ids[i + 1].clone()) }
+        if i > 0 { return .Some(ids[i - 1].clone()) }
+    }
+    .None
+}
+
+@derive(Copy, Eq)
+enum Move { Archive, Unarchive, Trash, Restore }
+
+priv fn Session.is_saving(s: Session) -> bool { s.editor is .Some(e) && e.progress is .Working }
+
+priv fn Session.move_away(mut s: Session, to: Move, now: i64) -> Vec<Effect> {
+    let .Some(item) = s.selected_item() else { return [] }
+    if s.is_saving() { return [] }
+    s.editor = .None
+    s.overlay = .None
+    let id = item.id.clone()
+    let next = s.neighbour(id)
+    let at = rfc3339_from_seconds(now)
+    match to {
+        .Archive => item.archived_at = .Some(move at)
+        .Unarchive => item.archived_at = .None
+        .Trash => item.deleted_at = .Some(move at)
+        .Restore => item.deleted_at = .None
+    }
+    s.catalog.put(move item)
+    s.select(next)
+    s.pane = .List
+    match to {
+        .Archive => {
+            s.say("Archived", "", .Done, now)
+            [.Archive(move id)]
+        }
+        .Unarchive => {
+            s.say("Moved out of the archive", "", .Done, now)
+            [.Unarchive(move id)]
+        }
+        .Trash => {
+            s.say("Moved to trash", "", .Done, now)
+            [.Trash(move id)]
+        }
+        .Restore => {
+            s.say("Restored", "", .Done, now)
+            [.Restore(move id)]
+        }
+    }
+}
+
+priv fn Session.delete_forever(mut s: Session, now: i64) -> Vec<Effect> {
+    let held = std.mem.replace(mut s.overlay, Overlay.None)
+    if move held is .Delete { item_id, .. } {
+        let next = s.neighbour(item_id)
+        s.catalog.drop(item_id)
+        s.select(next)
+        s.pane = .List
+        s.say("Deleted", "", .Done, now)
+        return [.DeleteForever(move item_id)]
+    }
+    []
+}
+
+priv fn Session.toggle_favorite(mut s: Session) -> Vec<Effect> {
+    let .Some(item) = s.selected_item() else { return [] }
+    item.favorite = !item.favorite
+    let effect: Effect = .SetFavorite { item_id: item.id.clone(), favorite: item.favorite }
+    s.catalog.put(move item)
+    [move effect]
+}
+
+priv fn Session.guard(mut s: Session, action: Guarded, now: i64) -> Vec<Effect> {
+    let .Some(item) = s.selected_item() else { return [] }
+    let proven = s.proven_item is .Some(id) && id == item.id
+    if item.reprompt && !proven && action.needs_proof(item) {
+        s.overlay = .Proof(ProofPrompt { purpose: .Reveal { item_id: item.id.clone(), then: action } })
+        return [.Focus(.ProofPassword)]
+    }
+    s.do_guarded(action, item, now)
+}
+
+priv fn Guarded.needs_proof(action: Guarded, item: vault.Item) -> bool {
+    match action {
+        .Reveal(_) | .Edit => true
+        .Copy(part) => is_secret_part(item, part)
+    }
+}
+
+priv fn Session.do_guarded(mut s: Session, action: Guarded, item: vault.Item, now: i64) -> Vec<Effect> {
+    match action {
+        .Reveal(part) => {
+            s.revealed.push(part)
+            []
+        }
+        .Edit => {
+            if item.deleted_at is .Some(_) || s.editor is .Some(_) { return [] }
+            s.editor = .Some(Editor.open(item))
+            s.pane = .Detail
+            [.Focus(.ItemName)]
+        }
+        .Copy(part) => s.copy_part(item, part, now)
+    }
+}
+
+priv fn Session.copy_part(mut s: Session, item: vault.Item, part: Part, now: i64) -> Vec<Effect> {
+    let text = match part {
+        .Slot(.Login(.Totp)) => if s.code_for(item.id) is .Some(code) { code.digits.clone() } else { "" }
+        _ => part_text(item, part)
+    }
+    if text.is_empty() { return [] }
+    let secret = is_secret_part(item, part)
+    s.say("${capitalized(part_label(item, part))} copied", if secret { "Clears in $CLIPBOARD_SECONDS seconds" } else { "" }, .Done, now)
+    [.Copy { text: move text, clear_after_seconds: if secret { .Some(CLIPBOARD_SECONDS) } else { .None } }]
+}
+
+fn Session.answer_agent(mut s: Session, move msg: AgentMsg) -> Vec<Effect> {
+    match move msg {
+        .Approve(id) => {
+            for request in s.agents.requests {
+                if request.id == id {
+                    s.overlay = .Proof(ProofPrompt { purpose: .Approve { request_id: request.id.clone(), agent: request.agent.clone() } })
+                    return [.Focus(.ProofPassword)]
+                }
+            }
+            []
+        }
+        .Deny(id) => {
+            s.agents.requests = [r.clone() for r in s.agents.requests if r.id != id]
+            [.Deny(move id)]
+        }
+        .Revoke(id) => {
+            s.agents.leases = [l.clone() for l in s.agents.leases if l.id != id]
+            [.Revoke(move id)]
+        }
+    }
+}
+
+fn Session.prove(mut s: Session, move msg: ProofMsg) -> Vec<Effect> {
+    let effects: Vec<Effect> = []
+    s.with_prompt { mut p =>
+        if !(p.progress is .Working) {
+            match msg {
+                .Password(change) => p.password.change(change)
+                .ToggleReveal => p.password.toggle()
+                .Submit => if p.password.is_empty() { p.progress = .Refused("Enter your master password.") }
+                else { effects.push(p.send(.Password(p.password.secret()))) }
+                .UseBiometrics => effects.push(p.send(.Biometrics))
+            }
+        }
+    }
+    effects
+}
+
+priv fn ProofPrompt.send(mut p: ProofPrompt, move proof: Proof) -> Effect {
+    p.progress = .Working
+    match p.purpose {
+        .Reveal { .. } => .CheckProof(move proof)
+        .Approve { request_id, .. } => .Approve { request_id: request_id.clone(), proof: move proof }
+    }
+}
+
+priv fn Session.proof_accepted(mut s: Session, now: i64) -> Vec<Effect> {
+    let held = std.mem.replace(mut s.overlay, Overlay.None)
+    match move held {
+        .Proof(prompt) => {
+            if !(prompt.progress is .Working) {
+                s.overlay = .Proof(move prompt)
+                return []
+            }
+            match prompt.purpose {
+                .Reveal { item_id, then } => {
+                    let .Some(item) = s.selected_item() else { return [] }
+                    if item.id != item_id { return [] }
+                    s.proven_item = .Some(item_id.clone())
+                    return s.do_guarded(then, item, now)
+                }
+                .Approve { request_id, agent } => {
+                    s.agents.requests = [r.clone() for r in s.agents.requests if r.id != request_id]
+                    s.say("Approved for $agent", "", .Done, now)
+                }
+            }
+        }
+        other => s.overlay = move other
+    }
+    []
+}
+
+fn Session.edit(mut s: Session, move msg: EditMsg, now: i64) -> Vec<Effect> {
+    if msg is .Cancel { return s.leave(.Close) }
+    let effects: Vec<Effect> = []
+    s.with_editor { mut e =>
+        if !(e.progress is .Working) { effects = e.update(msg.clone(), now) }
+    }
+    effects
+}
+
+priv fn Session.show_generated(mut s: Session, value: str) {
+    s.with_editor { mut e =>
+        let held = std.mem.take(mut e.generator)
+        if move held is .Some(g) {
+            g.value = value.clone()
+            e.generator = .Some(move g)
+        }
+    }
+}

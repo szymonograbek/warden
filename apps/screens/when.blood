@@ -1,0 +1,44 @@
+namespace screens
+
+priv const MINUTE: i64 = 60
+priv const HOUR: i64 = 3600
+priv const DAY: i64 = 86400
+priv const NANOS: i64 = 1_000_000_000
+
+pub fn rfc3339_from_seconds(seconds: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: seconds * NANOS })
+}
+
+pub fn readable_date(rfc3339: str, utc_offset_seconds: i64) -> str {
+    let at = std.time.parse_rfc3339(rfc3339) catch { std.Malformed { .. } => return rfc3339.clone() }
+    std.time.format_civil(std.time.at_offset(at, utc_offset_seconds), "%e %b %Y at %H:%M").trim()
+}
+
+pub fn ago(then: i64, now: i64) -> str {
+    let gone = now - then
+    if gone < MINUTE { return "just now" }
+    if gone < HOUR { return "${gone / MINUTE} min ago" }
+    if gone < DAY { return counted(gone / HOUR, "hour", " ago") }
+    counted(gone / DAY, "day", " ago")
+}
+
+pub fn time_left(until: i64, now: i64) -> str {
+    let left = until - now
+    if left <= 0 { return "Expired" }
+    "${duration(left)} left"
+}
+
+pub fn duration(seconds: i64) -> str {
+    if seconds < MINUTE { return "$seconds s" }
+    if seconds < HOUR { return "${seconds / MINUTE} min" }
+    if seconds < DAY {
+        let minutes = (seconds % HOUR) / MINUTE
+        if minutes == 0 { return counted(seconds / HOUR, "hour", "") }
+        return "${seconds / HOUR} h $minutes min"
+    }
+    counted(seconds / DAY, "day", "")
+}
+
+priv fn counted(n: i64, unit: str, suffix: str) -> str {
+    if n == 1 { "1 $unit$suffix" } else { "$n ${unit}s$suffix" }
+}

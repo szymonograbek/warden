@@ -1,0 +1,131 @@
+namespace screens
+
+@derive(Copy, Eq, Hash)
+pub enum Kind { Login, Note, Card, Identity, SshKey, BankAccount, Passport, DriversLicense }
+
+pub const KINDS: [Kind; 8] = [.Login, .Note, .Card, .Identity, .SshKey, .BankAccount, .Passport, .DriversLicense]
+
+pub fn kind_of(content: vault.Content) -> Kind {
+    match content {
+        .Login(_) => .Login
+        .Note => .Note
+        .Card(_) => .Card
+        .Identity(_) => .Identity
+        .SshKey(_) => .SshKey
+        .BankAccount(_) => .BankAccount
+        .Passport(_) => .Passport
+        .DriversLicense(_) => .DriversLicense
+    }
+}
+
+pub fn Kind.plural(kind: Kind) -> str {
+    match kind {
+        .Login => "Logins"
+        .Note => "Secure notes"
+        .Card => "Cards"
+        .Identity => "Identities"
+        .SshKey => "SSH keys"
+        .BankAccount => "Bank accounts"
+        .Passport => "Passports"
+        .DriversLicense => "Driver licenses"
+    }
+}
+
+pub fn Kind.singular(kind: Kind) -> str {
+    match kind {
+        .Login => "Login"
+        .Note => "Secure note"
+        .Card => "Card"
+        .Identity => "Identity"
+        .SshKey => "SSH key"
+        .BankAccount => "Bank account"
+        .Passport => "Passport"
+        .DriversLicense => "Driver license"
+    }
+}
+
+pub fn blank_item(kind: Kind, folder_id: Option<str>) -> vault.Item {
+    vault.Item {
+        id: ""
+        folder_id: folder_id.clone()
+        organization_id: .None
+        name: ""
+        notes: ""
+        favorite: false
+        reprompt: false
+        content: blank_content(kind)
+        fields: []
+        password_history: []
+        created_at: ""
+        revised_at: ""
+        archived_at: .None
+        deleted_at: .None
+    }
+}
+
+priv fn blank_content(kind: Kind) -> vault.Content {
+    match kind {
+        .Login => .Login(vault.Login {
+            username: "", password: "", password_revised_at: .None, totp: ""
+            sites: [vault.Site { uri: "", matching: .None }]
+            autofill_on_page_load: .None, http_authentication: .None, passkeys: []
+        })
+        .Note => .Note
+        .Card => .Card(vault.Card { cardholder: "", brand: "", number: "", expiry_month: "", expiry_year: "", code: "" })
+        .Identity => .Identity(vault.Identity {
+            title: "", first_name: "", middle_name: "", last_name: "", username: "", company: "", email: "", phone: ""
+            address1: "", address2: "", address3: "", city: "", state: "", postal_code: "", country: ""
+            national_id: "", passport_number: "", license_number: ""
+        })
+        .SshKey => .SshKey(vault.SshKey { private_key: "", public_key: "", fingerprint: "" })
+        .BankAccount => .BankAccount(vault.BankAccount {
+            bank_name: "", name_on_account: "", account_type: "", account_number: "", routing_number: ""
+            branch_number: "", pin: "", swift_code: "", iban: "", bank_phone: ""
+        })
+        .Passport => .Passport(vault.Passport {
+            surname: "", given_name: "", date_of_birth: "", sex: "", birth_place: "", nationality: "", issuing_country: ""
+            passport_number: "", passport_type: "", national_id: "", issuing_authority: "", issued_on: "", expires_on: ""
+        })
+        .DriversLicense => .DriversLicense(vault.DriversLicense {
+            first_name: "", middle_name: "", last_name: "", date_of_birth: "", license_number: "", issuing_country: ""
+            issuing_state: "", issued_on: "", expires_on: "", issuing_authority: "", license_class: ""
+        })
+    }
+}
+
+pub fn title_of(item: vault.Item) -> str {
+    let name = item.name.trim()
+    if name.is_empty() { "Untitled" } else { name }
+}
+
+pub fn subtitle_of(item: vault.Item) -> str {
+    match item.content {
+        .Login(l) => l.username.clone()
+        .Note => first_line(item.notes)
+        .Card(c) => joined([c.brand.clone(), last_four(c.number)])
+        .Identity(i) => joined([i.first_name.clone(), i.last_name.clone()])
+        .SshKey(k) => k.fingerprint.clone()
+        .BankAccount(b) => b.bank_name.clone()
+        .Passport(p) => joined([p.given_name.clone(), p.surname.clone()])
+        .DriversLicense(d) => joined([d.first_name.clone(), d.last_name.clone()])
+    }
+}
+
+priv fn first_line(text: str) -> str {
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if !trimmed.is_empty() { return trimmed }
+    }
+    ""
+}
+
+priv fn joined(parts: Vec<str>) -> str {
+    std.text.join([p.clone() for p in parts if !p.is_empty()], " ")
+}
+
+pub fn last_four(number: str) -> str {
+    let digits: Vec<str> = [std.text.from_scalar(c) for c in number.chars() if c != ' ' && c != '-']
+    if digits.is_empty() { return "" }
+    if digits.len() <= 4 { return "••••" }
+    "•••• ${std.text.join(digits.slice(digits.len() - 4, digits.len()), "")}"
+}
