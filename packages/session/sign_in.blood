@@ -46,7 +46,6 @@ pub enum SecondStep {
     Other { provider: u64 }
 }
 
-/// The code a person typed for the second step.
 pub struct SecondStepCode {
     pub step: SecondStep
     pub code: str

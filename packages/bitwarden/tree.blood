@@ -2,9 +2,7 @@ namespace bitwarden
 
 @derive(Copy, Eq)
 pub enum ItemFormat {
-    /// The whole item is one encrypted blob.
     Sealed
-    /// Every field is encrypted by itself.
     Classic
 }
 

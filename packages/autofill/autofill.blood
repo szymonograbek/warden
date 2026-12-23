@@ -15,7 +15,6 @@ priv fn matches_pattern(pattern: str, address: str) -> bool {
     if compiled is .Some(matcher) { regex.is_match(matcher, address) } else { false }
 }
 
-/// Whether a login saved for `saved` may be offered on the page at `address`.
 pub fn site_matches(saved: vault.Site, address: str) -> bool {
     let .Ok(page) = (try std.url.parse(address)) else { return false }
     if page.scheme != "https" && page.scheme != "http" { return false }

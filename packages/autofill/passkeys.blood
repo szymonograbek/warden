@@ -1,6 +1,5 @@
 namespace autofill
 
-/// What a site asks for when it makes a new passkey.
 pub struct PasskeyCreation {
     pub rp_id: str
     pub rp_name: str

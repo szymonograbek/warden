@@ -28,7 +28,6 @@ pub struct Skin {
     pub digit: ui.Color
     pub symbol: ui.Color
     pub scrim: ui.Color
-    /// What the home indicator covers at the bottom of the screen.
     pub foot: f32
 }
 

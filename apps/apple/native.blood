@@ -20,7 +20,6 @@ pub shareable extern service NativeSys {
 
 priv const MAX_TEXT_BYTES: u64 = 1024 * 1024
 
-/// Reads a text whose length the first call returns.
 pub fn read_text(read: (mut [u8]) -> u64, limit: u64 = MAX_TEXT_BYTES) -> str {
     let out: Vec<u8> = []
     let length = std.num.min(read(mut out.items.slice_mut(0, 0)), limit)
@@ -46,11 +45,9 @@ pub fn usable_biometrics() -> screens.Biometrics needs { NativeSys } {
     }
 }
 
-/// More than any encoded key takes.
 priv const KEY_ROOM: u64 = 128
 priv const KEY_REFUSED: i32 = -2
 
-/// The key in the Keychain, behind Touch ID or Face ID.
 pub layer Keychain: client.KeyStore needs { NativeSys } {
     fn keep(key: [u8]) fails { client.KeyStoreError } { if NativeSys.key_keep(key) != 0 { fail .Unavailable } }
     fn release(reason: str) -> Vec<u8> fails { client.KeyStoreError } {

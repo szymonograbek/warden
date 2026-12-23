@@ -4,7 +4,6 @@ private let green = Color(red: 0.043, green: 0.478, blue: 0.42)
 
 private let lightGreen = Color(red: 0.333, green: 0.761, blue: 0.682)
 
-/// Unlocks when it has to, then lets the person choose.
 struct Picker: View {
     @StateObject var request: Request
     @State private var search = ""

@@ -5,12 +5,10 @@ pub struct Offline {
     pub detail: str
 }
 
-/// The Vaultwarden server of the account in use.
 pub service Server {
     fn send(request: Request, platform: Platform, access_token: Option<str>) -> Response fails { Offline };
 }
 
-/// A signed-in device with its keys in memory.
 pub struct Session {
     pub account: SavedAccount
     /// Whether `account` has changed since it was last written to disk. The caller writes it and clears this.
@@ -42,7 +40,6 @@ pub fn sign_in(address: str, email: str, password: str, device: Device, second_s
     .Done(Session { account, unsaved: true, device: device.clone(), user_key, access_token: .Some(access_token) })
 }
 
-/// Unlocks without a connection.
 pub fn Session.unlock(account: SavedAccount, device: Device, password: str) -> Session fails { UnlockError } {
     Session { account: account.clone(), unsaved: false, device: device.clone(), user_key: account.unlock(password)?, access_token: .None }
 }

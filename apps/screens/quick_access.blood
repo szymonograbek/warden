@@ -1,4 +1,3 @@
-/// The small search panel that opens over any other app.
 namespace screens
 
 pub const QUICK_ROWS: u64 = 7
@@ -107,7 +106,6 @@ priv fn Session.show_and_copy(mut s: Session, id: str, part: Part, now: i64) -> 
     effects
 }
 
-/// Shows an item whichever list the app was on.
 priv fn Session.show_anywhere(mut s: Session, id: str, now: i64) -> Vec<Effect> {
     let effects = s.leave(.Select(id.clone()))
     if s.overlay is .None && !s.lists(id) {

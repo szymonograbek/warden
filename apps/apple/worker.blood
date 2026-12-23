@@ -36,7 +36,6 @@ pub fn ScreenEnd.close(move end: ScreenEnd) {
     std.sync.Channel.release(move done)
 }
 
-/// How a request reaches the server at `address`.
 pub shareable service Network {
     fn send(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline };
 }
@@ -49,7 +48,6 @@ priv layer At(address: str): session.Server needs { Network } {
 
 const AGENT_CHECK_NS: u64 = 1_000_000_000
 
-/// Runs until the screen's end closes.
 pub fn keep_vault(jobs: std.sync.Channel<Job>, done: std.sync.Sink<Done>, folder: str, platform: session.Platform, device_name: str) needs { Network, client.KeyStore, client.Agent, NativeSys, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     let vault = try { client.Client.start(folder, platform, device_name)? } catch {
         std.sys.IoError { .. } | std.os.Errno { .. } => {

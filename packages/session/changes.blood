@@ -7,7 +7,6 @@ pub fn OpenVault.create_item(open: OpenVault, item: vault.Item) -> Request needs
     request(.Post, "/api/ciphers", .Json(open.keys.create_item_request(item, format)?))
 }
 
-/// Replaces an item that this vault was opened with.
 pub fn OpenVault.update_item(open: OpenVault, item: vault.Item) -> Request needs { std.sys.Random } fails { bitwarden.Error, std.os.Errno, NotFound } {
     let stored = open.stored.get(item.id)?
     request(.Put, "/api/ciphers/${item.id}", .Json(open.keys.update_item_request(item, stored)?))

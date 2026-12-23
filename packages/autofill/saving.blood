@@ -8,7 +8,6 @@ pub struct Typed {
     pub old_password: Option<str>
 }
 
-/// What to offer after a person submitted a form.
 @derive(Eq)
 pub enum SaveOffer {
     AlreadySaved

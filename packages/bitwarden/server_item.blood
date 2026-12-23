@@ -11,7 +11,6 @@ priv fn json_flag(json: std.json.Value, name: str) -> bool {
     if json.get_view(name) is .Some(value) { value.as_bool() ?? false } else { false }
 }
 
-/// Opens an item as the server sends it, in either format.
 pub fn Keys.open_item(keys: Keys, stored: std.json.Value) -> vault.Item fails { Error } {
     let organization_id = json_optional_text(stored, "organizationId")?
     let owner = owner_key(keys, organization_id)?
@@ -66,7 +65,6 @@ priv fn write_request(keys: Keys, item: vault.Item, storage: Storage) -> str nee
     std.json.Writer.finish(move writer)
 }
 
-/// The request body that adds `item` to the vault.
 pub fn Keys.create_item_request(keys: Keys, item: vault.Item, format: ItemFormat) -> str needs { std.sys.Random } fails { Error, std.os.Errno } {
     let item_key = SymmetricKey.generate_cbc_hmac()?
     let wrapped = owner_key(keys, item.organization_id)?.wrap_key(item_key)?

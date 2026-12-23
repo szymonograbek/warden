@@ -9,7 +9,6 @@ struct Account {
 class WardenCase: XCTestCase {
     let app = XCUIApplication()
 
-    /// Where a picture's element tree comes from.
     var front: XCUIApplication { app }
 
     override func setUp() { continueAfterFailure = false }

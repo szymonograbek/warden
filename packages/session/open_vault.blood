@@ -7,7 +7,6 @@ pub struct UnreadableItem {
     pub reason: bitwarden.Error
 }
 
-/// The decrypted vault, read from the server's copy.
 pub struct OpenVault {
     pub items: Vec<vault.Item>
     pub folders: Vec<vault.Folder>

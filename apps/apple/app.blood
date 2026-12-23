@@ -131,7 +131,6 @@ priv fn App.sync(mut app: App) -> Act {
     app.ask(.Sync)
 }
 
-/// Runs once a second.
 pub fn App.tick(mut app: App, now: i64, idle_seconds: i64) -> Vec<Act> {
     let acts = app.send(.Host(.Clock(now)))
     if app.model.stage is .Open(session) {

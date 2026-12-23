@@ -10,7 +10,6 @@ pub struct State {
     priv last_ticket: u64
 }
 
-/// What to do with the reply to a request the host is sending.
 priv enum Step {
     Rules { entered: Credentials }
     SignIn { entered: Credentials, rules: session.PasswordRules, master: bitwarden.MasterKey }
@@ -89,7 +88,6 @@ priv fn send(mut state: State, server: str, request: session.Request, with_acces
 
 priv fn done() -> str { "{\"done\":true}" }
 
-/// Tells the host to keep the account on disk.
 priv fn save(account: session.SavedAccount) -> str {
     let writer = std.json.Writer.new()
     writer.begin_object()

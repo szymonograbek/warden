@@ -47,7 +47,6 @@ priv fn share<T: std.Portable + std.Storable + ?Discard>(move value: T, release:
 
 priv fn seconds_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
-/// Runs on its own thread for as long as the app lives.
 @export("warden_keep_vault")
 pub fn warden_keep_vault(jobs_handle: u64, done_handle: u64) {
     let jobs = std.hot.box_into_inner<std.sync.Channel<apple.Job>>(jobs_handle)

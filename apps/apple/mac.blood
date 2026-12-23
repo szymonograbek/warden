@@ -32,7 +32,6 @@ struct Desk {
     reappearing: bool = false
     quick_had_key: bool = false
     quit_by: Option<i64> = .None
-    /// The agents' requests that the person has been told about.
     announced: Vec<str> = []
     share_screen: bool = false
 }

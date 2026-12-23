@@ -171,7 +171,6 @@ pub enum Effect {
     Deny(str)
     Revoke(str)
     Focus(FocusTarget)
-    /// Bring the app's own window forward.
     ShowApp
 }
 

@@ -35,7 +35,6 @@ pub enum Refusal {
     SignedOut
     /// The item changed on the server since this copy was read. Sync and try again.
     OutOfDate
-    /// The server's own explanation.
     Refused { message: str }
     /// The reply is not one a Bitwarden server gives.
     Unreadable

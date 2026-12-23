@@ -7,7 +7,6 @@ private typealias Host = NSHostingController
 private typealias Host = UIHostingController
 #endif
 
-/// Where macOS and iOS enter Warden's AutoFill.
 @objc(WardenProvider)
 final class Provider: ASCredentialProviderViewController {
     private var shown: Request?

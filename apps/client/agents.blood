@@ -7,7 +7,6 @@ pub shareable service Agent {
     fn start();
 }
 
-/// For an iPhone, which has no agent.
 pub layer NoAgent: Agent {
     fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } { fail leases.trouble(.NoAgent, "This device has no agent.") }
     fn start() {}

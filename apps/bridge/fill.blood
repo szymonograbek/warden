@@ -27,7 +27,6 @@ priv fn offered(state: State, json: std.json.Value) -> Vec<vault.Item> fails { P
     autofill.logins_in_frame(unlocked(state)?.items, address, optional_text(json, "top") ?? address)
 }
 
-/// The logins for a page, without their passwords.
 priv fn logins(state: State, json: std.json.Value) -> str fails { Problem } {
     let writer = std.json.Writer.new()
     writer.begin_object()

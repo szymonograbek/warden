@@ -58,7 +58,6 @@ final class Request: ObservableObject {
         }
     }
 
-    /// The site that a new passkey is for.
     var newPasskeySite: String? { if case .newPasskey(let request) = want { identity(of: request).relyingPartyIdentifier } else { nil } }
 
     func cancel(_ code: ASExtensionError.Code = .userCanceled) { context?.cancelRequest(withError: ASExtensionError(code)) }
