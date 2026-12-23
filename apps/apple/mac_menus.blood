@@ -1,0 +1,113 @@
+/// The menu bar, the menu bar item, and what the system tells the app.
+namespace apple.mac
+
+@derive(Copy, Eq)
+enum Command {
+    Open, Quick, Lock, NewItem, Save, Search, Sync, Edit, Favorite, Archive, Trash, CopyMain, CopyUsername, CopyCode, Quit
+    WentAway, ThemeChanged, BecameActive
+}
+
+/// What must be true for a menu item to be usable. Each step includes the ones before it.
+@derive(Copy, Eq)
+enum Standing { Any, VaultOpen, ItemChosen }
+
+/// An empty menu is the menu bar item's, an empty title a separator. The key is a character, always with Command.
+struct MenuItem { menu: str, title: str, key: u32 = 0, mods: u32 = 0, needs: Standing = .Any, command: Command = .Open }
+
+const SHIFT: u32 = 1
+const OPTION: u32 = 2
+
+const MENU_ITEMS: [MenuItem; 26] = [
+    MenuItem { menu: "Warden", title: "Quick Access", key: ' ', mods: SHIFT, command: .Quick }
+    MenuItem { menu: "Warden", title: "Lock", key: 'l', needs: .VaultOpen, command: .Lock }
+    MenuItem { menu: "Warden", title: "" }
+    MenuItem { menu: "File", title: "New Item…", key: 'n', needs: .VaultOpen, command: .NewItem }
+    MenuItem { menu: "File", title: "Save", key: 's', needs: .VaultOpen, command: .Save }
+    MenuItem { menu: "File", title: "" }
+    MenuItem { menu: "File", title: "Sync Now", key: 'r', needs: .VaultOpen, command: .Sync }
+    MenuItem { menu: "Edit", title: "" }
+    MenuItem { menu: "Edit", title: "Find", key: 'f', needs: .VaultOpen, command: .Search }
+    MenuItem { menu: "Item", title: "Copy Main Value", needs: .ItemChosen, command: .CopyMain }
+    MenuItem { menu: "Item", title: "Copy Username", key: 'c', mods: SHIFT, needs: .VaultOpen, command: .CopyUsername }
+    MenuItem { menu: "Item", title: "Copy One-Time Code", key: 'c', mods: OPTION, needs: .VaultOpen, command: .CopyCode }
+    MenuItem { menu: "Item", title: "" }
+    MenuItem { menu: "Item", title: "Edit", key: 'e', needs: .ItemChosen, command: .Edit }
+    MenuItem { menu: "Item", title: "Add or Remove Favorite", needs: .ItemChosen, command: .Favorite }
+    MenuItem { menu: "Item", title: "Archive", needs: .ItemChosen, command: .Archive }
+    MenuItem { menu: "Item", title: "Move to Trash", needs: .ItemChosen, command: .Trash }
+    MenuItem { menu: "Window", title: "" }
+    MenuItem { menu: "Window", title: "Warden", key: '0', command: .Open }
+    MenuItem { menu: "", title: "Open Warden", command: .Open }
+    MenuItem { menu: "", title: "Quick Access", key: ' ', mods: SHIFT, command: .Quick }
+    MenuItem { menu: "", title: "" }
+    MenuItem { menu: "", title: "Lock", needs: .VaultOpen, command: .Lock }
+    MenuItem { menu: "", title: "" }
+    MenuItem { menu: "", title: "Quit Warden", command: .Quit }
+    MenuItem { menu: "Warden", title: "Quit Warden", key: 'q', command: .Quit }
+]
+
+priv const SYSTEM_WENT_AWAY: u32 = 1001
+priv const SYSTEM_THEME_CHANGED: u32 = 1002
+priv const SYSTEM_BECAME_ACTIVE: u32 = 1003
+priv const SYSTEM_REOPENED: u32 = 1004
+
+fn add_menus() needs { NativeMac } {
+    for i in 0..MENU_ITEMS.len() {
+        let item = MENU_ITEMS[i]
+        NativeMac.add_menu_item(item.menu, item.title, item.key, item.mods, item.needs.rank(), i.to_u32() + 1)
+    }
+}
+
+fn command_for(code: u32) -> Option<Command> {
+    match code {
+        SYSTEM_WENT_AWAY => .Some(.WentAway)
+        SYSTEM_THEME_CHANGED => .Some(.ThemeChanged)
+        SYSTEM_BECAME_ACTIVE => .Some(.BecameActive)
+        SYSTEM_REOPENED => .Some(.Open)
+        _ => if code >= 1 && code.to_u64() <= MENU_ITEMS.len() { .Some(MENU_ITEMS[code.to_u64() - 1].command) } else { .None }
+    }
+}
+
+priv fn Standing.rank(s: Standing) -> u32 {
+    match s {
+        .Any => 0
+        .VaultOpen => 1
+        .ItemChosen => 2
+    }
+}
+
+fn Desk.standing(d: Desk) -> u32 {
+    let standing: Standing = match d.app.model.stage {
+        .Open(session) => if session.selected is .Some(_) { .ItemChosen } else { .VaultOpen }
+        .Starting | .SignIn(_) | .Locked(_) => .Any
+    }
+    standing.rank()
+}
+
+fn Desk.obey(mut d: Desk, command: Command) needs { std.sys.Clock, apple.NativeSys } {
+    let in_quick = d.app.model.quick is .Some(_)
+    let acts: Vec<apple.Act> = match command {
+        .Open => [.ShowApp]
+        .Quick => d.app.send(.Quick(.Toggle))
+        .Lock => d.app.send(.Browse(.Lock))
+        .NewItem => d.app.send(.Browse(.PickType))
+        .Save => d.app.send(.Edit(.Save))
+        .Search => d.app.send(.Browse(.FocusSearch))
+        .Sync => d.app.send(.Browse(.Sync))
+        .Edit => d.app.send(.Browse(.Edit))
+        .Favorite => d.app.send(.Browse(.ToggleFavorite))
+        .Archive => d.app.send(.Browse(.Archive))
+        .Trash => d.app.send(.Browse(.Trash))
+        .CopyMain => d.app.send(if in_quick { .Quick(.CopyMain) } else { .Browse(.CopyMain) })
+        .CopyUsername => d.app.send(if in_quick { .Quick(.CopyUsername) } else { .Browse(.CopyUsername) })
+        .CopyCode => d.app.send(if in_quick { .Quick(.CopyCode) } else { .Browse(.CopyCode) })
+        .Quit => {
+            d.quit_by = .Some(seconds_now() + QUIT_WAIT_SECONDS)
+            []
+        }
+        .WentAway => d.app.lock()
+        .ThemeChanged => d.app.send(.Host(.Changed(screens.Environment { theme: apple.theme(), ..d.app.model.environment })))
+        .BecameActive => d.app.became_active()
+    }
+    d.act(move acts)
+}

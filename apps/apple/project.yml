@@ -1,0 +1,51 @@
+name: Warden
+options:
+  bundleIdPrefix: com.ograbek
+  deploymentTarget: { macOS: "15.0", iOS: "18.0" }
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+configs: { Debug: debug, Release: release }
+include:
+  - path: signing/${WARDEN_SIGNING}.yml
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    PRODUCT_NAME: Warden
+    CLANG_ENABLE_OBJC_ARC: YES
+    CLANG_ENABLE_MODULES: YES
+    GCC_C_LANGUAGE_STANDARD: c23
+    ENABLE_HARDENED_RUNTIME: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    ARCHS: arm64
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    HEADER_SEARCH_PATHS: [$(SRCROOT)/../../build/apple/ui, $(SRCROOT)/../../build/apple/ui/mac, $(SRCROOT)/../../build/apple/ui/ios, $(SRCROOT)/../../build/apple/$(PLATFORM_NAME)]
+    LIBRARY_SEARCH_PATHS: [$(SRCROOT)/../../build/apple/$(PLATFORM_NAME)]
+  configs:
+    Debug: { GCC_PREPROCESSOR_DEFINITIONS: [DEBUG=1] }
+
+targets:
+  WardenMac:
+    type: application
+    platform: macOS
+    sources:
+      - icon/AppIcon.icon
+      - native/main_mac.m
+      - native/drive_mac.m
+    info:
+      path: ../../build/apple/Mac-Info.plist
+      properties:
+        CFBundleDisplayName: Warden
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.utilities
+        NSHumanReadableCopyright: ""
+        WardenConfiguration: $(CONFIGURATION)
+        WardenAppGroup: $(WARDEN_APP_GROUP)
+        WardenKeychainGroup: $(WARDEN_KEYCHAIN_GROUP)
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.ograbek.warden
+      LD_RUNPATH_SEARCH_PATHS: ["@executable_path/../Frameworks"]
+    dependencies:
+      - { framework: ../../build/apple/macosx/libwarden.dylib, embed: true }
+      - { sdk: AppKit.framework }

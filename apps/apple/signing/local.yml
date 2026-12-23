@@ -1,0 +1,5 @@
+# Runs on this Mac and in the simulator without an Apple account.
+settings:
+  base:
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
