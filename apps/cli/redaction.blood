@@ -1,0 +1,157 @@
+namespace warden
+
+priv const SHORTEST_ENCODED_PIECE: u64 = 4
+priv const SHORTEST_LINE: u64 = 12
+priv const BASE64_LINE_WIDTHS: [u64; 2] = [64, 76]
+
+pub struct HiddenValue {
+    pub label: str
+    pub value: str
+}
+
+priv struct Spelling {
+    bytes: Vec<u8>
+    label: str
+}
+
+pub struct Redactor {
+    priv spellings: Vec<Spelling>
+    priv is_first_byte: [bool; 256]
+    priv unread: std.bytes.Bytes
+    priv hidden_ahead: u64
+}
+
+pub fn Redactor.new(values: [HiddenValue]) -> Redactor {
+    let spellings: Vec<Spelling> = []
+    let is_first_byte: [bool; 256] = [false; 256]
+    for hidden in values {
+        for text in spellings_of(hidden.value) {
+            is_first_byte[text.byte(0).to_u64()] = true
+            spellings.push(Spelling { bytes: std.bytes.of_str(text), label: hidden.label.clone() })
+        }
+    }
+    Redactor { spellings, is_first_byte, unread: std.bytes.Bytes.new(), hidden_ahead: 0 }
+}
+
+pub fn Redactor.push(mut redactor: Redactor, output: [u8]) -> Vec<u8> {
+    redactor.unread.push_bytes(output)
+    redactor.release(false)
+}
+
+pub fn Redactor.finish(mut redactor: Redactor) -> Vec<u8> { redactor.release(true) }
+
+pub fn Redactor.is_holding(redactor: Redactor) -> bool { !redactor.unread.is_empty() }
+
+priv struct Match {
+    length: u64
+    label: str
+    may_grow: bool
+}
+
+priv fn Redactor.match_at(redactor: Redactor, at: u64) -> Match {
+    let ahead = redactor.unread.view_of()[at..]
+    let found = Match { length: 0, label: "", may_grow: false }
+    if !redactor.is_first_byte[ahead[0].to_u64()] { return found }
+    for spelling in redactor.spellings {
+        let length = spelling.bytes.len()
+        if length <= ahead.len() {
+            if length > found.length && ahead.starts_with(spelling.bytes) {
+                found.length = length
+                found.label = spelling.label.clone()
+            }
+        } else if spelling.bytes.view_of().starts_with(ahead) {
+            found.may_grow = true
+        }
+    }
+    found
+}
+
+priv fn Redactor.release(mut redactor: Redactor, is_end: bool) -> Vec<u8> {
+    let safe = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let hidden_until = redactor.hidden_ahead
+    while at < redactor.unread.len() {
+        let found = redactor.match_at(at)
+        if found.may_grow && !is_end { break }
+        if found.length > 0 {
+            if at >= hidden_until { safe.push_str("[${found.label} hidden by Warden]") }
+            hidden_until = std.num.max(hidden_until, at + found.length)
+        }
+        if at >= hidden_until { safe.push_byte(redactor.unread.view_of()[at]) }
+        at += 1
+    }
+    redactor.unread.consume(at)
+    redactor.hidden_ahead = hidden_until.saturating_sub(at)
+    std.bytes.Bytes.into_vec(move safe)
+}
+
+priv fn spellings_of(value: str) -> Vec<str> {
+    if value.is_empty() { return [] }
+    let texts = [value.clone(), value.replace("\n", "\r\n")].to_vec()
+    for line in value.lines() { if line.len() >= SHORTEST_LINE { texts.push(line.clone()) } }
+    texts.append_cloned(percent_spellings(value))
+    texts.append_cloned(json_spellings(value))
+    texts.append_cloned(base64_spellings(value))
+    let distinct: Set<str> = Set.new()
+    for text in texts { distinct.insert(text.clone()) }
+    distinct.items()
+}
+
+priv fn percent_spellings(value: str) -> Vec<str> {
+    let upper = ""
+    std.enc.push_percent(mut upper, value, .Component)
+    let lower = lowercase_percent_digits(upper)
+    [upper, lower, upper.replace("%20", "+"), lower.replace("%20", "+")]
+}
+
+priv fn lowercase_percent_digits(encoded: str) -> str {
+    let lowered = std.bytes.Bytes.new()
+    let digits_left: u64 = 0
+    for byte in std.bytes.of_str(encoded) {
+        let is_upper_digit = digits_left > 0 && byte >= 'A' && byte <= 'F'
+        lowered.push_byte(if is_upper_digit { byte + 32 } else { byte })
+        digits_left = if byte == '%' { 2 } else { digits_left.saturating_sub(1) }
+    }
+    std.bytes.Bytes.into_str_lossy(move lowered)
+}
+
+priv fn json_spellings(value: str) -> Vec<str> {
+    let ascii_only = std.bytes.Bytes.new()
+    std.json.push_str_with(mut ascii_only, value, std.json.PutStrOptions { escape_del: true, escape_non_ascii: true })
+    let plain = without_quotes(std.json.encode(value))
+    let ascii = without_quotes(std.bytes.Bytes.into_str_lossy(move ascii_only))
+    [plain, ascii, plain.replace("/", "\\/"), ascii.replace("/", "\\/")]
+}
+
+priv fn without_quotes(quoted: str) -> str { quoted[1..quoted.len() - 1].clone() }
+
+priv fn base64_spellings(value: str) -> Vec<str> {
+    let texts: Vec<str> = []
+    for alphabet in [std.enc.Base64.Standard, std.enc.Base64.Url] {
+        let whole = std.enc.base64_str(value, alphabet)
+        texts.push(whole.clone())
+        texts.push(whole.replace("=", ""))
+        for width in BASE64_LINE_WIDTHS {
+            for start in 0..whole.len() / width + 1 {
+                let line = whole[std.num.min(start * width, whole.len())..std.num.min((start + 1) * width, whole.len())]
+                if line.len() >= SHORTEST_LINE { texts.push(line.clone()) }
+            }
+        }
+        for bytes_before in 0u64..3 {
+            let piece = base64_inside_longer_text(value, bytes_before, alphabet)
+            if piece.len() >= SHORTEST_ENCODED_PIECE { texts.push(piece) }
+        }
+    }
+    texts
+}
+
+priv fn base64_inside_longer_text(value: str, bytes_before: u64, alphabet: std.enc.Base64) -> str {
+    let shifted = std.bytes.Bytes.new()
+    for _ in 0..bytes_before { shifted.push_byte(0) }
+    shifted.push_str(value)
+    let encoded = std.enc.base64_str(shifted, alphabet).replace("=", "")
+    let letters_shared_before = if bytes_before == 0 { 0 } else { bytes_before + 1 }
+    let letters_shared_after: u64 = if shifted.len() % 3 == 0 { 0 } else { 1 }
+    let end = encoded.len() - letters_shared_after
+    if letters_shared_before >= end { "" } else { encoded[letters_shared_before..end].clone() }
+}

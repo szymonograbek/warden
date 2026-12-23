@@ -1,0 +1,43 @@
+namespace warden
+
+/// Warden keeps an unlocked vault for this computer and lends its secrets.
+@derive(cli.Command)
+pub enum Words {
+    /// Say hello
+    Status
+    /// Show an item
+    Show {
+        @cli.Command(positional: true, value_name: "ITEM")
+        item: str,
+        @cli.Command(help: "Print the hidden values")
+        reveal: cli.Toggle,
+    }
+    /// Leases
+    Lease { action: LeaseWords }
+}
+
+/// Leases for agents
+@derive(cli.Command)
+pub enum LeaseWords {
+    /// List leases
+    List
+    /// Ask
+    Request {
+        @cli.Command(positional: true, value_name: "ITEM")
+        items: Vec<str>,
+        reason: str,
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        cli.run_as<Words>("warden", "0.1.0") { command =>
+            match command {
+                .Status => std.sys.Stdio.eprintln("status")
+                .Show { item, reveal } => std.sys.Stdio.eprintln("show $item ${reveal.on}")
+                .Lease { .. } => std.sys.Stdio.eprintln("lease")
+            }
+            0
+        }
+    }
+}

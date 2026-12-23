@@ -1,5 +1,5 @@
 Workspace {
-    members: ["packages/cipher", "packages/otp", "packages/ssh", "packages/webauthn", "packages/vault", "packages/bitwarden", "packages/session", "packages/connection", "packages/dotenv"]
+    members: ["apps/cli", "packages/cipher", "packages/otp", "packages/ssh", "packages/webauthn", "packages/vault", "packages/bitwarden", "packages/session", "packages/connection", "packages/dotenv"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }

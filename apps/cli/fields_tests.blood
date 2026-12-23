@@ -1,0 +1,73 @@
+namespace warden
+
+priv fn item_named(id: str, name: str, move content: vault.Content) -> vault.Item {
+    vault.Item {
+        id: id.clone()
+        folder_id: .None
+        organization_id: .None
+        name: name.clone()
+        notes: ""
+        favorite: false
+        reprompt: false
+        content
+        fields: []
+        password_history: []
+        created_at: ""
+        revised_at: ""
+        archived_at: .None
+        deleted_at: .None
+    }
+}
+
+priv fn login_named(id: str, name: str) -> vault.Item {
+    item_named(id, name, .Login(vault.Login {
+        username: "ada"
+        password: "hunter2"
+        password_revised_at: .None
+        totp: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        sites: []
+        autofill_on_page_load: .None
+        http_authentication: .None
+        passkeys: []
+    }))
+}
+
+test "an item is found by id, by name, then by name in any case" {
+    let items = [login_named("1", "GitHub"), login_named("2", "github"), login_named("3", "Mail"), login_named("4", "Twice"), login_named("5", "Twice")]
+    assert find_item(items, "3")?.name == "Mail"
+    assert find_item(items, "github")?.id == "2"
+    assert find_item(items, "mail")?.id == "3"
+    assert (try find_item(items, "GITHUB")) is .Err(.SeveralItems { .. })
+    assert (try find_item(items, "Twice")) is .Err(.SeveralItems { .. })
+    assert (try find_item(items, "Nothing")) is .Err(.NoItem { .. })
+}
+
+test "a field gives its value, a custom one before a built-in one" {
+    let item = login_named("1", "GitHub")
+    assert field_named(item, "password", 0)?.value == "hunter2"
+    assert field_named(item, "code", 59)?.value == "287082"
+    item.fields = [vault.Field { name: "password", value: .Hidden("custom") }, vault.Field { name: "twice", value: .Text("a") }, vault.Field { name: "twice", value: .Text("b") }]
+    assert field_named(item, "password", 0)?.value == "custom"
+    assert (try field_named(item, "twice", 0)) is .Err(.SeveralFields { .. })
+    assert (try field_named(item, "missing", 0)) is .Err(.NoField { .. })
+}
+
+test "field names never include values, and empty fields are left out" {
+    let names = field_names(login_named("1", "GitHub"))
+    let expected: Vec<str> = ["username", "password", "totp", "code"]
+    assert names == expected
+}
+
+test "text from other programs cannot move the cursor or reorder what is shown" {
+    assert on_one_line("a\u{1b}[2Jb\nc\u{202e}d", 100) == "a\u{FFFD}[2Jb\u{FFFD}c\u{FFFD}d"
+    assert on_one_line("żółw", 3) == "żół…"
+}
+
+test "a password has the asked length and only characters that are hard to misread" {
+    let random: [u8; 160] = [0; 160]
+    for at in 0u64..160 { random[at] = (at * 37 % 251).to_u8() }
+    let password = password_from(random, false)
+    assert password.len() == 20
+    for byte in std.bytes.of_str(password) { assert byte != 'O' && byte != '0' && byte != 'l' && byte != 'I' && byte != '1' && byte != '!' }
+    assert password_from(random, true) != password
+}
