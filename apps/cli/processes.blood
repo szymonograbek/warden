@@ -1,0 +1,114 @@
+namespace warden
+
+priv const MAX_ANCESTORS: u64 = 5
+priv const SOL_LOCAL: i32 = 0
+priv const LOCAL_PEERPID: i32 = 2
+priv const PROC_PIDTBSDINFO: i32 = 3
+priv const BSD_INFO_BYTES: i32 = 136
+
+@derive(Eq, Show)
+pub struct ProcessInfo {
+    pub name: str
+    pub parent: i32
+}
+
+pub struct Requester {
+    pub chain: str
+    pub name: str
+}
+
+priv const STEPPING_STONES: [str; 12] = ["warden", "sh", "bash", "zsh", "fish", "dash", "env", "login", "ssh", "ssh-keygen", "git", "sudo"]
+
+@repr(C)
+priv struct BsdInfo {
+    flags: u32
+    status: u32
+    exit_status: u32
+    pid: u32
+    parent: u32
+    ids: [u32; 7]
+    command: [u8; 16]
+    name: [u8; 32]
+    counts: [u32; 5]
+    nice: i32
+    started_seconds: u64
+    started_microseconds: u64
+}
+
+pub extern service DarwinProcesses {
+    @target(os: "macos")
+    fn getsockopt(fd: i32, level: i32, name: i32, mut value: i32, mut length: u32) -> i32 fails { std.os.Errno } = "getsockopt";
+    @target(os: "macos")
+    fn proc_pidinfo(pid: i32, flavor: i32, argument: u64, mut info: BsdInfo, size: i32) -> i32 = "proc_pidinfo";
+}
+
+pub fn peer_process(connection: std.os.Fd) -> Option<i32> needs { std.sys.Unix, DarwinProcesses } {
+    if std.os.target() is .MacOs {
+        let pid: i32 = 0
+        let length: u32 = 4
+        try { let _ = DarwinProcesses.getsockopt(connection.borrow().raw_fd(), SOL_LOCAL, LOCAL_PEERPID, mut pid, mut length)? } catch { std.os.Errno { .. } => return .None }
+        .Some(pid)
+    } else {
+        if (try std.sys.Unix.peer(connection)) is .Ok(peer) { peer.pid() } else { .None }
+    }
+}
+
+pub fn describe_process(pid: Option<i32>) -> Requester needs { std.sys.Fs, DarwinProcesses } {
+    let .Some(first) = pid else { return Requester { chain: "an unknown process", name: "An unknown program" } }
+    let found: Vec<(str, i32)> = []
+    let current = first
+    while current > 1 && found.len() < MAX_ANCESTORS {
+        let .Some(info) = process_info(current) else { break }
+        found.push((leases.on_one_line(info.name, 40), current))
+        current = info.parent
+    }
+    if found.is_empty() { return Requester { chain: "process $first", name: "Process $first" } }
+    requester_from(found)
+}
+
+pub fn requester_from(callers: [(str, i32)]) -> Requester {
+    let chain: Vec<str> = []
+    for (name, pid) in callers { chain.push("$name ($pid)") }
+    let name = callers[0].0.clone()
+    for (candidate, _) in callers {
+        let bare = if candidate.starts_with("-") { candidate[1..] } else { candidate[..] }
+        if !STEPPING_STONES.to_vec().contains(bare) {
+            name = bare.clone()
+            break
+        }
+    }
+    Requester { chain: std.text.join(chain, " < "), name }
+}
+
+priv fn process_info(pid: i32) -> Option<ProcessInfo> needs { std.sys.Fs, DarwinProcesses } {
+    if std.os.target() is .MacOs { return darwin_process_info(pid) }
+    let read: Option<str> = try std.sys.Fs.read_text("/proc/$pid/stat")
+    if read is .Some(stat) { parse_process_stat(stat) } else { .None }
+}
+
+pub fn parse_process_stat(stat: str) -> Option<ProcessInfo> {
+    let bytes = std.bytes.of_str(stat)
+    let open = stat.find("(") catch { NotFound {} => return .None }
+    let close = bytes.len()
+    while close > open && bytes[close - 1] != ')' { close -= 1 }
+    if close <= open + 1 { return .None }
+    let after = stat[close..].trim().split(" ")
+    let parsed: Option<i64> = try std.num.parse_i64(after.get(1) ?? "")
+    let .Some(parent) = parsed else { return .None }
+    .Some(ProcessInfo { name: stat[open + 1..close - 1].clone(), parent: parent.to_i32() })
+}
+
+priv fn darwin_process_info(pid: i32) -> Option<ProcessInfo> needs { DarwinProcesses } {
+    let info = BsdInfo { flags: 0, status: 0, exit_status: 0, pid: 0, parent: 0, ids: [0; 7], command: [0; 16], name: [0; 32], counts: [0; 5], nice: 0, started_seconds: 0, started_microseconds: 0 }
+    let written: i32 = 0
+    if std.os.target() is .MacOs { written = DarwinProcesses.proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, mut info, BSD_INFO_BYTES) }
+    if written != BSD_INFO_BYTES { return .None }
+    let name = if info.name[0] == 0 { text_before_zero(info.command[..]) } else { text_before_zero(info.name[..]) }
+    .Some(ProcessInfo { name, parent: info.parent.to_i32() })
+}
+
+priv fn text_before_zero(bytes: [u8]) -> str {
+    let length: u64 = 0
+    while length < bytes.len() && bytes[length] != 0 { length += 1 }
+    std.text.from_utf8_slice(bytes[..length]) ?? "?"
+}

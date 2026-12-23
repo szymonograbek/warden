@@ -1,0 +1,229 @@
+namespace warden
+
+priv const NOW: u64 = 1_000
+priv const SAVED_ACCOUNT: str = "{\"version\":1,\"server\":\"https://vault.example.com\",\"email\":\"ada@example.com\",\"deviceId\":\"device\",\"salt\":\"ada@example.com\",\"kdf\":0,\"kdfIterations\":5000,\"userKey\":\"2.AAECAwQFBgcICQoLDA0ODw==|dCx/wupQykFDE2uoMAoUASCcuvyoptBAtlT9fYzTW6l3jLSwakfREqde6Wrzj1nnEGLDUXgumXB3N7nFw0IHAfUb5j3fns13tYiaAtQj0cA=|IE8gAged+lvOTgCfsU6953kAfI27Qi7Ui+hn4TLIn74=\",\"refreshToken\":\"\",\"sync\":\"{\\\"profile\\\":{}}\"}"
+priv const PERSON: u64 = 1
+priv const PROGRAM: u64 = 2
+
+priv fn ssh_item(id: str, name: str, seed: u8) -> vault.Item {
+    let key = ssh.Ed25519Key.from_seed([seed; 32])
+    item_named(id, name, .SshKey(vault.SshKey { private_key: key.to_openssh(name, 7), public_key: "", fingerprint: "" }))
+}
+
+priv fn unlocked_agent(items: [vault.Item]) -> Agent fails { session.UnlockError, session.Refusal } {
+    let account = session.SavedAccount.from_text(SAVED_ACCOUNT)?
+    let live = session.Session.unlock(account, session.Device { platform: .CommandLine, name: "", id: "" }, "test password")?
+    let open = live.open_vault()?
+    open.items = items.to_vec()
+    let agent = Agent.new(.Some(account), [])
+    agent.asked(PERSON, .Unlock { proof: .Password { text: "right" }, seconds: 3600 })
+    let _ = agent.next_job(NOW, "")
+    agent.finish(.Opened { live, open, item_id: "" }, NOW)
+    agent.tick(NOW)
+    let _ = agent.next_job(NOW, "")
+    agent.finish(.Failed(leases.trouble(.Offline, "no network")), NOW)
+    let _ = agent.take_answers()
+    let _ = agent.take_audit(NOW)
+    agent
+}
+
+priv fn Agent.asked(mut agent: Agent, connection: u64, request: leases.Request) { agent.asked_at(connection, request, NOW) }
+
+priv fn Agent.asked_at(mut agent: Agent, connection: u64, request: leases.Request, now: u64) {
+    agent.ask(Question { connection, requester: Requester { chain: "claude (7)", name: "claude" }, request: request.clone() }, now, "lease-$now")
+}
+
+priv fn Agent.only_reply(mut agent: Agent) -> leases.Reply fails { NotFound } {
+    let answers = agent.take_answers()
+    if answers.len() != 1 { fail NotFound {} }
+    if answers[0].reply is .Client(reply) { reply.clone() } else { fail NotFound {} }
+}
+
+priv fn read_password(lease: str, purpose: leases.Purpose) -> leases.Request {
+    .ReadFields { lease: lease.clone(), fields: [leases.FieldRef { item: "GitHub", field: "password" }], purpose, program: "gh" }
+}
+
+priv fn Agent.user_key(agent: Agent) -> str {
+    if agent.unlocked is .Some(held) { std.enc.base64_str(held.live.user_key.to_encoded(), .Standard) } else { "" }
+}
+
+priv fn Agent.approve(mut agent: Agent, lease: str, move result: JobResult) {
+    agent.asked(PERSON, .ApproveLease { lease: lease.clone(), proof: .Password { text: "typed" } })
+    let _ = agent.next_job(NOW, "")
+    agent.finish(move result, NOW)
+}
+
+priv fn request_github(may_read: bool) -> leases.Request { .RequestLease { items: ["GitHub"], may_read, reason: "open a pull request", seconds: 600 } }
+
+test "a lease gives nothing before approval, its item after it, and nothing once the vault locks" {
+    let agent = unlocked_agent([login_named("1", "GitHub"), login_named("2", "Bank")])?
+    agent.asked(PROGRAM, request_github(false))
+    assert agent.only_reply()? is .Lease { .. }
+    agent.asked(PROGRAM, read_password("lease-1000", .Run))
+    assert agent.only_reply()? is .Failed { problem: .LeaseRefused, .. }
+
+    agent.approve("lease-1000", .ProofIsRight)
+    assert agent.only_reply()? is .Lease { .. }
+    agent.asked(PROGRAM, read_password("lease-1000", .Run))
+    assert agent.only_reply()? == leases.Reply.Values { values: [leases.FieldValue { value: "hunter2", is_hidden: true }] }
+    agent.asked(PROGRAM, read_password("lease-1000", .Read))
+    assert agent.only_reply()? is .Failed { problem: .LeaseRefused, .. }
+    agent.asked(PROGRAM, .ReadFields { lease: "lease-1000", fields: [leases.FieldRef { item: "Bank", field: "password" }], purpose: .Run, program: "" })
+    assert agent.only_reply()? is .Failed { problem: .LeaseRefused, .. }
+
+    agent.asked(PERSON, .Lock)
+    assert agent.only_reply()? is .Done
+    agent.asked(PROGRAM, read_password("lease-1000", .Run))
+    assert agent.only_reply()? is .Failed { problem: .Locked, .. }
+}
+
+test "a wrong master password approves nothing, and repeated ones have to wait" {
+    let agent = unlocked_agent([login_named("1", "GitHub")])?
+    agent.asked(PROGRAM, request_github(false))
+    let _ = agent.take_answers()
+    for _ in 0..3 {
+        agent.approve("lease-1000", .ProofIsWrong)
+        assert agent.only_reply()? is .Failed { problem: .WrongPassword, .. }
+    }
+    agent.asked(PERSON, .ApproveLease { lease: "lease-1000", proof: .Password { text: "right" } })
+    assert agent.next_job(NOW, "").is_none()
+    assert agent.only_reply()? is .Failed { problem: .WrongPassword, .. }
+    agent.asked(PROGRAM, read_password("lease-1000", .Run))
+    assert agent.only_reply()? is .Failed { problem: .LeaseRefused, .. }
+}
+
+test "waiting for a lease ends when it is answered or the time is up" {
+    let agent = unlocked_agent([login_named("1", "GitHub")])?
+    agent.asked(PROGRAM, request_github(false))
+    let _ = agent.take_answers()
+    agent.asked(PROGRAM, .AwaitLease { lease: "lease-1000", seconds: 30 })
+    assert agent.take_answers().is_empty()
+    agent.tick(NOW + 30)
+    let .Lease { lease } = agent.only_reply()? else { fail NotFound {} }
+    assert lease.is_waiting()
+    agent.asked(PROGRAM, .AwaitLease { lease: "lease-1000", seconds: 30 })
+    agent.asked(PERSON, .DenyLease { lease: "lease-1000" })
+    assert agent.take_answers().len() == 2
+}
+
+test "the vault locks by itself, also while a change is being saved" {
+    let agent = unlocked_agent([login_named("1", "GitHub")])?
+    agent.asked(PROGRAM, request_github(false))
+    agent.asked(PERSON, .TrashItem { item: "GitHub", password: "typed" })
+    assert agent.next_job(NOW, "").is_some()
+    let _ = agent.take_answers()
+    agent.tick(NOW + 3600)
+    agent.finish(.ProofIsRight, NOW + 3600)
+    assert agent.only_reply()? is .Failed { problem: .Locked, .. }
+    agent.asked_at(PERSON, .Status, NOW + 3600)
+    let .Status { status } = agent.only_reply()? else { fail NotFound {} }
+    assert status.locks_at.is_none() && status.active_leases == 0 && status.waiting_leases == 0
+}
+
+test "deleting for good needs the password and reaches items in the trash" {
+    let trashed = login_named("1", "GitHub")
+    trashed.deleted_at = .Some("2026-01-01T00:00:00Z")
+    let agent = unlocked_agent([trashed])?
+    agent.asked(PERSON, .DeleteForever { item: "GitHub", password: "typed" })
+    let .Some(.Change { password, change, .. }) = agent.next_job(NOW, "") else { fail NotFound {} }
+    assert password is .Some("typed") && change is .DeleteForever("1")
+    agent.finish(.ProofIsWrong, NOW)
+    assert agent.only_reply()? is .Failed { problem: .WrongPassword, .. }
+}
+
+test "the audit log names items and never holds a value" {
+    let agent = unlocked_agent([login_named("1", "GitHub")])?
+    agent.asked(PROGRAM, request_github(true))
+    agent.approve("lease-1000", .ProofIsRight)
+    agent.asked(PROGRAM, read_password("lease-1000", .Read))
+    let lines = ""
+    for entry in agent.take_audit(NOW) { lines.push(entry.to_line("now")) }
+    assert lines.contains("GitHub/password") && lines.contains("approved") && lines.contains("requested")
+    assert !lines.contains("hunter2") && !lines.contains("typed")
+}
+
+priv fn login_request(key: ssh.Ed25519Key) -> ssh.SignRequest { ssh.SignRequest { key_blob: key.public_key().blob().to_vec(), data: b"unrecognised".to_vec(), rsa_digest: .None } }
+
+priv fn Agent.only_ssh_reply(mut agent: Agent) -> ssh.AgentReply fails { NotFound } {
+    for answer in agent.take_answers() { if answer.reply is .Ssh(reply) { return reply.clone() } }
+    fail NotFound {}
+}
+
+test "an SSH key signs once when a person approves, and freely under a lease" {
+    let agent = unlocked_agent([ssh_item("1", "Deploy key", 3)])?
+    let key = ssh.Ed25519Key.from_seed([3; 32])
+    let wanted = login_request(key)
+    let signature = ssh.AgentReply.Signature(key.sign(wanted.data))
+    agent.ask_ssh(9, Requester { chain: "ssh (8) < git (7)", name: "git" }, .Sign(wanted.clone()), NOW, "once")
+    assert agent.take_answers().is_empty()
+    agent.approve("once", .ProofIsRight)
+    assert agent.only_ssh_reply()? == signature
+    agent.ask_ssh(9, Requester { chain: "ssh (8) < git (7)", name: "git" }, .Sign(wanted.clone()), NOW, "again")
+    assert agent.take_answers().is_empty()
+    agent.tick(NOW + SIGNATURE_SECONDS)
+    assert agent.only_ssh_reply()? is .Failure
+
+    agent.asked(PROGRAM, .RequestLease { items: ["Deploy key"], may_read: false, reason: "deploy", seconds: 600 })
+    agent.approve("lease-1000", .ProofIsRight)
+    let _ = agent.take_answers()
+    agent.ask_ssh(9, Requester { chain: "ssh (8) < git (7)", name: "git" }, .Sign(wanted.clone()), NOW, "unused")
+    assert agent.only_ssh_reply()? == signature
+}
+
+test "an SSH request is withdrawn when ssh goes away, and fails while locked" {
+    let agent = unlocked_agent([ssh_item("1", "Deploy key", 3)])?
+    let wanted = login_request(ssh.Ed25519Key.from_seed([3; 32]))
+    agent.ask_ssh(9, Requester { chain: "ssh (8) < git (7)", name: "git" }, .Sign(wanted.clone()), NOW, "once")
+    agent.disconnected(9)
+    agent.approve("once", .ProofIsRight)
+    assert agent.only_reply()? is .Failed { problem: .LeaseRefused, .. }
+    agent.lock("test")
+    agent.ask_ssh(9, Requester { chain: "ssh (8) < git (7)", name: "git" }, .Sign(wanted.clone()), NOW, "locked")
+    assert agent.only_ssh_reply()? is .Failure
+}
+
+test "the vault's own key approves at once, and a wrong key counts like a wrong password" {
+    let agent = unlocked_agent([login_named("1", "GitHub")])?
+    let key = agent.user_key()
+    agent.asked(PROGRAM, request_github(false))
+    let _ = agent.take_answers()
+    for wrong in ["", "bm90IGEga2V5", key[..key.len() - 4].clone()] {
+        agent.asked(PERSON, .ApproveLease { lease: "lease-1000", proof: .UserKey { base64: wrong.clone() } })
+        assert agent.only_reply()? is .Failed { problem: .WrongPassword, .. }
+    }
+    agent.asked(PERSON, .ApproveLease { lease: "lease-1000", proof: .UserKey { base64: key.clone() } })
+    assert agent.only_reply()? is .Failed { problem: .WrongPassword, .. }
+    agent.asked_at(PERSON, .ApproveLease { lease: "lease-1000", proof: .UserKey { base64: key.clone() } }, NOW + 6)
+    assert agent.only_reply()? is .Lease { lease } && lease.is_live() && !lease.is_waiting()
+    assert agent.next_job(NOW + 6, "").is_none()
+    for entry in agent.take_audit(NOW) { assert !entry.to_line("now").contains(key) }
+}
+
+test "the overview shows who asks for what, and what happened, also from before a restart" {
+    let agent = unlocked_agent([login_named("1", "GitHub")])?
+    agent.activity = [leases.Activity { at: 5, event: .Denied, agent: "codex", items: ["Bank"] }]
+    agent.asked(PROGRAM, request_github(true))
+    let line = ""
+    for entry in agent.take_audit(NOW) { line = entry.to_line("1970-01-01T00:16:40Z") }
+    let asked = leases.Activity { at: NOW, event: .Requested, agent: "claude", items: ["GitHub"] }
+    assert activity_in(line) == Option<leases.Activity>.Some(asked.clone())
+    let _ = agent.take_answers()
+    agent.asked(PERSON, .Overview)
+    let .Overview { overview } = agent.only_reply()? else { fail NotFound {} }
+    assert overview.activity.len() == 2 && overview.activity[1] == asked
+    assert overview.leases.len() == 1 && overview.leases[0].asked_at == NOW && overview.leases[0].agent == "claude"
+    agent.asked(PERSON, .Lock)
+    let _ = agent.take_answers()
+    agent.asked(PERSON, .Overview)
+    assert agent.only_reply()? is .Failed { problem: .Locked, .. }
+}
+
+test "an agent takes the app's account only while it has none of its own" {
+    let agent = Agent.new(.None, [])
+    agent.asked(PERSON, .UseAccount { account: SAVED_ACCOUNT, key: "a2V5", seconds: 60 })
+    assert agent.next_job(NOW, "") is .Some(.UseAccount { .. })
+    let signed_in = unlocked_agent([])?
+    signed_in.asked(PERSON, .UseAccount { account: SAVED_ACCOUNT, key: "a2V5", seconds: 60 })
+    assert signed_in.next_job(NOW, "").is_none()
+    assert signed_in.only_reply()? is .Failed { problem: .Other, .. }
+}

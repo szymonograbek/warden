@@ -1,0 +1,102 @@
+namespace warden
+
+priv const DATABASE: str = "item-database"
+priv const MAIL: str = "item-mail"
+
+priv fn ref_to(id: str) -> leases.ItemRef { leases.ItemRef { id: id.clone(), name: "Name of $id" } }
+
+priv fn asking(access: leases.Access) -> LeaseRequest {
+    LeaseRequest { items: [ref_to(DATABASE)], access, reason: "run the migration", requester: Requester { chain: "claude (7)", name: "claude" }, seconds: 3600 }
+}
+
+priv fn approved(access: leases.Access) -> LeaseBook fails { LeaseRefusal } {
+    let book = LeaseBook.new()
+    book.request(asking(access), "a", 1000)?
+    book.approve("a", 1100)?
+    book
+}
+
+test "a requested lease gives nothing until it is approved" {
+    let book = LeaseBook.new()
+    let lease = book.request(asking(.Run), "a", 1000)?
+    assert lease.state == leases.LeaseState.Waiting { until: 1600 }
+    assert (try book.check_use("a", ref_to(DATABASE), .Run)) is .Err(.NotActive { .. })
+    assert book.approve("a", 1100)?.state == leases.LeaseState.Active { until: 4700 }
+    assert (try book.check_use("a", ref_to(DATABASE), .Run)).is_ok()
+}
+
+test "a lease covers only the items it names" {
+    let book = approved(.Read)?
+    assert (try book.check_use("a", ref_to(MAIL), .Run)) is .Err(.ItemNotCovered { .. })
+    assert book.signing_lease(MAIL) is .None
+    assert book.signing_lease(DATABASE) == Option<str>.Some("a")
+}
+
+test "a lease approved for running does not give values to read" {
+    let running = approved(.Run)?
+    assert (try running.check_use("a", ref_to(DATABASE), .Read)) is .Err(.RunOnly)
+    let reading = approved(.Read)?
+    assert (try reading.check_use("a", ref_to(DATABASE), .Read)).is_ok()
+    assert (try reading.check_use("a", ref_to(DATABASE), .Run)).is_ok()
+}
+
+test "a lease expires at its deadline and not before" {
+    let book = approved(.Run)?
+    assert book.next_deadline() == Option<u64>.Some(4700)
+    assert book.end_overdue(4699).is_empty()
+    assert (try book.check_use("a", ref_to(DATABASE), .Run)).is_ok()
+    assert book.end_overdue(4700).len() == 1
+    assert (try book.check_use("a", ref_to(DATABASE), .Run)) is .Err(.NotActive { state: .Expired })
+    assert book.next_deadline() is .None
+}
+
+test "a request nobody answers cannot be approved later" {
+    let book = LeaseBook.new()
+    book.request(asking(.Run), "a", 1000)?
+    assert book.end_overdue(1600)[0].state == leases.LeaseState.Unanswered
+    assert (try book.approve("a", 1601)) is .Err(.NotWaiting { state: .Unanswered })
+}
+
+test "a denied or revoked lease stays that way" {
+    let book = LeaseBook.new()
+    book.request(asking(.Run), "denied", 1000)?
+    book.deny("denied")?
+    assert (try book.approve("denied", 1001)) is .Err(.NotWaiting { state: .Denied })
+    book.request(asking(.Run), "revoked", 1000)?
+    book.approve("revoked", 1001)?
+    book.revoke("revoked")?
+    assert (try book.check_use("revoked", ref_to(DATABASE), .Run)) is .Err(.NotActive { state: .Revoked })
+    assert (try book.approve("revoked", 1002)) is .Err(.NotWaiting { state: .Revoked })
+}
+
+test "locking ends every lease" {
+    let book = approved(.Read)?
+    book.request(asking(.Run), "b", 1200)?
+    assert book.end_all().len() == 2
+    assert (try book.check_use("a", ref_to(DATABASE), .Run)) is .Err(.Unknown { .. })
+    assert (try book.approve("b", 1201)) is .Err(.Unknown { .. })
+}
+
+test "an approved signature is good for signing only and is not a standing lease" {
+    let book = approved(.SignOnce)?
+    assert book.signing_lease(DATABASE) is .None
+    assert (try book.check_use("a", ref_to(DATABASE), .Sign)).is_ok()
+    assert (try book.check_use("a", ref_to(DATABASE), .Run)) is .Err(.RunOnly)
+    book.mark_used("a")?
+    assert (try book.check_use("a", ref_to(DATABASE), .Sign)) is .Err(.NotActive { state: .Used })
+}
+
+test "requests without items, a reason or a sane duration are refused" {
+    let book = LeaseBook.new()
+    assert (try book.request(LeaseRequest { items: [], ..asking(.Run) }, "a", 0)) is .Err(.NoItems)
+    assert (try book.request(LeaseRequest { reason: "  ", ..asking(.Run) }, "a", 0)) is .Err(.NoReason)
+    assert (try book.request(LeaseRequest { seconds: 0, ..asking(.Run) }, "a", 0)) is .Err(.BadDuration)
+    assert (try book.request(LeaseRequest { seconds: MAX_LEASE_SECONDS + 1, ..asking(.Run) }, "a", 0)) is .Err(.BadDuration)
+    assert book.leases().is_empty()
+}
+
+test "one program cannot pile up requests without end" {
+    let book = LeaseBook.new()
+    for n in 0..50 { book.request(asking(.Run), "r$n", 0)? }
+    assert (try book.request(asking(.Run), "more", 0)) is .Err(.TooManyWaiting)
+}

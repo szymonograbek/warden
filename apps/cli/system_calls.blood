@@ -1,0 +1,23 @@
+namespace warden
+
+priv const CORE_FILE_SIZE: i32 = 4
+
+@derive(Copy)
+@repr(C)
+priv struct ResourceLimit {
+    soft: u64
+    hard: u64
+}
+
+pub extern service SystemCalls {
+    fn setrlimit(resource: i32, limit: ResourceLimit) -> i32 fails { std.os.Errno } = "setrlimit";
+    fn umask(mask: u32) -> u32 = "umask";
+}
+
+pub fn forbid_core_dumps() needs { SystemCalls } fails { std.os.Errno } {
+    let _ = SystemCalls.setrlimit(CORE_FILE_SIZE, ResourceLimit { soft: 0, hard: 0 })?
+}
+
+pub fn hide_new_files_from_others(is_socket: bool) needs { SystemCalls } {
+    let _ = SystemCalls.umask(if is_socket { 127 } else { 63 })
+}

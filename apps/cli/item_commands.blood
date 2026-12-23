@@ -1,0 +1,132 @@
+namespace warden
+
+pub fn print_items(items: [leases.ItemSummary], as_json: bool) needs { std.sys.Stdio } fails { leases.Trouble } {
+    if as_json { return print(std.json.encode(items.to_vec()))? }
+    for item in items {
+        let username = if item.username.is_empty() { "" } else { "  ${leases.on_one_line(item.username, 80)}" }
+        print("${leases.on_one_line(item.name, 80)}  [${item.kind}]$username")?
+        print("    id ${item.id}")?
+        if !item.fields.is_empty() { print("    fields ${leases.on_one_line(std.text.join(item.fields, ", "), 400)}")? }
+    }
+    if items.is_empty() { say("No items match.") }
+}
+
+@derive(Copy)
+pub struct ShowOptions {
+    pub is_revealing: bool
+    pub as_json: bool
+}
+
+pub fn show(home: leases.Home, item: str, options: ShowOptions) needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net } fails { leases.Trouble } {
+    let request: leases.Request = if options.is_revealing { .RevealItem { item: item.clone(), password: type_master_password()? } } else { .ShowItem { item: item.clone() } }
+    let .Item { item: summary, fields } = leases.ask(home, request)? else { return }
+    if options.as_json {
+        print(std.json.encode(ShownItem { item: summary, fields }))?
+        return
+    }
+    print("${leases.on_one_line(summary.name, 200)}  [${summary.kind}]")?
+    print("id: ${summary.id}")?
+    for field in fields {
+        if field.value is .Some(value) { print("${leases.on_one_line(field.name, 80)}: $value")? } else { print("${leases.on_one_line(field.name, 80)}: (hidden)")? }
+    }
+    if !options.is_revealing { say("Add --reveal to see the hidden values.") }
+}
+
+@derive(std.Json)
+priv struct ShownItem {
+    item: leases.ItemSummary
+    fields: Vec<leases.ShownField>
+}
+
+pub fn print_code(home: leases.Home, item: str) needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net } fails { leases.Trouble } {
+    let .Code { text, seconds_left } = leases.ask(home, .OneTimeCode { item: item.clone(), password: type_master_password()? })? else { return }
+    print(text)?
+    say("Valid for $seconds_left more seconds.")
+}
+
+pub struct NewLogin {
+    pub name: str
+    pub username: str
+    pub urls: Vec<str>
+    pub is_generated: bool
+    pub has_totp: bool
+}
+
+pub fn add_login(home: leases.Home, login: NewLogin) needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Random } fails { leases.Trouble } {
+    let password = if login.is_generated { new_password(DEFAULT_PASSWORD_LENGTH, true)? } else { type_new_secret("Password")? }
+    let totp = if login.has_totp { type_totp()? } else { "" }
+    save(home, .AddItem { draft: leases.ItemDraft { name: login.name.clone(), notes: "", content: .Login { username: login.username.clone(), password, totp, urls: login.urls.clone() }, fields: [] } })?
+}
+
+pub fn add_note(home: leases.Home, name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net } fails { leases.Trouble } {
+    save(home, .AddItem { draft: leases.ItemDraft { name: name.clone(), notes: read_all_input("the note")?, content: .Note, fields: [] } })?
+}
+
+pub fn add_ssh_key(home: leases.Home, name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Random } fails { leases.Trouble } {
+    let random = std.sys.Random.bytes(36) catch { _ => fail leases.trouble(.Other, "This computer gave no random numbers.") }
+    defer std.mem.volatile_zero_slice(mut random)
+    let seed: [u8; 32] = [0; 32]
+    for at in 0..32 { seed[at] = random[at] }
+    defer std.mem.volatile_zero(mut seed)
+    let key = ssh.Ed25519Key.from_seed(seed)
+    let public_key = key.public_key()
+    let content = leases.DraftContent.SshKey { private_key: key.to_openssh(name, std.bytes.load_u32_be(random, 32)), public_key: public_key.line(""), fingerprint: public_key.fingerprint() }
+    save(home, .AddItem { draft: leases.ItemDraft { name: name.clone(), notes: "", content, fields: [] } })?
+    print(public_key.line(name))?
+}
+
+pub const DEFAULT_PASSWORD_LENGTH: u64 = 24
+
+pub fn new_password(length: u64, with_symbols: bool) -> str needs { std.sys.Random } fails { leases.Trouble } {
+    if length < SHORTEST_PASSWORD || length > LONGEST_PASSWORD { fail leases.trouble(.Other, "A password has $SHORTEST_PASSWORD to $LONGEST_PASSWORD characters.") }
+    let random = std.sys.Random.bytes(length * RANDOM_BYTES_PER_CHARACTER) catch { _ => fail leases.trouble(.Other, "This computer gave no random numbers.") }
+    defer std.mem.volatile_zero_slice(mut random)
+    password_from(random, with_symbols)
+}
+
+priv fn type_totp() -> str needs { std.sys.Stdio, std.sys.Tty } fails { leases.Trouble } {
+    let typed = type_secret("Setup key or otpauth:// address for one-time codes: ")?.trim()
+    let _ = otp.parse(typed) catch { _ => fail leases.trouble(.Other, "That is not a setup key for one-time codes. Nothing was changed.") }
+    typed
+}
+
+pub struct EditOptions {
+    pub name: Option<str>
+    pub username: Option<str>
+    pub url: Option<str>
+    pub asks_for_password: bool
+    pub generates_password: bool
+    pub asks_for_totp: bool
+    pub reads_notes: bool
+    pub set_fields: Vec<str>
+    pub remove_fields: Vec<str>
+}
+
+pub fn edit(home: leases.Home, item: str, options: EditOptions) needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Random } fails { leases.Trouble } {
+    let set_fields: Vec<leases.NamedValue> = []
+    let notes: Option<str> = if options.reads_notes { .Some(read_all_input("the notes")?) } else { .None }
+    let password: Option<str> = if options.generates_password { .Some(new_password(DEFAULT_PASSWORD_LENGTH, true)?) } else if options.asks_for_password { .Some(type_new_secret("New password")?) } else { .None }
+    let totp: Option<str> = if options.asks_for_totp { .Some(type_totp()?) } else { .None }
+    for name in options.set_fields { set_fields.push(leases.NamedValue { name: name.clone(), value: type_secret("Value of \"${leases.on_one_line(name, 80)}\": ")? }) }
+    let change = leases.ItemEdit { name: options.name.clone(), username: options.username.clone(), password, url: options.url.clone(), totp, notes, set_fields, remove_fields: options.remove_fields.clone() }
+    if change == NO_CHANGE { fail leases.trouble(.Other, "Say what to change, for example `warden edit ITEM --username NAME`. See `warden edit --help`.") }
+    save(home, .EditItem { item: item.clone(), edit: change, password: type_master_password()? })?
+}
+
+priv const NO_CHANGE: leases.ItemEdit = leases.ItemEdit { name: .None, username: .None, password: .None, url: .None, totp: .None, notes: .None, set_fields: [], remove_fields: [] }
+
+pub fn save(home: leases.Home, request: leases.Request) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net } fails { leases.Trouble } {
+    let .Stored { item, .. } = leases.ask(home, request)? else { return }
+    let done = match request {
+        .TrashItem { .. } => "Moved to the trash"
+        .RestoreItem { .. } => "Restored"
+        .DeleteForever { .. } => "Deleted for good"
+        _ => "Saved"
+    }
+    say("$done: ${leases.on_one_line(item.name, 200)} (${item.id})")
+}
+
+pub fn delete(home: leases.Home, item: str, is_forever: bool) needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net } fails { leases.Trouble } {
+    let password = type_master_password()?
+    save(home, if is_forever { .DeleteForever { item: item.clone(), password } } else { .TrashItem { item: item.clone(), password } })?
+}

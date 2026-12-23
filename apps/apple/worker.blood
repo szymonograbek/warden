@@ -47,8 +47,10 @@ priv layer At(address: str): session.Server needs { Network } {
     }
 }
 
+const AGENT_CHECK_NS: u64 = 1_000_000_000
+
 /// Runs until the screen's end closes.
-pub fn keep_vault(jobs: std.sync.Channel<Job>, done: std.sync.Sink<Done>, folder: str, platform: session.Platform, device_name: str) needs { Network, client.KeyStore, NativeSys, std.sys.Fs, std.sys.Random } {
+pub fn keep_vault(jobs: std.sync.Channel<Job>, done: std.sync.Sink<Done>, folder: str, platform: session.Platform, device_name: str) needs { Network, client.KeyStore, client.Agent, NativeSys, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     let vault = try { client.Client.start(folder, platform, device_name)? } catch {
         std.sys.IoError { .. } | std.os.Errno { .. } => {
             report(done, 0, client.Answer { replies: [.NeedsSignIn, .Refused("Warden can't use its folder on this device.")], sync_next: false })
@@ -56,21 +58,37 @@ pub fn keep_vault(jobs: std.sync.Channel<Job>, done: std.sync.Sink<Done>, folder
         }
     }
     report(done, 0, client.Answer { replies: [vault.greeting()], sync_next: false })
+    let lock_count: u64 = 0
     loop {
-        let job = jobs.recv() catch { std.sync.ChannelClosed { .. } => break }
-        let answer = provide { At(vault.address_for(job.effect)) } { vault.perform(job.effect, job.now) }
-        for reply in answer.replies {
-            match reply {
-                .Opened(contents) | .Synced(contents) => NativeSys.save_identities(std.json.encode(autofill.identities(contents.items)))
-                _ => {}
+        match jobs.recv_timeout(AGENT_CHECK_NS) {
+            .Ok(job) => {
+                let answer = provide { At(vault.address_for(job.effect)) } { vault.perform(job.effect, job.now) }
+                save_identities(answer)
+                lock_count = job.lock_count
+                report(done, lock_count, move answer)
             }
+            .Err(.Timeout) => {}
+            .Err(.Closed) => break
         }
-        report(done, job.lock_count, move answer)
+        if vault.agents_changed(std.sys.Clock.wall().ns / 1_000_000_000) is .Some(changed) {
+            let _ = done.send(Done { lock_count, answer: client.Answer { replies: [changed], sync_next: false }, biometrics: usable_biometrics(), was_asked: false })
+            NativeSys.wake()
+        }
     }
     vault.lock()
 }
 
+/// What the system suggests for a page follows every change of the vault.
+priv fn save_identities(answer: client.Answer) needs { NativeSys } {
+    for reply in answer.replies {
+        match reply {
+            .Opened(contents) | .Synced(contents) => NativeSys.save_identities(std.json.encode(autofill.identities(contents.items)))
+            _ => {}
+        }
+    }
+}
+
 priv fn report(done: std.sync.Sink<Done>, lock_count: u64, move answer: client.Answer) needs { NativeSys } {
-    let _ = done.send(Done { lock_count, answer: move answer, biometrics: usable_biometrics() })
+    let _ = done.send(Done { lock_count, answer: move answer, biometrics: usable_biometrics(), was_asked: true })
     NativeSys.wake()
 }

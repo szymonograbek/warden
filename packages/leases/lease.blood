@@ -1,0 +1,76 @@
+namespace leases
+
+@derive(Eq, Show, std.Json)
+pub struct ItemRef {
+    pub id: str
+    pub name: str
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Access {
+    Run
+    Read
+    SignOnce
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Purpose {
+    Run
+    Read
+    Sign
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum LeaseState {
+    Waiting { until: u64 }
+    Active { until: u64 }
+    Denied
+    Revoked
+    Expired
+    Unanswered
+    Used
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Lease {
+    pub id: str
+    pub items: Vec<ItemRef>
+    pub access: Access
+    pub reason: str
+    /// Every process between the caller and its terminal, for the person who approves.
+    pub requester: str
+    /// The one program in `requester` that most likely wants the items.
+    pub agent: str
+    pub asked_at: u64
+    pub seconds: u64
+    pub state: LeaseState
+}
+
+pub fn Lease.is_waiting(lease: Lease) -> bool { lease.state is .Waiting { .. } }
+
+pub fn Lease.is_live(lease: Lease) -> bool { lease.state.deadline().is_some() }
+
+pub fn LeaseState.deadline(state: LeaseState) -> Option<u64> {
+    match state {
+        .Waiting { until } | .Active { until } => .Some(until)
+        .Denied | .Revoked | .Expired | .Unanswered | .Used => .None
+    }
+}
+
+pub fn Lease.item_names(lease: Lease) -> str {
+    let names: Vec<str> = []
+    for item in lease.items { names.push(item.name.clone()) }
+    std.text.join(names, ", ")
+}
+
+pub fn LeaseState.describe(state: LeaseState) -> str {
+    match state {
+        .Waiting { .. } => "is waiting for approval"
+        .Active { .. } => "is active"
+        .Denied => "was denied"
+        .Revoked => "was revoked"
+        .Expired => "has expired"
+        .Unanswered => "was not approved in time"
+        .Used => "has been used"
+    }
+}

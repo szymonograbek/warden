@@ -1,0 +1,14 @@
+namespace warden
+
+test "wrong passwords are slowed down after the third, up to five minutes" {
+    let attempts = Attempts.new()
+    let waits: Vec<u64> = []
+    for _ in 0..12 {
+        attempts = attempts.after_failure(100)
+        waits.push(attempts.seconds_to_wait(100))
+    }
+    let expected: Vec<u64> = [0, 0, 5, 10, 20, 40, 80, 160, 300, 300, 300, 300]
+    assert waits == expected
+    assert attempts.seconds_to_wait(399) == 1
+    assert attempts.seconds_to_wait(400) == 0
+}

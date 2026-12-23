@@ -1,0 +1,223 @@
+namespace warden
+
+priv const TURN_NS: u64 = 20_000_000
+priv const QUIET_TURNS_AFTER_EXIT: u64 = 25
+priv const TERMINAL_TURN_MILLISECONDS: i64 = 20
+priv const QUIET_TURNS_BEFORE_SHOWING_HELD_OUTPUT: u64 = 5
+priv const SIGNAL_EXIT_BASE: u64 = 128
+pub const NOT_STARTED: u8 = 125
+pub const NOT_FOUND: u8 = 127
+
+pub struct Launch {
+    pub program: str
+    pub arguments: Vec<str>
+    pub variables: Vec<leases.NamedValue>
+    pub hidden: Vec<HiddenValue>
+}
+
+pub struct Captured {
+    pub output: str
+    pub errors: str
+    pub exit_status: u8
+    pub is_cut_short: bool
+    pub is_timed_out: bool
+}
+
+priv fn environment(variables: [leases.NamedValue]) -> Vec<str> needs { std.sys.Env } {
+    let entries: Vec<str> = []
+    for inherited in std.sys.Env.vars_bytes() {
+        if (try inherited.key.to_str()) is .Ok(name) && (try inherited.value.to_str()) is .Ok(value) && !sets(variables, name) { entries.push("$name=$value") }
+    }
+    for variable in variables { entries.push("${variable.name}=${variable.value}") }
+    entries
+}
+
+priv fn sets(variables: [leases.NamedValue], name: str) -> bool {
+    for variable in variables { if variable.name == name { return true } }
+    false
+}
+
+priv fn spawn_failure(program: str, error: std.sys.IoError) -> leases.Trouble {
+    match error.kind {
+        .NotFound => leases.trouble(.CommandNotFound, "There is no program called \"${leases.on_one_line(program, 200)}\".")
+        _ => leases.trouble(.Other, "\"${leases.on_one_line(program, 200)}\" could not be started.")
+    }
+}
+
+priv fn exit_status(exit: std.sys.Exit) -> u8 {
+    match exit {
+        .Code { code } => code
+        .Signal { number } => std.num.min(SIGNAL_EXIT_BASE + number.to_u64(), 255).to_u8()
+        .Unknown => NOT_STARTED
+    }
+}
+
+priv struct Pipe {
+    redactor: Redactor
+    is_open: bool
+}
+
+priv fn Pipe.new(launch: Launch) -> Pipe { Pipe { redactor: Redactor.new(launch.hidden), is_open: true } }
+
+priv fn read_piece(mut child: std.sys.IoChild, is_error_stream: bool, mut pipe: Pipe, wait_ns: u64) -> Option<Vec<u8>> fails { std.sys.IoError } {
+    if !pipe.is_open { return .None }
+    let piece = std.bytes.Bytes.new()
+    defer piece.zeroize()
+    let count = try { if is_error_stream { child.read_stderr_within(mut piece, wait_ns)? } else { child.read_stdout_within(mut piece, wait_ns)? } } catch {
+        std.sys.IoError { kind: .TimedOut, .. } => return .None
+        error => fail move error
+    }
+    if count == 0 {
+        pipe.is_open = false
+        return .Some(pipe.redactor.finish())
+    }
+    .Some(pipe.redactor.push(piece))
+}
+
+pub fn run_piped(launch: Launch, is_interactive: bool) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Signals, std.sys.Clock } fails { leases.Trouble } {
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { std.sys.IoError { .. } => fail leases.trouble(.Other, "Warden could not listen for signals.") }
+    defer { let _ = try std.sys.SignalWatcher.close(move signals) }
+    let command = std.sys.command(launch.program)
+    command.args = launch.arguments.clone()
+    command.env = .Some(environment(launch.variables))
+    let options = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }
+    let child = std.sys.spawn_io(command, options) catch { error => fail spawn_failure(launch.program, error) }
+    let output = Pipe.new(launch)
+    let errors = Pipe.new(launch)
+    let quiet_turns: u64 = 0
+    while (output.is_open || errors.is_open) && quiet_turns < QUIET_TURNS_AFTER_EXIT {
+        if (std.sys.Signals.try_recv(signals) ?? .None) is .Some(signal) {
+            let comes_from_terminal = signal is .Int && is_interactive
+            if !comes_from_terminal { let _ = try std.sys.Process.kill(child.pid().to_u64(), signal.number()) }
+        }
+        let is_quiet = true
+        if (try read_piece(mut child, false, mut output, if output.is_open { TURN_NS } else { 0 })) is .Ok(.Some(piece)) {
+            is_quiet = false
+            std.sys.Stdio.write_out(piece) catch { std.sys.IoError { .. } => output.is_open = false }
+        }
+        if (try read_piece(mut child, true, mut errors, if output.is_open { 0 } else { TURN_NS })) is .Ok(.Some(piece)) {
+            is_quiet = false
+            std.sys.Stdio.write_err_bytes(piece) catch { std.sys.IoError { .. } => errors.is_open = false }
+        }
+        let has_ended = (child.try_wait() ?? .None).is_some()
+        quiet_turns = if is_quiet && has_ended { quiet_turns + 1 } else { 0 }
+    }
+    let _ = try std.sys.Stdio.write_out(output.redactor.finish())
+    let _ = try std.sys.Stdio.write_err_bytes(errors.redactor.finish())
+    let exit: std.sys.Exit = loop {
+        if (child.try_wait() ?? .Some(.Unknown)) is .Some(ended) { break ended }
+        if (std.sys.Signals.try_recv(signals) ?? .None) is .Some(signal) && !(signal is .Int && is_interactive) { let _ = try std.sys.Process.kill(child.pid().to_u64(), signal.number()) }
+        std.sys.Clock.sleep(std.time.millis(TERMINAL_TURN_MILLISECONDS))
+    }
+    std.sys.IoChild.abort(move child)
+    exit_status(exit)
+}
+
+pub fn run_captured(launch: Launch, directory: str, longest_output: u64, timeout_seconds: u64) -> Captured needs { std.sys.Env, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
+    let command = std.sys.command(launch.program)
+    command.args = launch.arguments.clone()
+    command.cwd = directory.clone()
+    command.env = .Some(environment(launch.variables))
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(command, options) catch { error => fail spawn_failure(launch.program, error) }
+    let pipes = [Pipe.new(launch), Pipe.new(launch)].to_vec()
+    let texts = [std.bytes.Bytes.new(), std.bytes.Bytes.new()].to_vec()
+    let captured = Captured { output: "", errors: "", exit_status: NOT_STARTED, is_cut_short: false, is_timed_out: false }
+    let stops_at = unix_now() + timeout_seconds
+    let quiet_turns: u64 = 0
+    while quiet_turns < QUIET_TURNS_AFTER_EXIT && (pipes[0].is_open || pipes[1].is_open || (child.try_wait() ?? .None).is_none()) {
+        if unix_now() >= stops_at {
+            captured.is_timed_out = true
+            break
+        }
+        let is_quiet = true
+        for stream in 0..2 {
+            if (try read_piece(mut child, stream == 1, mut pipes[stream], TURN_NS / 2)) is .Ok(.Some(piece)) {
+                is_quiet = false
+                let room = longest_output - texts[stream].len()
+                if piece.len() > room { captured.is_cut_short = true }
+                texts[stream].push_bytes(piece[..std.num.min(piece.len(), room)])
+            }
+        }
+        if !pipes[0].is_open && !pipes[1].is_open { std.sys.Clock.sleep(std.time.millis(TERMINAL_TURN_MILLISECONDS)) }
+        quiet_turns = if is_quiet && (child.try_wait() ?? .None).is_some() { quiet_turns + 1 } else { 0 }
+    }
+    if (child.try_wait() ?? .None) is .Some(exit) { captured.exit_status = exit_status(exit) }
+    std.sys.IoChild.abort(move child)
+    if !captured.is_timed_out { for stream in 0..2 { texts[stream].push_bytes(pipes[stream].redactor.finish()) } }
+    captured.output = readable_text(texts[0])
+    captured.errors = readable_text(texts[1])
+    captured
+}
+
+priv fn readable_text(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+pub fn run_in_terminal(launch: Launch) -> u8 needs { std.sys.Tty, std.sys.Stdio, std.sys.Poll, std.sys.Signals, pty.PtySys, std.os.Libc } fails { leases.Trouble } {
+    let variables: Vec<(str, str)> = []
+    for variable in launch.variables { variables.push((variable.name.clone(), variable.value.clone())) }
+    let size = terminal_size() ?? pty.WinSize.new(24, 80)
+    let options = pty.SpawnOptions.new(size)
+    options.env = .Overlay(variables)
+    let child = pty.Pty.spawn(launch.program, launch.arguments, options) catch { error => fail spawn_failure(launch.program, error) }
+    let terminal: std.os.Fd = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move terminal) }
+    let status = try {
+        let mode = std.sys.Tty.raw_mode(terminal)?
+        defer { let _ = try std.sys.Tty.restore(terminal, mode) }
+        relay(terminal, mut child, Redactor.new(launch.hidden), size)?
+    } catch { _ => {
+        let _ = pty.Pty.kill_and_close(move child)
+        fail leases.trouble(.Other, "The terminal could not be connected to \"${leases.on_one_line(launch.program, 200)}\".")
+    } }
+    let ended = pty.Pty.close(move child)
+    match if status is .Some(known) { known } else { ended } {
+        .Exited(code) => (code % 256).to_u8()
+        .Signaled(number) => std.num.min(SIGNAL_EXIT_BASE + number.to_u64(), 255).to_u8()
+        .Unknown => NOT_STARTED
+    }
+}
+
+priv fn terminal_size() -> Option<pty.WinSize> needs { std.sys.Tty } {
+    let terminal: std.os.Fd = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move terminal) }
+    let size = std.sys.Tty.winsize(terminal) catch { std.sys.IoError { .. } => return .None }
+    .Some(pty.WinSize.new(size.rows, size.cols))
+}
+
+priv fn relay(terminal: std.os.Fd, mut child: pty.Pty, move redactor: Redactor, size: pty.WinSize) -> Option<pty.ExitStatus> needs { std.sys.Tty, std.sys.Stdio, std.sys.Poll, std.sys.Signals, pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let signals = std.sys.Signals.open([.Term, .Hup])?
+    defer { let _ = try std.sys.SignalWatcher.close(move signals) }
+    let poller = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    let typing = std.sys.Token { raw: 1 }
+    std.sys.Poll.register_fd(mut poller, terminal.borrow(), typing, std.sys.Interest.of(.Readable))?
+    if child.wait_handle().as_raw_fd() is .Some(fd) { std.sys.Poll.register(mut poller, fd, std.sys.Token { raw: 2 }, std.sys.Interest.of(.Readable))? }
+    let shown_size = size
+    let events: Vec<std.sys.PollEvent> = []
+    let quiet_turns: u64 = 0
+    loop {
+        let _ = std.sys.Poll.wait(mut poller, mut events, .Some(TURN_NS))?
+        for event in events { if event.token == typing { pass_typing(mut child)? } }
+        if (std.sys.Signals.try_recv(signals) ?? .None) is .Some(signal) { let _ = try child.signal(if signal is .Term { .Terminate } else { .Hangup }) }
+        if terminal_size() is .Some(new_size) && new_size != shown_size {
+            shown_size = new_size
+            let _ = try child.resize(new_size)
+        }
+        let piece = std.bytes.Bytes.new()
+        defer piece.zeroize()
+        let has_ended = child.try_wait().is_some()
+        let is_quiet = try { child.read_within(mut piece, std.time.millis(0))? == 0 } catch { std.sys.IoError { kind: .TimedOut, .. } => true, error => fail move error }
+        if !is_quiet { std.sys.Stdio.write_out(redactor.push(piece))? }
+        quiet_turns = if is_quiet { quiet_turns + 1 } else { 0 }
+        if redactor.is_holding() && quiet_turns >= QUIET_TURNS_BEFORE_SHOWING_HELD_OUTPUT { std.sys.Stdio.write_out(redactor.finish())? }
+        if child.is_eof() || (has_ended && quiet_turns >= QUIET_TURNS_BEFORE_SHOWING_HELD_OUTPUT) { break }
+    }
+    std.sys.Stdio.write_out(redactor.finish())?
+    child.try_wait()
+}
+
+priv fn pass_typing(mut child: pty.Pty) needs { std.sys.Stdio, pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let typed = std.bytes.Bytes.new()
+    defer typed.zeroize()
+    if std.sys.Stdio.read_in(mut typed)? > 0 { child.write_all(typed)? }
+}

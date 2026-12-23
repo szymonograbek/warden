@@ -31,6 +31,8 @@ pub struct Done {
     pub lock_count: u64
     pub answer: client.Answer
     pub biometrics: screens.Biometrics
+    /// Whether this answers a job. News about agents comes unasked.
+    pub was_asked: bool = true
 }
 
 pub enum Act {
@@ -88,7 +90,7 @@ priv fn App.ask(mut app: App, effect: screens.Effect) -> Act {
 /// Shows what the vault's thread answered. A sync read while more changes wait is older than what
 /// the screen shows, so it is dropped and asked for again once every change is stored.
 pub fn App.hear(mut app: App, move done: Done) -> Vec<Act> {
-    app.unanswered -= 1
+    if done.was_asked { app.unanswered -= 1 }
     let acts: Vec<Act> = []
     if app.model.environment.biometrics != done.biometrics {
         let environment = screens.Environment { biometrics: done.biometrics, ..app.model.environment }
@@ -108,6 +110,17 @@ pub fn App.hear(mut app: App, move done: Done) -> Vec<Act> {
         append(mut acts, app.offer_biometrics())
     }
     if app.sync_wanted && app.unanswered == 0 && app.is_open() { acts.push(app.sync()) }
+    acts
+}
+
+/// What agents ask for and nobody has answered. A locked vault shows none.
+pub fn App.waiting_requests(app: App) -> Vec<screens.AgentRequest> {
+    if app.model.stage is .Open(session) { session.agents.requests.clone() } else { [] }
+}
+
+pub fn App.show_agents(mut app: App) -> Vec<Act> {
+    let acts: Vec<Act> = [.ShowApp]
+    if app.is_open() { append(mut acts, app.send(.Browse(.Show(.Agents)))) }
     acts
 }
 

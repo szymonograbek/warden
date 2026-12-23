@@ -1,7 +1,8 @@
 #import "warden.h"
 #import <AppKit/AppKit.h>
+#import <UserNotifications/UserNotifications.h>
 
-enum { WENT_AWAY = 1001, THEME_CHANGED = 1002, BECAME_ACTIVE = 1003, REOPENED = 1004 };
+enum { WENT_AWAY = 1001, THEME_CHANGED = 1002, BECAME_ACTIVE = 1003, REOPENED = 1004, NOTICE_OPENED = 1005 };
 
 static NSMutableArray<NSNumber *> *commands;
 static uint32_t standing;
@@ -46,7 +47,7 @@ void warden_copy(const uint8_t *text, size_t length, bool concealed, uint32_t cl
     });
 }
 
-@interface WardenDelegate : NSObject <NSApplicationDelegate>
+@interface WardenDelegate : NSObject <NSApplicationDelegate, UNUserNotificationCenterDelegate>
 @end
 
 @implementation WardenDelegate
@@ -60,6 +61,13 @@ void warden_copy(const uint8_t *text, size_t length, bool concealed, uint32_t cl
 }
 - (void)applicationDidBecomeActive:(NSNotification *)note { tell(BECAME_ACTIVE); }
 - (void)wentAway:(NSNotification *)note { tell(WENT_AWAY); }
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center didReceiveNotificationResponse:(UNNotificationResponse *)response withCompletionHandler:(void (^)(void))done {
+    dispatch_async(dispatch_get_main_queue(), ^{ tell(NOTICE_OPENED); });
+    done();
+}
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center willPresentNotification:(UNNotification *)notification withCompletionHandler:(void (^)(UNNotificationPresentationOptions))show {
+    show(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList);
+}
 - (void)choose:(NSMenuItem *)item { tell((uint32_t)item.tag); }
 - (BOOL)validateMenuItem:(NSMenuItem *)item { return standing >= [item.representedObject unsignedIntValue]; }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context { tell(THEME_CHANGED); }
@@ -71,12 +79,13 @@ static void take_over_app(void) {
     commands = [NSMutableArray array];
     delegate = [WardenDelegate new];
     NSApp.delegate = delegate;
+    UNUserNotificationCenter.currentNotificationCenter.delegate = delegate;
     [NSApp addObserver:delegate forKeyPath:@"effectiveAppearance" options:0 context:NULL];
     NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
     for (NSNotificationName name in @[ NSWorkspaceWillSleepNotification, NSWorkspaceScreensDidSleepNotification, NSWorkspaceSessionDidResignActiveNotification ])
         [workspace addObserver:delegate selector:@selector(wentAway:) name:name object:nil];
     [NSDistributedNotificationCenter.defaultCenter addObserver:delegate selector:@selector(wentAway:) name:@"com.apple.screenIsLocked" object:nil suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
-    status_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
+    status_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     status_item.button.image = [NSImage imageWithSystemSymbolName:@"lock.shield.fill" accessibilityDescription:@"Warden"];
     status_item.menu = [NSMenu new];
     NSMenu *app_menu = NSApp.mainMenu.itemArray[0].submenu;
@@ -115,6 +124,30 @@ void warden_add_menu_item(const uint8_t *menu_name, size_t menu_length, const ui
     NSString *letter = key ? [NSString stringWithFormat:@"%C", (unichar)key] : @"";
     item.keyEquivalent = mods & 1 ? letter.uppercaseString : letter;
     item.keyEquivalentModifierMask = NSEventModifierFlagCommand | (mods & 1 ? NSEventModifierFlagShift : 0) | (mods & 2 ? NSEventModifierFlagOption : 0);
+}
+
+void warden_set_waiting(uint32_t count) {
+    status_item.button.title = count ? [NSString stringWithFormat:@" %u", count] : @"";
+    status_item.button.imagePosition = count ? NSImageLeading : NSImageOnly;
+    status_item.button.accessibilityLabel = count ? [NSString stringWithFormat:@"Warden, %u waiting for you", count] : @"Warden";
+}
+
+/// The first notice asks for the permission to show notices.
+void warden_notify(const uint8_t *id, size_t id_length, const uint8_t *title, size_t title_length, const uint8_t *text, size_t text_length) {
+    UNMutableNotificationContent *content = [UNMutableNotificationContent new];
+    content.title = take_text(title, title_length);
+    content.body = take_text(text, text_length);
+    UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:take_text(id, id_length) content:content trigger:nil];
+    UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted, NSError *error) {
+        if (granted) [center addNotificationRequest:request withCompletionHandler:nil];
+    }];
+}
+
+void warden_withdraw(const uint8_t *id, size_t length) {
+    NSArray<NSString *> *ids = @[ take_text(id, length) ];
+    [UNUserNotificationCenter.currentNotificationCenter removeDeliveredNotificationsWithIdentifiers:ids];
+    [UNUserNotificationCenter.currentNotificationCenter removePendingNotificationRequestsWithIdentifiers:ids];
 }
 
 void warden_set_menus(uint32_t now) { standing = now; }

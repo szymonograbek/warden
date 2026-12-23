@@ -1,0 +1,21 @@
+namespace leases
+
+pub fn on_one_line(text: str, longest: u64) -> str {
+    let shown = ""
+    let count: u64 = 0
+    for char in text.chars() {
+        if count == longest {
+            shown.push("…")
+            break
+        }
+        if is_safe_to_print(char) { std.text.push_char(mut shown, char) } else { shown.push("\u{FFFD}") }
+        count += 1
+    }
+    shown
+}
+
+priv fn is_safe_to_print(char: u32) -> bool {
+    let is_control = char < 0x20 || (char >= 0x7f && char <= 0x9f)
+    let reorders_or_hides_text = char == 0x61c || (char >= 0x200b && char <= 0x200f) || (char >= 0x2028 && char <= 0x202e) || (char >= 0x2060 && char <= 0x206f) || char == 0xfeff
+    !is_control && !reorders_or_hides_text
+}

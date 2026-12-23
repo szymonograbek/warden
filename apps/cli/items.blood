@@ -1,0 +1,179 @@
+namespace warden
+
+pub fn summary_of(item: vault.Item) -> leases.ItemSummary {
+    leases.ItemSummary {
+        id: item.id.clone()
+        kind: kind_of(item)
+        name: item.name.clone()
+        username: username_of(item)
+        fields: field_names(item)
+        in_trash: item.deleted_at.is_some()
+    }
+}
+
+pub fn matches_query(item: vault.Item, query: str) -> bool {
+    let wanted = std.text.lower(query)
+    std.text.lower(item.name).contains(wanted) || std.text.lower(username_of(item)).contains(wanted)
+}
+
+pub fn items_in(items: [vault.Item], in_trash: bool) -> Vec<vault.Item> {
+    let found: Vec<vault.Item> = []
+    for item in items { if item.deleted_at.is_some() == in_trash { found.push(item.clone()) } }
+    found
+}
+
+pub fn shown_fields(item: vault.Item, with_hidden_values: bool) -> Vec<leases.ShownField> {
+    let shown: Vec<leases.ShownField> = []
+    for field in fields_of(item) {
+        let value: Option<str> = if with_hidden_values || !field.is_hidden { .Some(field.value.clone()) } else { .None }
+        shown.push(leases.ShownField { name: field.name.clone(), value })
+    }
+    shown
+}
+
+priv fn hidden_fields(values: [leases.NamedValue]) -> Vec<vault.Field> {
+    let fields: Vec<vault.Field> = []
+    for named in values { fields.push(vault.Field { name: named.name.clone(), value: .Hidden(named.value.clone()) }) }
+    fields
+}
+
+priv fn drafted_content(content: leases.DraftContent) -> vault.Content {
+    match content {
+        .Login { username, password, totp, urls } => {
+            let sites: Vec<vault.Site> = []
+            for url in urls { sites.push(vault.Site { uri: url.clone(), matching: .None }) }
+            .Login(vault.Login {
+                username: username.clone()
+                password: password.clone()
+                password_revised_at: .None
+                totp: totp.clone()
+                sites
+                autofill_on_page_load: .None
+                http_authentication: .None
+                passkeys: []
+            })
+        }
+        .Note => .Note
+        .SshKey { private_key, public_key, fingerprint } => .SshKey(vault.SshKey {
+            private_key: private_key.clone()
+            public_key: public_key.clone()
+            fingerprint: fingerprint.clone()
+        })
+    }
+}
+
+pub fn drafted_item(draft: leases.ItemDraft) -> vault.Item {
+    vault.Item {
+        id: ""
+        folder_id: .None
+        organization_id: .None
+        name: draft.name.clone()
+        notes: draft.notes.clone()
+        favorite: false
+        reprompt: false
+        content: drafted_content(draft.content)
+        fields: hidden_fields(draft.fields)
+        password_history: []
+        created_at: ""
+        revised_at: ""
+        archived_at: .None
+        deleted_at: .None
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct NotALogin {}
+
+priv fn edited_login(login: vault.Login, edit: leases.ItemEdit, today: str) -> vault.Login {
+    let sites = if edit.url is .Some(url) { with_first_url(login.sites, url) } else { login.sites.clone() }
+    vault.Login {
+        username: edit.username.clone() ?? login.username.clone()
+        password: edit.password.clone() ?? login.password.clone()
+        password_revised_at: if edit.password.is_some() { .Some(today.clone()) } else { login.password_revised_at.clone() }
+        totp: edit.totp.clone() ?? login.totp.clone()
+        sites
+        ..login.clone()
+    }
+}
+
+priv fn with_first_url(sites: [vault.Site], url: str) -> Vec<vault.Site> {
+    let first = vault.Site { uri: url.clone(), matching: if sites.len() > 0 { sites[0].matching } else { .None } }
+    let changed = [first].to_vec()
+    for at in 1..sites.len() { changed.push(sites[at].clone()) }
+    changed
+}
+
+pub fn edited_item(item: vault.Item, edit: leases.ItemEdit, today: str) -> vault.Item fails { NotALogin } {
+    let changed = item.clone()
+    changed.name = edit.name.clone() ?? item.name.clone()
+    changed.notes = edit.notes.clone() ?? item.notes.clone()
+    let changes_login = edit.username.is_some() || edit.password.is_some() || edit.url.is_some() || edit.totp.is_some()
+    if item.content is .Login(login) {
+        changed.content = .Login(edited_login(login, edit, today))
+        if edit.password is .Some(password) && password != login.password && !login.password.is_empty() {
+            let history = [vault.PastPassword { password: login.password.clone(), last_used_at: today.clone() }].to_vec()
+            for past in item.password_history { history.push(past.clone()) }
+            changed.password_history = history
+        }
+    } else if changes_login {
+        fail NotALogin {}
+    }
+    for name in edit.remove_fields { changed.fields = without_field(changed.fields, name) }
+    for named in edit.set_fields { changed.fields = with_field(changed.fields, named) }
+    changed
+}
+
+priv fn without_field(fields: [vault.Field], name: str) -> Vec<vault.Field> {
+    let kept: Vec<vault.Field> = []
+    for field in fields { if field.name != name { kept.push(field.clone()) } }
+    kept
+}
+
+priv fn with_field(fields: [vault.Field], named: leases.NamedValue) -> Vec<vault.Field> {
+    let changed: Vec<vault.Field> = []
+    let is_set = false
+    for field in fields {
+        if field.name == named.name && !is_set {
+            changed.push(vault.Field { name: named.name.clone(), value: .Hidden(named.value.clone()) })
+            is_set = true
+        } else {
+            changed.push(field.clone())
+        }
+    }
+    if !is_set { changed.push(vault.Field { name: named.name.clone(), value: .Hidden(named.value.clone()) }) }
+    changed
+}
+
+pub struct StoredValues {
+    pub item: vault.Item
+    pub field_names: Vec<str>
+    pub is_changed: bool
+}
+
+pub fn with_stored_values(item: vault.Item, values: [leases.NamedValue]) -> StoredValues {
+    let stored = StoredValues { item: item.clone(), field_names: [], is_changed: false }
+    for named in values {
+        let number: u64 = 1
+        let name = named.name.clone()
+        while is_taken_by_another_value(stored.item.fields, name, named.value) {
+            number += 1
+            name = "${named.name}_$number"
+        }
+        if !has_field(stored.item.fields, name) {
+            stored.item.fields.push(vault.Field { name: name.clone(), value: .Hidden(named.value.clone()) })
+            stored.is_changed = true
+        }
+        stored.field_names.push(name)
+    }
+    stored
+}
+
+priv fn has_field(fields: [vault.Field], name: str) -> bool {
+    for field in fields { if field.name == name { return true } }
+    false
+}
+
+priv fn is_taken_by_another_value(fields: [vault.Field], name: str, value: str) -> bool {
+    for field in fields { if field.name == name { return custom_field(field).value != value } }
+    false
+}

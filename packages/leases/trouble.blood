@@ -1,0 +1,22 @@
+namespace leases
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Problem {
+    NoAgent
+    NotSignedIn
+    Locked
+    WrongPassword
+    PasswordNeeded
+    CommandNotFound
+    LeaseRefused
+    Offline
+    Other
+}
+
+@derive(Eq)
+pub struct Trouble {
+    pub problem: Problem
+    pub message: str
+}
+
+pub fn trouble(problem: Problem, message: str) -> Trouble { Trouble { problem, message: message.clone() } }

@@ -3,7 +3,7 @@ namespace apple.mac
 
 @derive(Copy, Eq)
 enum Command {
-    Open, Quick, Lock, NewItem, Save, Search, Sync, Edit, Favorite, Archive, Trash, CopyMain, CopyUsername, CopyCode, Quit
+    Open, Quick, Lock, NewItem, Save, Search, Sync, Edit, Favorite, Archive, Trash, CopyMain, CopyUsername, CopyCode, Agents, Quit
     WentAway, ThemeChanged, BecameActive
 }
 
@@ -17,7 +17,7 @@ struct MenuItem { menu: str, title: str, key: u32 = 0, mods: u32 = 0, needs: Sta
 const SHIFT: u32 = 1
 const OPTION: u32 = 2
 
-const MENU_ITEMS: [MenuItem; 26] = [
+const MENU_ITEMS: [MenuItem; 28] = [
     MenuItem { menu: "Warden", title: "Quick Access", key: ' ', mods: SHIFT, command: .Quick }
     MenuItem { menu: "Warden", title: "Lock", key: 'l', needs: .VaultOpen, command: .Lock }
     MenuItem { menu: "Warden", title: "" }
@@ -36,9 +36,11 @@ const MENU_ITEMS: [MenuItem; 26] = [
     MenuItem { menu: "Item", title: "Archive", needs: .ItemChosen, command: .Archive }
     MenuItem { menu: "Item", title: "Move to Trash", needs: .ItemChosen, command: .Trash }
     MenuItem { menu: "Window", title: "" }
+    MenuItem { menu: "Window", title: "Agent Access", needs: .VaultOpen, command: .Agents }
     MenuItem { menu: "Window", title: "Warden", key: '0', command: .Open }
     MenuItem { menu: "", title: "Open Warden", command: .Open }
     MenuItem { menu: "", title: "Quick Access", key: ' ', mods: SHIFT, command: .Quick }
+    MenuItem { menu: "", title: "Agent Access", needs: .VaultOpen, command: .Agents }
     MenuItem { menu: "", title: "" }
     MenuItem { menu: "", title: "Lock", needs: .VaultOpen, command: .Lock }
     MenuItem { menu: "", title: "" }
@@ -50,6 +52,7 @@ priv const SYSTEM_WENT_AWAY: u32 = 1001
 priv const SYSTEM_THEME_CHANGED: u32 = 1002
 priv const SYSTEM_BECAME_ACTIVE: u32 = 1003
 priv const SYSTEM_REOPENED: u32 = 1004
+priv const SYSTEM_NOTICE_OPENED: u32 = 1005
 
 fn add_menus() needs { NativeMac } {
     for i in 0..MENU_ITEMS.len() {
@@ -64,6 +67,7 @@ fn command_for(code: u32) -> Option<Command> {
         SYSTEM_THEME_CHANGED => .Some(.ThemeChanged)
         SYSTEM_BECAME_ACTIVE => .Some(.BecameActive)
         SYSTEM_REOPENED => .Some(.Open)
+        SYSTEM_NOTICE_OPENED => .Some(.Agents)
         _ => if code >= 1 && code.to_u64() <= MENU_ITEMS.len() { .Some(MENU_ITEMS[code.to_u64() - 1].command) } else { .None }
     }
 }
@@ -101,6 +105,7 @@ fn Desk.obey(mut d: Desk, command: Command) needs { std.sys.Clock, apple.NativeS
         .CopyMain => d.app.send(if in_quick { .Quick(.CopyMain) } else { .Browse(.CopyMain) })
         .CopyUsername => d.app.send(if in_quick { .Quick(.CopyUsername) } else { .Browse(.CopyUsername) })
         .CopyCode => d.app.send(if in_quick { .Quick(.CopyCode) } else { .Browse(.CopyCode) })
+        .Agents => d.app.show_agents()
         .Quit => {
             d.quit_by = .Some(seconds_now() + QUIT_WAIT_SECONDS)
             []

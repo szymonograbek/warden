@@ -52,10 +52,10 @@ priv fn seconds_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns /
 pub fn warden_keep_vault(jobs_handle: u64, done_handle: u64) {
     let jobs = std.hot.box_into_inner<std.sync.Channel<apple.Job>>(jobs_handle)
     let done = std.hot.box_into_inner<std.sync.Sink<apple.Done>>(done_handle)
-    provide { std.sys.SystemFs, std.sys.Random.Live, apple.NativeSys, NativePhone } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live, apple.NativeSys, NativePhone } {
         let folder = apple.folder()
         let name = apple.device_name()
-        provide { apple.Keychain, SystemNetwork } { apple.keep_vault(jobs, done, folder, .Iphone, name) }
+        provide { apple.Keychain, client.NoAgent, SystemNetwork } { apple.keep_vault(jobs, done, folder, .Iphone, name) }
     }
     std.sync.Channel.release(move jobs)
     std.sync.Sink.release(move done)

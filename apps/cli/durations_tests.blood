@@ -1,0 +1,10 @@
+namespace warden
+
+test "durations need a number and a unit" {
+    assert parse_seconds("90s") == Option<u64>.Some(90)
+    assert parse_seconds("30m") == Option<u64>.Some(1800)
+    assert parse_seconds("8h") == Option<u64>.Some(28800)
+    for text in ["", "h", "8", "0h", "-1h", "1.5h", "1d", "99999999999999999999h", "18446744073709551615h"] {
+        assert parse_seconds(text) is .None
+    }
+}

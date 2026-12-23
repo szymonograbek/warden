@@ -8,6 +8,9 @@ pub shareable extern service NativeMac {
     fn keep_frame(title: [u8]) = "warden_keep_frame"
     fn is_visible(title: [u8]) -> bool = "warden_is_visible"
     fn idle_seconds() -> i64 = "warden_idle_seconds"
+    fn set_waiting(count: u32) = "warden_set_waiting"
+    fn notify(id: [u8], title: [u8], text: [u8]) = "warden_notify"
+    fn withdraw(id: [u8]) = "warden_withdraw"
     fn quit() = "warden_quit"
 }
 
@@ -29,6 +32,8 @@ struct Desk {
     reappearing: bool = false
     quick_had_key: bool = false
     quit_by: Option<i64> = .None
+    /// The agents' requests that the person has been told about.
+    announced: Vec<str> = []
     share_screen: bool = false
 }
 
@@ -50,9 +55,9 @@ priv layer HttpNetwork: apple.Network needs { http.Client } {
     }
 }
 
-priv fn keep_vault(jobs: std.sync.Channel<apple.Job>, done: std.sync.Sink<apple.Done>, folder: str, certificate: Option<str>) needs { apple.NativeSys, std.sys.Clock, std.sys.Dns, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
+priv fn keep_vault(jobs: std.sync.Channel<apple.Job>, done: std.sync.Sink<apple.Done>, folder: str, certificate: Option<str>, agent_home: leases.Home) needs { apple.NativeSys, std.sys.Clock, std.sys.Dns, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.TlsRoots } {
     let name = apple.device_name()
-    provide { http.DnsLookup, apple.Keychain } {
+    provide { http.DnsLookup, apple.Keychain, client.LocalAgent(agent_home) } {
         match certificate {
             .Some(file) => provide { connection.CertificateFile(file) } {
                 provide { http.ClientFetch(connection.fetch_config()) } { provide { HttpNetwork } { apple.keep_vault(jobs, done, folder, .Mac, name) } }
@@ -71,9 +76,10 @@ priv fn run() needs { std.sys.Host, std.tasks.Tasks, ui.WindowHost, apple.Native
     let folder = debug_setting("WARDEN_FOLDER") ?? apple.folder()
     let certificate = debug_setting("WARDEN_CA_FILE")
     let desk = Desk { app: apple.App.start(environment(), seconds_now()), share_screen: debug_setting("WARDEN_SHARE_SCREEN") is .Some(_) }
+    let agent_home = leases.Home.find() ?? leases.Home { directory: "" }
     let (jobs, done, screen_end) = apple.connect()
     scope {
-        let vault = fork { keep_vault(jobs, done, folder, certificate) }
+        let vault = fork { keep_vault(jobs, done, folder, certificate, agent_home) }
         show(mut desk, screen_end)
         apple.NativeSys.clear_copied()
         apple.ScreenEnd.close(move screen_end)
@@ -143,6 +149,7 @@ priv fn show(mut desk: Desk, end: apple.ScreenEnd) needs { std.sys.Clock, ui.Win
         if desk.app.model.quick is .Some(_) { desk.follow_quick(mut runner) } else { desk.quick_had_key = false }
         for act in std.mem.take(mut desk.acts) { desk.carry_out(act, end, mut runner) }
         NativeMac.set_menus(desk.standing())
+        desk.announce_requests()
         if changed || desk.reappearing || desk.focus is .Some(_) {
             runner.invalidate_all()
             runner.wake_now()
@@ -167,7 +174,7 @@ priv fn Desk.follow_quick(mut d: Desk, mut runner: ui.app.Runner<Window, screens
     if has_key { d.quick_had_key = true } else if d.quick_had_key { d.act(d.app.send(.Quick(.Close))) }
 }
 
-priv fn Desk.carry_out(mut d: Desk, act: apple.Act, end: apple.ScreenEnd, mut runner: ui.app.Runner<Window, screens.Msg>) needs { std.sys.Clock, ui.WindowHost, apple.NativeSys, NativeMac } {
+priv fn Desk.carry_out(mut d: Desk, act: apple.Act, end: apple.ScreenEnd, mut runner: ui.app.Runner<Window, screens.Msg>) needs { ui.WindowHost, apple.NativeSys, NativeMac } {
     match act {
         .Ask(job) => end.ask(job.clone())
         .Copy { text, clear_after_seconds } => apple.NativeSys.copy(text, clear_after_seconds is .Some(_), clear_after_seconds ?? 0)
@@ -178,6 +185,19 @@ priv fn Desk.carry_out(mut d: Desk, act: apple.Act, end: apple.ScreenEnd, mut ru
             if NativeMac.is_visible(TITLE) { let _ = runner.with_window(.Main) { mut w => w.set_visible(true) } } else { d.reappearing = true }
         }
     }
+}
+
+/// Tells the person outside the window, without taking the keyboard from what they are doing.
+priv fn Desk.announce_requests(mut d: Desk) needs { NativeMac } {
+    let waiting = d.app.waiting_requests()
+    let ids = [request.id.clone() for request in waiting]
+    if ids == d.announced { return }
+    for request in waiting {
+        if !d.announced.contains(request.id) { NativeMac.notify(request.id, "${request.agent} wants to use your vault", "Open Agent access in Warden to approve or deny it.") }
+    }
+    for id in d.announced { if !ids.contains(id) { NativeMac.withdraw(id) } }
+    NativeMac.set_waiting(ids.len().to_u32())
+    d.announced = move ids
 }
 
 /// Runs a turn after the focus was asked for, once the field has been drawn.

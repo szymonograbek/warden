@@ -1,7 +1,9 @@
 // Debug builds only: plays input into the app's own windows, so a test needs neither the screen nor the keyboard.
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <UserNotifications/UserNotifications.h>
 #import <dlfcn.h>
+#import <objc/runtime.h>
 #ifdef DEBUG
 
 static NSWindow *front(void) {
@@ -22,12 +24,23 @@ static void click(CGFloat x, CGFloat y) {
         [NSApp postEvent:[NSEvent mouseEventWithType:type.unsignedIntegerValue location:at modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1] atStart:NO];
 }
 
-static void shoot(NSString *path) {
+static void shoot(NSWindow *window, NSString *path) {
     CGImageRef (*capture)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
-    CGImageRef image = capture ? capture(CGRectNull, 1 << 3, (uint32_t)front().windowNumber, 1 << 0) : NULL;
+    CGImageRef image = capture ? capture(CGRectNull, 1 << 3, (uint32_t)window.windowNumber, 1 << 0) : NULL;
     if (!image) { NSLog(@"no capture"); return; }
     [[[[NSBitmapImageRep alloc] initWithCGImage:image] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
     CGImageRelease(image);
+}
+
+/// The menu bar item can be off the screen, so it draws itself.
+static void shoot_menu_bar_item(NSString *path) {
+    for (NSWindow *window in NSApp.windows) {
+        if (![window.className isEqualToString:@"NSStatusBarWindow"]) continue;
+        NSView *view = window.contentView;
+        NSBitmapImageRep *picture = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+        [view cacheDisplayInRect:view.bounds toBitmapImageRep:picture];
+        [[picture representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+    }
 }
 
 static void press_hotkey(void) {
@@ -71,7 +84,8 @@ static void obey(NSString *line) {
     if ([verb isEqualToString:@"menu"]) choose(rest);
     if ([verb isEqualToString:@"hotkey"]) press_hotkey();
     if ([verb isEqualToString:@"board"]) NSLog(@"pasteboard types=%@ length=%lu", NSPasteboard.generalPasteboard.types, [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString].length);
-    if ([verb isEqualToString:@"shot"]) shoot(rest);
+    if ([verb isEqualToString:@"shot"]) shoot(front(), rest);
+    if ([verb isEqualToString:@"badge"]) shoot_menu_bar_item(rest);
     if ([verb isEqualToString:@"size"]) { front().styleMask &= ~NSWindowStyleMaskResizable; [front() setContentSize:NSMakeSize(parts[0].doubleValue, parts[1].doubleValue)]; }
     if ([verb isEqualToString:@"theme"]) NSApp.appearance = [NSAppearance appearanceNamed:[rest isEqualToString:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     if ([verb isEqualToString:@"away"]) [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceWillSleepNotification object:nil];
@@ -83,6 +97,12 @@ static void obey(NSString *line) {
 __attribute__((constructor)) static void drive(void) {
     const char *path = getenv("WARDEN_DRIVE");
     if (!path) return;
+    // A test must not leave a question from the system on the person's screen.
+    IMP refuse = imp_implementationWithBlock(^(id center, UNAuthorizationOptions options, void (^answer)(BOOL, NSError *)) {
+        NSLog(@"asked to show notices");
+        answer(NO, nil);
+    });
+    class_replaceMethod(UNUserNotificationCenter.class, @selector(requestAuthorizationWithOptions:completionHandler:), refuse, "v@:Q@?");
     NSString *script = [NSString stringWithContentsOfFile:@(path) encoding:NSUTF8StringEncoding error:nil];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
         for (NSString *line in [script componentsSeparatedByString:@"\n"]) {

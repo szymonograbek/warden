@@ -20,6 +20,7 @@ Generic packages know nothing about Warden, so other projects can use them.
 | `packages/autofill` | which logins and passkeys belong to a page | no |
 | `packages/session` | sign-in, sync, changes and the encrypted account file | yes, for any Bitwarden server |
 | `packages/connection` | sends `session` requests over HTTPS | yes, for any Bitwarden server |
+| `packages/leases` | the protocol, types and socket client for the `warden` agent | no |
 | `apps/bridge` | the vault behind JSON commands, for the Chrome extension and the Apple AutoFill extensions | no |
 | `apps/extension` | the Chrome extension, thin TypeScript around `apps/bridge` | no |
 | `apps/client` | carries out what the screens ask for, on the account kept on this device | no |
@@ -27,7 +28,7 @@ Generic packages know nothing about Warden, so other projects can use them.
 | `apps/screens` | the UI shared by Mac, iPhone and the Chrome popup | no |
 | `apps/desktop` | the Mac window around `apps/screens`, with sample data for now | no |
 
-Packages have no I/O, except `connection`. The time and network responses are arguments, and random bytes come from the `std.sys.Random` service.
+Packages have no I/O, except `connection` and the socket client in `leases`. The time and network responses are arguments, and random bytes come from the `std.sys.Random` service.
 
 ## On this device
 
@@ -44,10 +45,19 @@ An item keeps the format it was stored in. New items on an account with a newer 
 `warden agent` keeps the unlocked vault in memory and listens on a Unix socket that only the user can open.
 
 - An AI agent asks for named items, a reason and a duration. It gets a pending request, never a secret.
-- A person approves with the master password. Another process of the same user can reach the socket, so reaching it is not proof of a person.
+- A person approves with the master password, or in the Warden app with Touch ID or the master password. Another process of the same user can reach the socket, so reaching it is not proof of a person.
 - A lease names its items, expires, can be revoked, and dies when the vault locks.
 - The normal way to use a lease is `run`: Warden starts the command with the secrets in its environment and removes their values from the output. Reading a value into the model's context needs a lease that was approved for reading.
 - Every request, approval, use and refusal goes to an audit log that holds item names and never values.
+
+The Mac app and the agent work as one:
+
+- `apps/client` talks to the agent through its `Agent` service. `LocalAgent` is the real one, and `NoAgent` is for the iPhone. A call gives up after two seconds, and a missing agent only means that there is nothing to show.
+- Unlocking the app starts the agent from `Warden.app/Contents/Helpers/warden` and unlocks it for 8 hours. Locking the app locks the agent. Quitting the app leaves the agent as it is.
+- An agent notices when its program file was replaced and says so in its status. At the next unlock the app stops it and starts the new one, unless a lease waits or is active.
+- The app proves itself with the vault's user key, which it holds after Touch ID. Whoever has that key can already open the whole vault, so it is worth as much as the master password. The agent compares it in constant time, and wrong keys count as wrong passwords, so guessing either makes both wait.
+- When the agent has no account, the app gives it the saved account and the key, so `warden` needs no second sign-in. An agent that is signed in to another account gets no key.
+- The app shows requests, leases and the last 50 events from the audit log.
 
 A process that runs as the same user and can debug other processes is outside this protection.
 

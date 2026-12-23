@@ -1,0 +1,10 @@
+namespace leases
+
+test "a message survives framing in any pieces, and an oversized one is refused at its header" {
+    let message = std.json.encode(Request.AwaitLease { lease: "1", seconds: 5 })
+    let framed = frame(message).view_of().to_vec()
+    for length in 0..framed.len() { assert framed_message(framed[..length], 1000)?.is_none() }
+    let .Some(received) = framed_message(framed, 1000)? else { fail NotFound {} }
+    assert std.json.decode<Request>(std.text.from_utf8(received)?)? == Request.AwaitLease { lease: "1", seconds: 5 }
+    assert (try framed_message(framed[..4], 5)) is .Err(FrameTooLong {})
+}

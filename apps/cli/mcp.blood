@@ -1,0 +1,103 @@
+namespace warden
+
+priv const PROTOCOL_VERSIONS: [str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"]
+priv const LONGEST_MCP_OUTPUT: u64 = 50 * 1024
+priv const PARSE_ERROR: i64 = -32700
+priv const INVALID_REQUEST: i64 = -32600
+priv const METHOD_NOT_FOUND: i64 = -32601
+priv const INVALID_PARAMS: i64 = -32602
+
+pub fn serve_mcp(home: leases.Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
+    let received = std.bytes.Bytes.new()
+    loop {
+        while next_line(mut received) is .Some(line) {
+            if !line.trim().is_empty() && answer_line(home, line) is .Some(answer) { print(answer)? }
+        }
+        if received.len() > leases.MAX_REQUEST_BYTES { fail leases.trouble(.Other, "A message was longer than 1 MiB.") }
+        if (std.sys.Stdio.read_in(mut received) ?? 0) == 0 { return }
+    }
+}
+
+priv fn next_line(mut received: std.bytes.Bytes) -> Option<str> {
+    let bytes = received.view_of()
+    for at in 0..bytes.len() {
+        if bytes[at] == '\n' {
+            let line = std.text.from_utf8_lossy(bytes[..at])
+            received.consume(at + 1)
+            return .Some(line)
+        }
+    }
+    .None
+}
+
+priv fn result_message(id: std.json.Value, result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":${std.json.encode(id)},\"result\":$result}" }
+
+priv fn error_message(id: std.json.Value, code: i64, message: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${std.json.encode(id)},\"error\":{\"code\":$code,\"message\":${std.json.encode(message.clone())}}}"
+}
+
+priv fn tool_result(text: str, is_error: bool) -> str {
+    "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text.clone())}}],\"isError\":$is_error}"
+}
+
+pub fn answer_line(home: leases.Home, line: str) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
+    let no_id = std.json.Value.Null
+    let .Ok(message) = (try std.json.decode<std.json.Value>(line)) else { return .Some(error_message(no_id, PARSE_ERROR, "This is not JSON.")) }
+    let method = if message.get_view("method") is .Some(value) && value.as_str() is .Some(text) { text.clone() } else { "" }
+    let .Some(id) = message.get_view("id") else { return if method.is_empty() { .Some(error_message(no_id, INVALID_REQUEST, "A request needs a method.")) } else { .None } }
+    if method.is_empty() { return if message.get_view("result").is_some() || message.get_view("error").is_some() { .None } else { .Some(error_message(id, INVALID_REQUEST, "A request needs a method.")) } }
+    let parameters = if message.get_view("params") is .Some(given) { given.to_owned() } else { std.json.Value.Null }
+    .Some(match method {
+        "initialize" => result_message(id, welcome(parameters))
+        "ping" => result_message(id, "{}")
+        "tools/list" => result_message(id, "{\"tools\":${MCP_TOOLS.replace("\n", "")}}")
+        "tools/call" => call_tool(home, id, parameters)
+        _ => error_message(id, METHOD_NOT_FOUND, "Warden has no method \"$method\".")
+    })
+}
+
+priv fn welcome(parameters: std.json.Value) -> str {
+    let version = PROTOCOL_VERSIONS[0].clone()
+    if parameters.get_view("protocolVersion") is .Some(value) && value.as_str() is .Some(asked) {
+        for known in PROTOCOL_VERSIONS { if known == asked { version = asked.clone() } }
+    }
+    "{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"warden\",\"version\":\"$VERSION\"},\"instructions\":${std.json.encode(MCP_INSTRUCTIONS.clone())}}"
+}
+
+priv fn call_tool(home: leases.Home, id: std.json.Value, parameters: std.json.Value) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
+    let name = if parameters.get_view("name") is .Some(value) && value.as_str() is .Some(text) { text.clone() } else { "" }
+    let arguments = if parameters.get_view("arguments") is .Some(given) { given.to_owned() } else { std.json.Value.Null }
+    try {
+        let call = parse_tool_call(name, arguments)?
+        if call is .Unknown { name } { return error_message(id, INVALID_PARAMS, "Warden has no tool \"$name\".") }
+        result_message(id, tool_result(perform_tool(home, call)?, false))
+    } catch { problem => result_message(id, tool_result(problem.message, true)) }
+}
+
+priv fn perform_tool(home: leases.Home, call: ToolCall) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
+    let nothing = leases.trouble(.Other, "The Warden agent sent an unexpected reply.")
+    match call {
+        .ListItems { query } => {
+            let .Items { items } = leases.ask(home, .ListItems { query: query.clone(), in_trash: false })? else { fail nothing }
+            if items.is_empty() { "No items match. Call list_items without a query to see all of them." } else { std.json.encode(items) }
+        }
+        .RequestLease { items, reason, seconds, may_read } => {
+            let .Lease { lease } = leases.ask(home, .RequestLease { items: items.clone(), reason: reason.clone(), seconds, may_read })? else { fail nothing }
+            lease_advice(lease, unix_now())
+        }
+        .CheckLease { lease, wait_seconds } => {
+            let .Lease { lease: found } = leases.ask(home, .AwaitLease { lease: lease.clone(), seconds: wait_seconds })? else { fail nothing }
+            lease_advice(found, unix_now())
+        }
+        .RunCommand { lease, command, env, env_file, directory, timeout_seconds } => {
+            let wanted = variables_for(env_file, [])?
+            for variable in env { replace_variable(mut wanted, wanted_variable(variable.name, variable.value)?) }
+            captured_text(run_captured(launch_with(home, lease, wanted, command)?, directory, LONGEST_MCP_OUTPUT, std.num.max(timeout_seconds, 1))?)
+        }
+        .ReadValue { lease, field } => {
+            let .Values { values } = leases.ask(home, .ReadFields { lease: lease.clone(), fields: [field.clone()], purpose: .Read, program: "" })? else { fail nothing }
+            values[0].value.clone()
+        }
+        .Unknown { .. } => fail nothing
+    }
+}

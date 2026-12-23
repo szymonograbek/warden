@@ -24,6 +24,8 @@ blood build bridge --emit staticlib --target "$target" -o "$out/$sdk/libwardenbr
 ln -sfn "$HOME/.cache/blood/pkgs/$ui" "$out/ui"
 if [[ $place == mac ]]; then
     blood build "$entry" --emit cdylib --target "$target" -o "$out/$sdk/libwarden.dylib"
+    blood build warden.main --target "$target" -o "$out/$sdk/warden"
+    codesign --force --sign - --identifier com.ograbek.warden.agent --options runtime "$out/$sdk/warden" 2>/dev/null
     install_name_tool -id @rpath/libwarden.dylib "$out/$sdk/libwarden.dylib" 2>/dev/null
 else
     blood build "$entry" --emit staticlib --target "$target" --emit-header "$out/$sdk/BloodApp.h" -o "$out/$sdk/libwarden.a"

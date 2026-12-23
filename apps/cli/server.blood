@@ -1,0 +1,313 @@
+namespace warden
+
+priv const AGENT_LISTENER: u64 = 1
+priv const SSH_LISTENER: u64 = 2
+priv const SIGNALS: u64 = 3
+priv const FINISHED_WORK: u64 = 4
+priv const FIRST_CONNECTION: u64 = 10
+priv const MAX_CONNECTIONS: u64 = 128
+priv const LONGEST_SILENCE_SECONDS: u64 = 30
+priv const LONGEST_SLEEP_SECONDS: u64 = 30
+priv const READ_BYTES: u64 = 64 * 1024
+priv const SECOND_NS: u64 = 1_000_000_000
+
+priv enum WireKind {
+    Client
+    Ssh(ssh.AgentRequests)
+}
+
+priv struct Wire {
+    connection: u64
+    socket: std.os.Fd
+    kind: WireKind
+    requester: Requester
+    received: std.bytes.Bytes
+    to_send: std.bytes.Bytes
+    sent: u64
+    is_waiting_for_answer: bool
+    is_finished: bool
+    is_watched_for_writing: bool
+    last_heard_at: u64
+}
+
+pub fn unix_now() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u64() / SECOND_NS }
+
+pub fn time_text(now: u64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: (now * SECOND_NS).to_i64() }) }
+
+pub fn serve(home: leases.Home) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc, std.tasks.Tasks, SystemCalls, DarwinProcesses } fails { leases.Trouble } {
+    home.prepare()?
+    let lock = std.os.lock_file(home.lock_file()) catch { _ => fail leases.trouble(.Other, "Another Warden agent is already running.") }
+    defer std.os.close_quiet(move lock)
+    let account = saved_account(home)?
+    try { run_loop(home, Agent.new(account, recent_activity(home)))? } catch { _ => fail leases.trouble(.Other, "The agent could not use its sockets in ${home.directory}.") }
+}
+
+priv fn listen_at(path: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix, std.sys.Net, SystemCalls } fails { std.sys.IoError } {
+    remove_if_present(path)
+    hide_new_files_from_others(true)
+    let listener = std.sys.Unix.listen(path, 64)?
+    errdefer std.sys.Net.close_quiet(move listener)
+    hide_new_files_from_others(false)
+    std.sys.Net.set_nonblocking(listener, true)?
+    listener
+}
+
+priv fn work(jobs: std.sync.Channel<Job>, results: std.sync.Channel<JobResult>, waker: std.sys.Waker, home: leases.Home) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc } {
+    while (try jobs.recv()) is .Ok(job) {
+        let result = perform(job, home)
+        wipe_job(move job)
+        let _ = results.send(move result)
+        waker.wake()
+    }
+}
+
+priv fn wipe_job(move job: Job) {
+    match move job {
+        .SignIn { password, .. } | .CheckPassword { password, .. } => std.text.zeroize(mut password)
+        .Unlock { proof: .Password { text }, .. } => std.text.zeroize(mut text)
+        .Unlock { proof: .UserKey { base64 }, .. } => std.text.zeroize(mut base64)
+        .UseAccount { key, .. } => std.text.zeroize(mut key)
+        .Change { password: .Some(password), .. } => std.text.zeroize(mut password)
+        .Change { .. } | .Sync { .. } => {}
+    }
+}
+
+priv fn run_loop(home: leases.Home, move agent: Agent) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc, std.tasks.Tasks, SystemCalls, DarwinProcesses } fails { std.sys.IoError } {
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
+    defer { let _ = try std.sys.SignalWatcher.close(move signals) }
+    let clients = listen_at(home.agent_socket())?
+    defer std.sys.Net.close_quiet(move clients)
+    defer remove_if_present(home.agent_socket())
+    let ssh_clients = listen_at(home.ssh_socket())?
+    defer std.sys.Net.close_quiet(move ssh_clients)
+    defer remove_if_present(home.ssh_socket())
+    let poller = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    let readable = std.sys.Interest.of(.Readable)
+    std.sys.Poll.register_fd(mut poller, clients.borrow(), std.sys.Token { raw: AGENT_LISTENER }, readable)?
+    std.sys.Poll.register_fd(mut poller, ssh_clients.borrow(), std.sys.Token { raw: SSH_LISTENER }, readable)?
+    if std.sys.Signals.poll_fd(signals) is .Some(fd) { std.sys.Poll.register_fd(mut poller, fd, std.sys.Token { raw: SIGNALS }, readable)? }
+    let waker = poller.waker(std.sys.Token { raw: FINISHED_WORK })?
+    defer std.sys.Waker.release(move waker)
+    let jobs = std.sync.Channel.new<Job>(1)
+    defer std.sync.Channel.release(move jobs)
+    let results = std.sync.Channel.new<JobResult>(1)
+    defer std.sync.Channel.release(move results)
+    let wires: Vec<Wire> = Vec.new_linear<Wire>()
+    scope {
+        let worker = fork { work(jobs, results, waker, home) }
+        let next_connection = FIRST_CONNECTION
+        let events: Vec<std.sys.PollEvent> = []
+        let is_stopping = false
+        let program = program_file()
+        while !is_stopping {
+            let now = unix_now()
+            agent.tick(now)
+            if agent.next_job(now, time_text(now)) is .Some(job) { let _ = jobs.try_send(move job) }
+            deliver(mut agent, mut wires)
+            watch_for_writing(mut wires, mut poller)
+            write_audit(home, mut agent, now)
+            let sleep = std.num.min((agent.next_deadline() ?? now + LONGEST_SLEEP_SECONDS).saturating_sub(now), LONGEST_SLEEP_SECONDS)
+            let waited = try std.sys.Poll.wait(mut poller, mut events, .Some(std.num.max(sleep * SECOND_NS, SECOND_NS / 20)))
+            is_stopping = waited.is_err()
+            let woke_at = unix_now()
+            agent.is_outdated = program_file() != program
+            agent.tick(woke_at)
+            for event in events {
+                match event.token.raw {
+                    AGENT_LISTENER => accept_from(clients, .Client, mut wires, mut poller, mut next_connection, woke_at)
+                    SSH_LISTENER => accept_from(ssh_clients, .Ssh(ssh.AgentRequests.new()), mut wires, mut poller, mut next_connection, woke_at)
+                    SIGNALS => is_stopping = (std.sys.Signals.try_recv(signals) ?? .None).is_some()
+                    FINISHED_WORK => {}
+                    connection => hear(mut agent, mut wires, connection, event.readable, woke_at)
+                }
+            }
+            while results.try_recv() is .Ok(result) { agent.finish(move result, woke_at) }
+            for wire in mut wires { answer_next(mut agent, mut wire, woke_at) }
+            is_stopping = is_stopping || agent.is_stopped
+            wires = without_finished(mut agent, move wires, mut poller, woke_at)
+        }
+        agent.lock("Warden stopped")
+        deliver(mut agent, mut wires)
+        write_audit(home, mut agent, unix_now())
+        remove_if_present(home.agent_socket())
+        remove_if_present(home.ssh_socket())
+        Vec.drain_with<Wire>(move wires) { move wire => close_wire(move wire) }
+        std.os.exit(0)
+        std.tasks.Task.join_ok(move worker)
+    }
+}
+
+/// The inode, length and time of this program's file, or nothing when it is gone.
+priv fn program_file() -> Option<(u64, u64, i64)> needs { std.sys.Fs, std.sys.Process } {
+    try {
+        let found = std.sys.Fs.stat(std.sys.Process.self_path()?)?
+        .Some((found.inode, found.len, found.modified.ns))
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+priv fn accept_from(listener: std.os.Fd, kind: WireKind, mut wires: Vec<Wire>, mut poller: std.sys.Poller, mut next_connection: u64, now: u64) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, DarwinProcesses } {
+    while (try std.sys.Unix.accept(listener)) is .Ok(socket) {
+        let is_ready = try {
+            std.sys.Net.set_nonblocking(socket, true)?
+            std.sys.Poll.register_fd(mut poller, socket.borrow(), std.sys.Token { raw: next_connection }, std.sys.Interest.of(.Readable))?
+            wires.len_linear() < MAX_CONNECTIONS
+        } catch { std.sys.IoError { .. } => false }
+        let requester = describe_process(peer_process(socket))
+        wires.push_linear(Wire {
+            connection: next_connection
+            socket: move socket
+            kind: kind.clone()
+            requester
+            received: std.bytes.Bytes.new()
+            to_send: std.bytes.Bytes.new()
+            sent: 0
+            is_waiting_for_answer: false
+            is_finished: !is_ready
+            is_watched_for_writing: false
+            last_heard_at: now
+        })
+        next_connection += 1
+    }
+}
+
+priv fn hear(mut agent: Agent, mut wires: Vec<Wire>, connection: u64, is_readable: bool, now: u64) needs { std.sys.Net } {
+    for wire in mut wires {
+        if wire.connection == connection {
+            if is_readable { wire.read(now) }
+            wire.write()
+        }
+    }
+}
+
+priv fn Wire.read(mut wire: Wire, now: u64) needs { std.sys.Net } {
+    try {
+        let count = std.sys.Net.recv_upto(wire.socket, mut wire.received, READ_BYTES)?
+        if count == 0 { wire.is_finished = true }
+        wire.last_heard_at = now
+        if wire.received.len() > leases.MAX_REQUEST_BYTES + READ_BYTES { wire.is_finished = true }
+    } catch {
+        error => wire.is_finished = !(error.kind is .WouldBlock)
+    }
+}
+
+priv fn Wire.write(mut wire: Wire) needs { std.sys.Net } {
+    while wire.sent < wire.to_send.len() {
+        try { wire.sent += std.sys.Net.send_from(wire.socket, wire.to_send, wire.sent)? } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => return
+            std.sys.IoError { .. } => {
+                wire.is_finished = true
+                return
+            }
+        }
+    }
+    wire.to_send.zeroize()
+    wire.to_send.clear()
+    wire.sent = 0
+}
+
+priv fn answer_next(mut agent: Agent, mut wire: Wire, now: u64) needs { std.sys.Random } {
+    while !wire.is_waiting_for_answer && !wire.is_finished {
+        let is_asked = match wire.kind {
+            .Client => ask_from_client(mut agent, mut wire, now)
+            .Ssh(_) => ask_from_ssh(mut agent, mut wire, now)
+        }
+        if !is_asked { return }
+        wire.is_waiting_for_answer = true
+    }
+}
+
+priv fn new_lease_id() -> str needs { std.sys.Random } fails { std.os.Errno } { std.enc.hex_str(std.sys.Random.bytes(8)?) }
+
+priv fn ask_from_client(mut agent: Agent, mut wire: Wire, now: u64) -> bool needs { std.sys.Random } {
+    let message = leases.framed_message(wire.received, leases.MAX_REQUEST_BYTES) catch { leases.FrameTooLong {} => {
+        wire.is_finished = true
+        return false
+    } }
+    let .Some(bytes) = message else { return false }
+    wire.received.zeroize()
+    wire.received.clear()
+    defer std.mem.volatile_zero_slice(mut bytes)
+    let decoded = try std.json.decode<leases.Request>(std.text.from_utf8_lossy(bytes))
+    wire.is_finished = true
+    let .Ok(request) = decoded else { return false }
+    let .Ok(lease_id) = (try new_lease_id()) else { return false }
+    wire.is_finished = false
+    agent.ask(Question { connection: wire.connection, requester: wire.requester.clone(), request }, now, lease_id)
+    true
+}
+
+priv fn ask_from_ssh(mut agent: Agent, mut wire: Wire, now: u64) -> bool needs { std.sys.Random } {
+    if wire.kind is .Ssh(requests) {
+        requests.push(wire.received)
+        wire.received.clear()
+        let next = requests.next() catch { ssh.BadFrameLength { .. } => {
+            wire.is_finished = true
+            return false
+        } }
+        let .Some(request) = next else { return false }
+        if (try new_lease_id()) is .Ok(lease_id) {
+            agent.ask_ssh(wire.connection, wire.requester, request, now, lease_id)
+            return true
+        }
+        wire.is_finished = true
+    }
+    false
+}
+
+priv fn deliver(mut agent: Agent, mut wires: Vec<Wire>) needs { std.sys.Net } {
+    for answer in agent.take_answers() {
+        for wire in mut wires {
+            if wire.connection == answer.connection {
+                match answer.reply {
+                    .Client(reply) => wire.to_send.push_bytes(leases.frame(std.json.encode(reply)))
+                    .Ssh(reply) => wire.to_send.push_bytes(reply.encode())
+                }
+                wire.is_waiting_for_answer = false
+                wire.write()
+            }
+        }
+    }
+}
+
+priv fn watch_for_writing(mut wires: Vec<Wire>, mut poller: std.sys.Poller) needs { std.sys.Poll } {
+    for wire in mut wires {
+        let has_more = wire.to_send.len() > 0
+        if has_more != wire.is_watched_for_writing {
+            let readable = std.sys.Interest.of(.Readable)
+            let interest = if has_more { readable.with(.Writable) } else { readable }
+            if (try std.sys.Poll.modify_fd(mut poller, wire.socket.borrow(), std.sys.Token { raw: wire.connection }, interest)).is_err() { wire.is_finished = true }
+            wire.is_watched_for_writing = has_more
+        }
+    }
+}
+
+priv fn without_finished(mut agent: Agent, move wires: Vec<Wire>, mut poller: std.sys.Poller, now: u64) -> Vec<Wire> needs { std.sys.Net, std.sys.Poll } {
+    let kept: Vec<Wire> = Vec.new_linear<Wire>()
+    Vec.drain_with<Wire>(move wires) { move wire =>
+        let is_silent = wire.kind is .Client && !wire.is_waiting_for_answer && now > wire.last_heard_at + LONGEST_SILENCE_SECONDS
+        if wire.is_finished || is_silent {
+            agent.disconnected(wire.connection)
+            let _ = try std.sys.Poll.deregister_fd(mut poller, wire.socket.borrow())
+            close_wire(move wire)
+        } else {
+            kept.push_linear(move wire)
+        }
+    }
+    kept
+}
+
+priv fn close_wire(move wire: Wire) needs { std.sys.Net } {
+    let Wire { socket, received, to_send, .. } = move wire
+    received.zeroize()
+    to_send.zeroize()
+    std.sys.Net.close_quiet(move socket)
+}
+
+priv fn write_audit(home: leases.Home, mut agent: Agent, now: u64) needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {
+    let lines = ""
+    for entry in agent.take_audit(now) { lines.push(entry.to_line(time_text(now))) }
+    if lines.is_empty() { return }
+    let written: Option<()> = try append_audit(home, lines)
+    if written.is_none() { std.sys.Stdio.eprintln("Warden could not write ${home.audit_file()}.") }
+}

@@ -1,0 +1,67 @@
+namespace warden
+
+pub struct AuditEntry {
+    pub event: leases.AuditEvent
+    pub requester: str = ""
+    pub agent: str = ""
+    pub items: Vec<str> = []
+    pub lease: str = ""
+    pub detail: str = ""
+}
+
+pub fn AuditEntry.to_line(entry: AuditEntry, time: str) -> str {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("time", time)
+    writer.field_str("event", name_of(entry.event))
+    if !entry.requester.is_empty() { writer.field_str("requester", entry.requester) }
+    if !entry.agent.is_empty() { writer.field_str("agent", entry.agent) }
+    if !entry.items.is_empty() {
+        writer.key("items")
+        writer.begin_array()
+        for item in entry.items { writer.str(item) }
+        writer.end_array()
+    }
+    if !entry.lease.is_empty() { writer.field_str("lease", entry.lease) }
+    if !entry.detail.is_empty() { writer.field_str("detail", entry.detail) }
+    writer.end_object()
+    "${std.json.Writer.finish(move writer)}\n"
+}
+
+priv fn name_of(event: leases.AuditEvent) -> str {
+    match event {
+        .SignedIn => "signed-in"
+        .Unlocked => "unlocked"
+        .Locked => "locked"
+        .WrongPassword => "wrong-password"
+        .Revealed => "revealed"
+        .Changed => "changed"
+        .Requested => "requested"
+        .Approved => "approved"
+        .Denied => "denied"
+        .Revoked => "revoked"
+        .Expired => "expired"
+        .Unanswered => "unanswered"
+        .Used => "used"
+        .Refused => "refused"
+    }
+}
+
+/// What the line says about an agent, or nothing when the line is about something else.
+pub fn activity_in(line: str) -> Option<leases.Activity> {
+    let decoded: Option<std.json.Value> = try std.json.decode<std.json.Value>(line)
+    let entry = decoded?
+    let agent = entry.get_view("agent")?.as_str()?.clone()
+    let time: Option<std.time.Timestamp> = try std.time.parse_rfc3339(entry.get_view("time")?.as_str()?)
+    let event = event_named(entry.get_view("event")?.as_str()?)?
+    let names: Vec<str> = []
+    if entry.get_view("items") is .Some(.List { items }) {
+        for at in 0..items.len() { if items[at].as_str() is .Some(name) { names.push(name.clone()) } }
+    }
+    .Some(leases.Activity { at: time?.ns.to_u64() / SECOND_NS, event, agent, items: names })
+}
+
+priv fn event_named(name: str) -> Option<leases.AuditEvent> {
+    for event in [leases.AuditEvent.Requested, .Approved, .Denied, .Revoked, .Expired, .Unanswered, .Used, .Refused] { if name_of(event) == name { return .Some(event) } }
+    .None
+}

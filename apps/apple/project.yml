@@ -76,6 +76,9 @@ targets:
       - icon/AppIcon.icon
       - native/main_mac.m
       - native/drive_mac.m
+      - path: ../../build/apple/macosx/warden
+        buildPhase: { copyFiles: { destination: wrapper, subpath: Contents/Helpers } }
+        attributes: [CodeSignOnCopy]
     info:
       path: ../../build/apple/Mac-Info.plist
       properties:
@@ -93,6 +96,7 @@ targets:
     dependencies:
       - { framework: ../../build/apple/macosx/libwarden.dylib, embed: true }
       - { sdk: AppKit.framework }
+      - { sdk: UserNotifications.framework }
 
   WardenPhone:
     type: application
