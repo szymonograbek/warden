@@ -68,7 +68,7 @@ static void choose(NSString *title) {
 static void report_icon(void) {
     for (NSWindow *window in NSApp.windows)
         if ([window.className isEqualToString:@"NSStatusBarWindow"]) NSLog(@"icon shown=%d frame=%@", [[window valueForKey:@"statusItem"] isVisible], NSStringFromRect(window.frame));
-    NSLog(@"dock badge='%@' switch=%ld", NSApp.dockTile.badgeLabel, [NSApp.mainMenu.itemArray[0].submenu itemWithTitle:@"Show in Menu Bar"].state);
+    NSLog(@"switch=%ld", [NSApp.mainMenu.itemArray[0].submenu itemWithTitle:@"Show in Menu Bar"].state);
 }
 
 static void choose_in_icon(NSString *title) {

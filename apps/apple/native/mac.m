@@ -8,7 +8,6 @@ static NSMutableArray<NSNumber *> *commands;
 static uint32_t standing;
 static NSStatusItem *status_item;
 static NSMenuItem *icon_switch;
-static uint32_t waiting;
 static NSInteger copied_at = -1;
 
 void warden_wake(void) {
@@ -51,26 +50,16 @@ void warden_copy(const uint8_t *text, size_t length, bool concealed, uint32_t cl
 
 static NSString *const HIDES_ICON = @"HidesMenuBarIcon";
 
-static void show_waiting(void) {
+static void show_icon(void) {
     BOOL hides = [NSUserDefaults.standardUserDefaults boolForKey:HIDES_ICON];
-    NSString *count = waiting ? [NSString stringWithFormat:@"%u", waiting] : @"";
     status_item.visible = !hides;
-    status_item.button.title = waiting ? [@" " stringByAppendingString:count] : @"";
-    status_item.button.imagePosition = waiting ? NSImageLeading : NSImageOnly;
-    status_item.button.accessibilityLabel = waiting ? [NSString stringWithFormat:@"Warden, %u waiting for you", waiting] : @"Warden";
-    NSApp.dockTile.badgeLabel = hides ? count : @"";
     icon_switch.state = hides ? NSControlStateValueOff : NSControlStateValueOn;
-}
-
-void warden_set_waiting(uint32_t count) {
-    waiting = count;
-    show_waiting();
 }
 
 void warden_switch_menu_bar_icon(void) {
     NSUserDefaults *kept = NSUserDefaults.standardUserDefaults;
     [kept setBool:![kept boolForKey:HIDES_ICON] forKey:HIDES_ICON];
-    show_waiting();
+    show_icon();
 }
 
 @interface WardenDelegate : NSObject <NSApplicationDelegate, UNUserNotificationCenterDelegate>
@@ -116,7 +105,7 @@ static void take_over_app(void) {
     icon_switch = [app_menu insertItemWithTitle:@"Show in Menu Bar" action:@selector(switchIcon:) keyEquivalent:@"" atIndex:2];
     icon_switch.target = delegate;
     [app_menu insertItem:NSMenuItem.separatorItem atIndex:3];
-    show_waiting();
+    show_icon();
 }
 
 static NSMenu *menu_named(NSString *title) {
@@ -149,6 +138,12 @@ void warden_add_menu_item(const uint8_t *menu_name, size_t menu_length, const ui
     NSString *letter = key ? [NSString stringWithFormat:@"%C", (unichar)key] : @"";
     item.keyEquivalent = mods & 1 ? letter.uppercaseString : letter;
     item.keyEquivalentModifierMask = NSEventModifierFlagCommand | (mods & 1 ? NSEventModifierFlagShift : 0) | (mods & 2 ? NSEventModifierFlagOption : 0);
+}
+
+void warden_set_waiting(uint32_t count) {
+    status_item.button.title = count ? [NSString stringWithFormat:@" %u", count] : @"";
+    status_item.button.imagePosition = count ? NSImageLeading : NSImageOnly;
+    status_item.button.accessibilityLabel = count ? [NSString stringWithFormat:@"Warden, %u waiting for you", count] : @"Warden";
 }
 
 /// The first notice asks for the permission to show notices.
