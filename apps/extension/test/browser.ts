@@ -1,6 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import puppeteer, { type Browser, type Extension, type Frame, type Page } from 'puppeteer-core';
+import type { Session } from './account.ts';
+import puppeteer, { type Browser, type Extension, type Frame, type Page, type WebWorker } from 'puppeteer-core';
 
 export async function waitFor<Value>(what: string, look: () => Promise<Value | null | undefined | false>, within = 5000): Promise<Value> {
   const end = Date.now() + within;
@@ -34,13 +35,22 @@ export class TestBrowser {
       enableExtensions: true,
       pipe: true,
       defaultViewport: null,
-      args: ['--no-sandbox', '--ignore-certificate-errors', '--host-resolver-rules=MAP *.test 127.0.0.1, MAP *.example.com 127.0.0.1', '--window-size=1000,740', '--force-device-scale-factor=2'],
+      args: ['--no-sandbox', '--ignore-certificate-errors', '--host-resolver-rules=MAP *.test 127.0.0.1, MAP *.example.com 127.0.0.1', '--window-size=1000,740'],
     });
     return new TestBrowser(browser, await browser.installExtension(extensionPath));
   }
 
   close(): Promise<void> {
     return this.browser.close();
+  }
+
+  async restore(session: Session): Promise<void> {
+    const worker = await this.worker();
+    await worker.evaluate(async ({ account, key }) => {
+      await chrome.storage.local.set({ account });
+      await chrome.storage.session.set({ key });
+    }, session);
+    await this.stopWorker();
   }
 
   async page(theme: Theme = 'light'): Promise<Page> {
@@ -64,10 +74,15 @@ export class TestBrowser {
     return popup;
   }
 
-  async stopWorker(): Promise<void> {
+  async worker(): Promise<WebWorker> {
     const target = await this.browser.waitForTarget((candidate) => candidate.type() === 'service_worker');
     const worker = await target.worker();
-    await worker?.close();
+    if (!worker) throw new Error('The extension has no worker');
+    return worker;
+  }
+
+  async stopWorker(): Promise<void> {
+    await (await this.worker()).close();
     await waitFor('the worker to stop', async () => !this.browser.targets().some((candidate) => candidate.type() === 'service_worker'));
   }
 

@@ -1,6 +1,7 @@
 import { Bridge } from '../src/bridge.ts';
 
 type Seed = { name: string; username: string; password: string; address: string; asksPassword?: boolean };
+export type Session = { account: string; key: string };
 type Stored = { id: string; name: string; username: string };
 
 /** The test account seen from a second device: it puts items on the server, reads what the extension saved, and removes them. */
@@ -8,23 +9,36 @@ export class TestAccount {
   readonly #server: string;
   readonly #core: Bridge;
   readonly #password: string;
-  readonly #access: string;
+  #access = '';
+  readonly session: Session;
 
-  private constructor(server: string, core: Bridge, password: string, access: string) {
+  private constructor(server: string, core: Bridge, password: string, session: Session) {
     this.#server = server;
     this.#core = core;
     this.#password = password;
-    this.#access = access;
+    this.session = session;
   }
 
-  static async open(wasm: string, server: string, email: string, password: string): Promise<TestAccount> {
-    const core = await Bridge.open(await WebAssembly.compile(await Bun.file(wasm).arrayBuffer()), { platform: 'chrome', name: 'Ext test', id: 'c0ffee00-1111-4222-8333-44445555ec57' }, async () => undefined);
-    let access = '';
+  /** Vaultwarden allows about one sign-in a minute, so the session is kept in `keep` for the next run. */
+  static async open(keep: string, wasm: string, server: string, email: string, password: string): Promise<TestAccount> {
+    const session: Session = (await Bun.file(keep).exists()) ? await Bun.file(keep).json() : { account: '', key: '' };
+    const core = await Bridge.open(await WebAssembly.compile(await Bun.file(wasm).arrayBuffer()), { platform: 'chrome', name: 'Ext test', id: 'c0ffee00-1111-4222-8333-44445555ec57' }, async (account) => {
+      session.account = account;
+    });
+    if (session.account) {
+      await core.run({ do: 'load', account: session.account });
+      await core.run({ do: 'unlock_with_key', key: session.key });
+    } else {
+      await core.run({ do: 'sign_in', server, email, password });
+      session.key = (await core.run({ do: 'key' })).key;
+    }
+    const account = new TestAccount(server, core, password, session);
     await withRequests((request) => {
-      access = new Headers(request.headers).get('authorization') ?? access;
+      account.#access = new Headers(request.headers).get('authorization') ?? account.#access;
       return request;
-    }, () => core.run({ do: 'sign_in', server, email, password }));
-    return new TestAccount(server, core, password, access);
+    }, () => core.run({ do: 'sync' }));
+    await Bun.write(keep, JSON.stringify(session));
+    return account;
   }
 
   async add({ name, username, password, address, asksPassword = false }: Seed): Promise<void> {

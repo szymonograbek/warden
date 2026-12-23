@@ -11,7 +11,8 @@ function type(input: HTMLInputElement, value: string): void {
 }
 
 export function fillGroup(group: Group, values: FillValues): void {
-  const byRole = { username: values.username, password: values.password, new_password: values.newPassword, code: values.code };
+  const asksForCurrent = group.fields.some((field) => field.role === 'password');
+  const byRole = { username: values.username, password: values.password, new_password: values.newPassword ?? (asksForCurrent ? undefined : values.password), code: values.code };
   for (const { input, role } of group.fields) {
     const value = byRole[role];
     if (!value) continue;

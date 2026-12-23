@@ -23,7 +23,7 @@ function row(tile: HTMLElement, title: string, detail: string, choice: PasskeyCh
 
 const anotherDevice = (): HTMLElement => button('plain', 'Use another device', (event) => void choose(event, { kind: 'use_browser' }));
 
-const heading = (title: string, site: string): HTMLElement => h('div', { class: 'heading' }, iconTile('passkey'), h('div', {}, h('h1', {}, title), h('p', { class: 'note' }, site)));
+const heading = (title: string, detail: string): HTMLElement => h('div', { class: 'heading' }, iconTile('passkey'), h('div', {}, h('h1', {}, title), h('p', { class: 'note' }, detail)));
 
 function sameAccountFirst(logins: LoginSummary[], username: string): LoginSummary[] {
   const isSame = (login: LoginSummary): number => Number(login.username.toLowerCase() === username.toLowerCase());
@@ -48,7 +48,7 @@ function content(state: PasskeyState): HTMLElement[] {
       ];
     case 'create':
       return [
-        heading('Save a passkey', state.username ? `${state.username} on ${state.site}` : state.site),
+        heading(`Save a passkey for ${state.site}`, state.username),
         h('div', { class: 'list inset' },
           ...sameAccountFirst(state.logins, state.username).map((login) => row(monogram(login.name), login.name, login.username ? `Add to ${login.username}` : 'Add to this login', { kind: 'save', loginId: login.id }, login.asks_password ? login.name : null)),
           row(iconTile('key'), 'New login', 'Save the passkey by itself', { kind: 'save', loginId: null }, null)),

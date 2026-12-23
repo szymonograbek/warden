@@ -12,7 +12,7 @@ const WIDTH = { menu: 320, save: 340, passkey: 340 };
 const STYLE = `
   :host { all: initial !important; position: fixed !important; inset: auto !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; overflow: visible !important; opacity: 1 !important; filter: none !important; transform: none !important; clip-path: none !important; mask: none !important; mix-blend-mode: normal !important; visibility: visible !important; pointer-events: auto !important; }
   :host(:popover-open) { display: block !important; }
-  iframe { display: block; box-sizing: border-box; border: 1px solid rgb(0 0 0 / 0.14); border-radius: 10px; background: Canvas; box-shadow: 0 8px 28px rgb(20 10 35 / 0.2), 0 1px 3px rgb(20 10 35 / 0.12); }
+  iframe { color-scheme: light dark; background-clip: padding-box !important; display: block; box-sizing: border-box; border: 1px solid rgb(0 0 0 / 0.14); border-radius: 10px; background: Canvas; box-shadow: 0 8px 28px rgb(20 10 35 / 0.2), 0 1px 3px rgb(20 10 35 / 0.12); }
   @media (prefers-color-scheme: dark) { iframe { border-color: rgb(255 255 255 / 0.16); box-shadow: 0 8px 28px rgb(0 0 0 / 0.55); } }
 `;
 

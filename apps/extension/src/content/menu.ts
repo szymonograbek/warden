@@ -8,6 +8,11 @@ type Open = { overlay: Overlay; field: Field; group: Group; hasSelection: boolea
 
 const GESTURE_MS = 700;
 
+function wantedFrom(group: Group): ('username' | 'password')[] {
+  const roles = group.fields.map((field) => field.role);
+  return [...(roles.includes('username') ? ['username' as const] : []), ...(roles.some((role) => role === 'password' || role === 'new_password') ? ['password' as const] : [])];
+}
+
 /** The menu under a field: when it opens, how keys reach it, and where a choice is filled. */
 export class FieldMenu {
   #open: Open | null = null;
@@ -52,7 +57,7 @@ export class FieldMenu {
     if (!found) return;
     this.close();
     const { field, group } = found;
-    const wants = (['username', 'password'] as const).filter((role) => group.fields.some((other) => other.role === role));
+    const wants = wantedFrom(group);
     const longest = Math.max(0, input.maxLength);
     const passkey = field.role === 'username' || field.role === 'password' ? this.#passkey() : null;
     const opened = await askFromContent('open_menu', { role: field.role, wants, longest, byPerson, passkey }).catch(() => null);
