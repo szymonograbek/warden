@@ -1,0 +1,84 @@
+namespace screens
+
+@derive(Copy)
+pub struct Skin {
+    pub theme: ui.tokens.Theme
+    pub touch: bool
+    pub ground: ui.Color
+    pub list: ui.Color
+    pub sidebar: ui.Color
+    pub group: ui.Color
+    pub well: ui.Color
+    pub border: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub faint: ui.Color
+    pub hover: ui.Color
+    pub chosen: ui.Color
+    pub accent: ui.Color
+    pub accent_fill: ui.Color
+    pub accent_hover: ui.Color
+    pub accent_wash: ui.Color
+    pub on_accent: ui.Color
+    pub danger: ui.Color
+    pub danger_fill: ui.Color
+    pub danger_wash: ui.Color
+    pub star: ui.Color
+    pub warn: ui.Color
+    pub digit: ui.Color
+    pub symbol: ui.Color
+    pub scrim: ui.Color
+}
+
+@derive(Copy, Eq)
+pub enum Shape { Wide, Medium, Narrow }
+
+pub fn shape_for(width: f32) -> Shape {
+    if width >= 900.0 { return .Wide }
+    if width >= 620.0 { return .Medium }
+    .Narrow
+}
+
+fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+pub fn skin_for(environment: Environment) -> Skin {
+    let touch = environment.input == .Touch
+    match environment.theme {
+        .Light => Skin {
+            theme: .Light, touch
+            ground: rgb(0xFFFFFF), list: rgb(0xF8F9F9), sidebar: rgb(0xEEF1F0), group: rgb(0xFFFFFF), well: rgb(0xFFFFFF)
+            border: rgb(0xDFE3E2), text: rgb(0x1B1F1E), muted: rgb(0x5A6260), faint: rgb(0x7B8381)
+            hover: rgb(0x1B1F1E).with_alpha(0.05), chosen: rgb(0xD3E9E4)
+            accent: rgb(0x0A6F61), accent_fill: rgb(0x0B7A6B), accent_hover: rgb(0x096659), accent_wash: rgb(0xE6F3F0), on_accent: rgb(0xFFFFFF)
+            danger: rgb(0xB3261E), danger_fill: rgb(0xC23A31), danger_wash: rgb(0xFBECEA), star: rgb(0xD98E04), warn: rgb(0x9A6200)
+            digit: rgb(0x0B62B0), symbol: rgb(0xB3410E), scrim: rgb(0x0E1413).with_alpha(0.34)
+        }
+        .Dark => Skin {
+            theme: .Dark, touch
+            ground: rgb(0x1E2121), list: rgb(0x191C1B), sidebar: rgb(0x141716), group: rgb(0x242827), well: rgb(0x171A19)
+            border: rgb(0x363B3A), text: rgb(0xECEFEE), muted: rgb(0xA6AEAC), faint: rgb(0x8A9290)
+            hover: rgb(0xFFFFFF).with_alpha(0.013), chosen: rgb(0x1F4A43)
+            accent: rgb(0x55C2AE), accent_fill: rgb(0x1A8171), accent_hover: rgb(0x219582), accent_wash: rgb(0x20302D), on_accent: rgb(0xFFFFFF)
+            danger: rgb(0xFF8A80), danger_fill: rgb(0xB93A32), danger_wash: rgb(0x372423), star: rgb(0xE9B44C), warn: rgb(0xE9B44C)
+            digit: rgb(0x7DB9F5), symbol: rgb(0xF5A06B), scrim: rgb(0x000000).with_alpha(0.55)
+        }
+    }
+}
+
+const TILE_COLOURS: [u32; 9] = [0x2F6F9F, 0x8A5A2B, 0x5B6B2F, 0x8C3F5D, 0x4A5AA8, 0x2C7A6E, 0x9A4B32, 0x6A4C93, 0x4F6470]
+
+pub fn tile_colour(seed: str) -> ui.Color {
+    let h: u64 = 7
+    for c in seed.chars() { h = (h * 31 + c.to_u64()) % 1_000_003 }
+    rgb(TILE_COLOURS[h % TILE_COLOURS.len()])
+}
+
+pub fn Skin.pt(s: Skin, size: f32) -> f32 { if s.touch { size * 1.2 } else { size } }
+
+pub fn Skin.control_height(s: Skin) -> f32 { if s.touch { 44.0 } else { 30.0 } }
+
+pub fn Skin.icon_button(s: Skin) -> f32 { if s.touch { 44.0 } else { 28.0 } }
+
+pub fn Skin.words(s: Skin, size: f32, colour: ui.Color, face: u8 = ui.FACE_REGULAR) -> ui.Style {
+    ui.Style { font: ui.Font.sized(s.pt(size), face), color: .Some(colour) }
+}

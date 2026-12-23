@@ -1,0 +1,181 @@
+namespace screens
+
+pub fn draw_editor(mut v: ui.View<Msg>, e: Editor, m: Session, p: Page) {
+    let s = p.s
+    let kind = kind_of(e.draft.content)
+    let width = std.num.min(m.detail_width(v.width(), p.shape) - 48.0, PAGE_WIDTH)
+    v.col("form", ui.Box { h: .Fill }) { mut v =>
+        v.key(.Enter, ui.Mods { cmd: true }, .Edit(.Save))
+        v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Edit(.Save))
+        if m.overlay is .None { v.key(.Escape, ui.Mods {}, .Edit(.Cancel)) }
+        v.row("actions", ui.Box { h: px(BAR_HEIGHT), align: .Center, gap: 8.0, pad: pad(12.0, 0.0) }) { mut v =>
+            button(mut v, "cancel", "Cancel", .Quiet, s, .Edit(.Cancel))
+            let name = std.text.lower(kind.singular()).replace("ssh", "SSH")
+            v.text_box("title", if e.is_new() { "New $name" } else { "Edit $name" }, .Fill, px(s.pt(18.0)), v.style(ui.Style { text_align: .Some(.Center), ..s.words(13.0, s.text, ui.FACE_SEMIBOLD) }))
+            button(mut v, "save", if e.progress is .Working { "Saving…" } else { "Save" }, .Primary, s, .Edit(.Save))
+        }
+        v.scroll("page", ui.Box { h: .Fill, align: .Center, gap: 16.0, pad: ui.Insets { left: 24.0, right: 24.0, top: 4.0, bottom: 32.0 } }) { mut v =>
+            limited(mut v, "top") { mut v =>
+                problem_line(mut v, "problem", e.progress, s)
+                well(mut v, "name", s, s.pt(40.0)) { mut v =>
+                    v.field("input", "Name", e.draft.name, input_spec(mut v, s, Blank.of(e.draft.name.is_empty()), s.pt(34.0), ui.FACE_SEMIBOLD, 17.0), { move t => .Edit(.Type { slot: .Name, text: move t }) })
+                }
+                draw_content_form(mut v, e, width, s)
+                if e.draft.content is .Login(l) { draw_site_form(mut v, l, s) }
+                draw_field_form(mut v, e, width, s)
+                titled(mut v, "notes", "Notes", s) { mut v => draw_buffer_area(mut v, e, .Notes, "Add notes", width, false, s) }
+                draw_options(mut v, e, m, s)
+                if !e.is_new() {
+                    v.row("leave", ui.Box { gap: 8.0 }) { mut v =>
+                        button(mut v, "trash", "Move to trash", .DangerLink, s, .Browse(.Trash))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@inline
+priv fn limited(mut v: ui.View<Msg>, key: str, body: (mut ui.View<Msg>) -> ()) {
+    v.col(key, ui.Box { max_w: PAGE_WIDTH, gap: 16.0 }) { mut v => body(mut v) }
+}
+
+@inline
+priv fn titled(mut v: ui.View<Msg>, key: str, title: str, s: Skin, body: (mut ui.View<Msg>) -> ()) {
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        words(mut v, "title", title, s.words(12.5, s.muted, ui.FACE_SEMIBOLD))
+        body(mut v)
+    }
+}
+
+priv fn draw_buffer_area(mut v: ui.View<Msg>, e: Editor, slot: Slot, label: str, width: f32, mono: bool, s: Skin) {
+    let .Some(i) = e.buffer_index(slot) else { return }
+    if e.buffers[i].buffer is .Area(area) { draw_area(mut v, "area", label, slot, area, width, mono, s) }
+}
+
+priv fn draw_content_form(mut v: ui.View<Msg>, e: Editor, width: f32, s: Skin) {
+    let g: u64 = 0
+    for group in content_groups(e.draft.content) {
+        g += 1
+        v.col("group $g", ui.Box { gap: 10.0 }) { mut v =>
+            if !group.title.is_empty() { words(mut v, "title", group.title, s.words(12.5, s.muted, ui.FACE_SEMIBOLD)) }
+            for i in 0..group.entries.len() {
+                let entry = group.entries[i].clone()
+                v.col("entry $i", ui.Box { gap: 4.0 }) { mut v =>
+                    words(mut v, "label", entry.label, s.words(12.0, s.muted))
+                    draw_slot_input(mut v, e, entry.slot, entry.label, entry.value, width, s)
+                    if entry.slot == .Login(.Password) { draw_password_tools(mut v, e, entry.value, s) }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_slot_input(mut v: ui.View<Msg>, e: Editor, slot: Slot, label: str, value: str, width: f32, s: Skin) {
+    let blank: Blank = if label == "Value" { .Prompt } else { .Silent }
+    if e.buffer_index(slot) is .Some(i) {
+        match e.buffers[i].buffer {
+            .Area(area) => draw_area(mut v, "area", label, slot, area, width, is_secret_part(e.draft, .Slot(slot)), s)
+            .Secret(field) => secret_well(mut v, "secret", label, field, s, .Edit(.Save), .Edit(.ToggleReveal(slot)), { move c => .Edit(.TypeSecret { slot, change: move c }) }, blank)
+        }
+        return
+    }
+    well(mut v, "plain", s, s.control_height() + 6.0) { mut v =>
+        v.field("input", label, value, input_spec(mut v, s, Blank.of(value.is_empty(), blank), s.control_height()), { move t => .Edit(.Type { slot, text: move t }) })
+        v.on_key(.Enter, ui.Mods {}, .Edit(.Save))
+    }
+}
+
+priv fn draw_password_tools(mut v: ui.View<Msg>, e: Editor, password: str, s: Skin) {
+    v.row("tools", ui.Box { h: px(s.control_height()), align: .Center, gap: 8.0 }) { mut v =>
+        if !password.is_empty() && e.generator is .None { draw_strength(mut v, password_strength(password), s) }
+        v.space()
+        button(mut v, "generate", if e.generator is .Some(_) { "Close generator" } else { "Generate password" }, .Link, s, .Edit(.ToggleGenerator))
+    }
+    if e.generator is .Some(g) { draw_generator(mut v, g, s) }
+}
+
+priv fn draw_site_form(mut v: ui.View<Msg>, l: vault.Login, s: Skin) {
+    titled(mut v, "sites", "Websites", s) { mut v =>
+        for i in 0..l.sites.len() {
+            v.row("site $i", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                well(mut v, "uri", s, s.control_height() + 6.0) { mut v =>
+                    v.field("input", "https://example.com", l.sites[i].uri, input_spec(mut v, s, Blank.of(l.sites[i].uri.is_empty()), s.control_height()), { move t => .Edit(.Type { slot: .Site(i), text: move t }) })
+                }
+                icon_button(mut v, "remove", "Remove website", "minus.circle", s, s.danger, .Edit(.RemoveSite(i)))
+            }
+        }
+        v.row("add", ui.Box {}) { mut v => button(mut v, "site", "Add website", .Link, s, .Edit(.AddSite)) }
+    }
+}
+
+priv fn draw_field_form(mut v: ui.View<Msg>, e: Editor, width: f32, s: Skin) {
+    titled(mut v, "fields", "More fields", s) { mut v =>
+        for i in 0..e.draft.fields.len() {
+            let field = e.draft.fields[i].clone()
+            v.row("field $i", ui.Box { gap: 4.0, align: .End }) { mut v =>
+                v.col("inputs", ui.Box { gap: 4.0 }) { mut v =>
+                    v.field("name", "Label", field.name, input_spec(mut v, Skin { text: s.muted, ..s }, Blank.of(field.name.is_empty()), s.pt(20.0), ui.FACE_REGULAR, 12.0), { move t => .Edit(.Type { slot: .FieldName(i), text: move t }) })
+                    match field.value {
+                        .Checkbox(on) => toggle_row(mut v, "box", if on { "Yes" } else { "No" }, on, s, .Edit(.ToggleCheckbox(i)))
+                        .Linked { .. } => words(mut v, "linked", "Linked to another field of this item", s.words(13.0, s.faint))
+                        .Text(_) | .Hidden(_) => draw_slot_input(mut v, e, .FieldText(i), "Value", field_text(field.value), width - s.icon_button() - 4.0, s)
+                    }
+                }
+                v.col("remove-box", ui.Box { w: .Hug, pad: ui.Insets { bottom: 3.5 } }) { mut v =>
+                    icon_button(mut v, "remove", "Remove field", "minus.circle", s, s.danger, .Edit(.RemoveField(i)))
+                }
+            }
+        }
+        v.row("add", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            button(mut v, "field", "Add field", .Link, s, .Edit(.ToggleMenu(.NewField)))
+            if e.menu == .NewField {
+                button(mut v, "text", "Text", .Plain, s, .Edit(.AddField(.Text)))
+                button(mut v, "hidden", "Hidden", .Plain, s, .Edit(.AddField(.Hidden)))
+                button(mut v, "checkbox", "Yes or no", .Plain, s, .Edit(.AddField(.Checkbox)))
+            }
+        }
+    }
+}
+
+priv fn draw_options(mut v: ui.View<Msg>, e: Editor, m: Session, s: Skin) {
+    group_box(mut v, "options", s) { mut v =>
+        let folder = if e.draft.folder_id is .Some(id) { m.folder_name(id) } else { "None" }
+        let press = Press { radius: 0.0, h: px(s.pt(38.0)), gap: 8.0, pad: pad(14.0, 0.0), hover: s.hover }
+        pressable(mut v, "folder", "Folder, $folder", press, .Edit(.ToggleMenu(.Folder))) { mut v =>
+            v.decorative()
+            line(mut v, "name", "Folder", s.pt(18.0), s.words(13.0, s.text))
+            words(mut v, "value", folder, s.words(13.0, s.muted))
+            symbol(mut v, "arrow", if e.menu == .Folder { "chevron.up" } else { "chevron.down" }, s.pt(16.0), s.pt(11.0), s.muted)
+        }
+        if e.menu == .Folder {
+            folder_choice(mut v, "none", "None", .None, e, s)
+            for folder in m.folders { folder_choice(mut v, "folder ${folder.id}", folder.name, .Some(folder.id.clone()), e, s) }
+        }
+        divider(mut v, "rule 1", s, 14.0)
+        toggle_row(mut v, "favorite", "Favorite", e.draft.favorite, s, .Edit(.ToggleFavorite), 14.0)
+        divider(mut v, "rule 2", s, 14.0)
+        toggle_row(mut v, "reprompt", "Ask for master password before showing", e.draft.reprompt, s, .Edit(.ToggleReprompt), 14.0)
+    }
+}
+
+priv fn folder_choice(mut v: ui.View<Msg>, key: str, name: str, id: Option<str>, e: Editor, s: Skin) {
+    let press = Press { radius: 0.0, h: px(s.pt(32.0)), gap: 8.0, pad: ui.Insets { left: 24.0, right: 14.0 }, hover: s.hover }
+    pressable(mut v, key, name, press, .Edit(.PickFolder(id.clone()))) { mut v =>
+        v.decorative()
+        line(mut v, "name", name, s.pt(18.0), s.words(13.0, s.text))
+        if e.draft.folder_id == id { symbol(mut v, "tick", "checkmark", s.pt(16.0), s.pt(12.0), s.accent) }
+    }
+}
+
+pub fn toggle_row(mut v: ui.View<Msg>, key: str, label: str, on: bool, s: Skin, move msg: Msg, inset: f32 = 0.0) {
+    let press = Press { radius: 0.0, h: px(s.pt(36.0)), gap: 8.0, pad: pad(inset, 0.0), hover: if inset > 0.0 { s.hover } else { ui.Color.clear() } }
+    pressable(mut v, key, "$label, ${if on { "on" } else { "off" }}", press, move msg) { mut v =>
+        v.decorative()
+        line(mut v, "name", label, s.pt(18.0), s.words(13.0, s.text))
+        let track = v.style(ui.Style { bg: .Some(if on { s.accent_fill } else { s.faint.with_alpha(0.45) }), radius: s.pt(9.0) })
+        v.row("switch", ui.Box { w: px(s.pt(32.0)), h: px(s.pt(18.0)), align: .Center, justify: if on { .End } else { .Start }, pad: pad(2.0, 2.0), style: track }) { mut v =>
+            v.rect("knob", ui.Box { w: px(s.pt(14.0)), h: px(s.pt(14.0)), style: v.style(ui.Style { bg: .Some(rgb(0xFFFFFF)), radius: s.pt(7.0) }) })
+        }
+    }
+}

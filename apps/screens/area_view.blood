@@ -1,0 +1,172 @@
+namespace screens
+
+const AREA_MAX_HEIGHT: f32 = 320.0
+const AREA_PAD: f32 = 10.0
+
+priv struct AreaShape { lines: Vec<Line>, advances: std.Map<u32, f32>, line_height: f32, height: f32, offset: f32 }
+
+priv fn AreaShape.advance(a: AreaShape, c: u32) -> f32 { a.advances.lookup(c) ?? 0.0 }
+
+priv fn AreaShape.offset_at(a: AreaShape, text: str, line: Line, x: f32) -> u64 {
+    let at = line.from
+    let left: f32 = 0.0
+    while at < line.to {
+        let w = a.advance(std.text.decode_char(text, at).c)
+        if x < left + w / 2.0 { return at }
+        left += w
+        at = std.text.next_grapheme(text, at)
+    }
+    if at > line.to { line.to } else { at }
+}
+
+priv fn AreaShape.point(a: AreaShape, text: str, x: f32, y: f32) -> u64 {
+    let row = (y - AREA_PAD + a.offset) / a.line_height
+    if row < 0.0 { return 0 }
+    let ix = std.num.min(row.to_u64(), a.lines.len() - 1)
+    a.offset_at(text, a.lines[ix], x - AREA_PAD)
+}
+
+priv fn AreaShape.width_before(a: AreaShape, text: str, line: Line, at: u64) -> f32 {
+    let x: f32 = 0.0
+    for c in text[line.from..at].chars() { x += a.advance(c) }
+    x
+}
+
+priv fn AreaShape.moved(a: AreaShape, area: TextArea, by: i64) -> u64 {
+    let ix = line_of(a.lines, area.caret)
+    if by < 0 && ix == 0 { return 0 }
+    if by > 0 && ix + 1 == a.lines.len() { return area.text.len() }
+    let x = a.width_before(area.text, a.lines[ix], area.caret)
+    a.offset_at(area.text, a.lines[if by < 0 { ix - 1 } else { ix + 1 }], x)
+}
+
+priv fn drawn(text: str) -> str { text.replace("\t", "    ") }
+
+priv fn shape_area(mut v: ui.View<Msg>, area: TextArea, width: f32, font: ui.Font, line_height: f32) -> AreaShape {
+    let advances: std.Map<u32, f32> = Map.new()
+    for scalar in area.text.chars() {
+        let c: u32 = scalar
+        if c == '\n' || advances.contains(c) { continue }
+        advances.insert(c, v.measure_text(drawn(std.text.from_scalar(c)), font))
+    }
+    let lines = wrap_lines(area.text, width - AREA_PAD * 2.0, { c => advances.lookup(c) ?? 0.0 })
+    let wanted = lines.len().to_f32() * line_height + AREA_PAD * 2.0
+    let height = std.num.clamp(wanted, line_height * 4.0 + AREA_PAD * 2.0, AREA_MAX_HEIGHT)
+    let most = std.num.max(wanted - height, 0.0)
+    let offset = std.num.clamp(area.offset, 0.0, most)
+    if area.follows_caret {
+        let top = line_of(lines, area.caret).to_f32() * line_height
+        if top < offset { offset = top }
+        if top + line_height + AREA_PAD * 2.0 > offset + height { offset = top + line_height + AREA_PAD * 2.0 - height }
+    }
+    AreaShape { lines, advances, line_height, height, offset }
+}
+
+pub fn draw_area(mut v: ui.View<Msg>, key: str, label: str, slot: Slot, area: TextArea, width: f32, mono: bool, s: Skin) {
+    let face = if mono { ui.FACE_MONO } else { ui.FACE_REGULAR }
+    let size: f32 = if mono { 12.5 } else { 13.5 }
+    let font = ui.Font.sized(s.pt(size), face)
+    let shape = shape_area(mut v, area, width, font, s.pt(19.0))
+    let caret_line = line_of(shape.lines, area.caret)
+    let first = (shape.offset / shape.line_height).to_u64()
+    let count = shape.lines.len()
+    let last = std.num.min(count, first + (shape.height / shape.line_height).to_u64() + 2)
+    let ink = if area.focused { s.accent } else { s.border }
+    let box_style = v.style(ui.Style { bg: .Some(s.well), border_w: 1.0, border: .Some(ink), pressed_border: .Some(s.accent), radius: 7.0, clip_children: true })
+    v.col(key, ui.Box { h: px(shape.height), pad: pad(AREA_PAD, AREA_PAD), style: box_style }) { mut v =>
+        v.describe(0, "$label: ${if mono { "hidden text" } else { area.text.clone() }}")
+        if area.text.is_empty() && area.composing.is_empty() && !area.focused { words(mut v, "empty", label, s.words(size, s.faint)) }
+        else {
+            let at = ui.ListAt { first, end: last, anchor: first, top: first.to_f32() * shape.line_height - shape.offset, sticky: .None, count }
+            v.list("lines", ui.Box { h: .Fill }, at) { mut v =>
+                for i in first..last {
+                    v.stack_ix(i, ui.Box { h: px(shape.line_height) }) { mut v => draw_area_line(mut v, area, shape, i, i == caret_line, s, size, face) }
+                }
+            }
+        }
+    }
+    v.on_input { move e => area_reply(slot, area, shape, move e) }
+}
+
+priv fn shown_line(area: TextArea, bounds: Line, has_caret: bool) -> str {
+    let split = if has_caret { area.caret } else { bounds.to }
+    drawn("${area.text[bounds.from..split]}${if has_caret { area.composing } else { "" }}${area.text[split..bounds.to]}")
+}
+
+priv fn draw_area_line(mut v: ui.View<Msg>, area: TextArea, shape: AreaShape, i: u64, has_caret: bool, s: Skin, size: f32, face: u8) {
+    let bounds = shape.lines[i]
+    let from = std.num.max(area.start(), bounds.from)
+    let to = std.num.min(area.end(), bounds.to)
+    if from < to && area.focused {
+        let left = shape.width_before(area.text, bounds, from)
+        let wide = shape.width_before(area.text, bounds, to) - left
+        v.row("chosen", ui.Box { h: .Fill, pad: ui.Insets { left } }) { mut v =>
+            v.rect("mark", ui.Box { w: px(std.num.max(wide, 3.0)), h: .Fill, style: v.style(ui.Style { bg: .Some(s.accent.with_alpha(0.28)) }) })
+        }
+    }
+    let caret_x = if has_caret { shape.width_before(area.text, bounds, area.caret) } else { 0.0 }
+    if has_caret && !area.composing.is_empty() {
+        caret_x += v.measure_text(area.composing, ui.Font.sized(s.pt(size), face))
+    }
+    v.text_box("text", shown_line(area, bounds, has_caret), .Fill, px(shape.line_height), v.style(s.words(size, s.text, face)))
+    if has_caret && area.focused {
+        v.row("caret", ui.Box { h: .Fill, pad: ui.Insets { left: caret_x, top: 1.0, bottom: 1.0 } }) { mut v =>
+            v.rect("bar", ui.Box { w: px(1.5), h: .Fill, style: v.style(ui.Style { bg: .Some(s.accent) }) })
+        }
+    }
+}
+
+priv fn area_reply(slot: Slot, area: TextArea, shape: AreaShape, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let change: AreaChange = match e.kind {
+        .Down { clicks, .. } => {
+            let at = shape.point(area.text, e.x, e.y)
+            if clicks >= 3 { AreaChange.SelectAll } else { .Press { at, extend: e.mods.shift } }
+        }
+        .Move => if area.pressing { .DragTo(shape.point(area.text, e.x, e.y)) } else { return .Pass }
+        .Up { .. } | .Cancel => .Release
+        .Wheel { dy, .. } => {
+            let next = std.num.clamp(shape.offset + dy, 0.0, std.num.max(shape.lines.len().to_f32() * shape.line_height + AREA_PAD * 2.0 - shape.height, 0.0))
+            if next == shape.offset { return .Pass }
+            .Scroll(next)
+        }
+        .Text { text } => .Insert(text.clone())
+        .Composing { text, .. } => .Compose(text.clone())
+        .Focus => .Focus(true)
+        .Blur => .Focus(false)
+        .Key { key, .. } => key_change(area, shape, key, e.mods) ?? return .Pass
+        _ => return .Pass
+    }
+    .Send(.Edit(.TypeArea { slot, change: move change }))
+}
+
+priv fn key_change(area: TextArea, shape: AreaShape, key: ui.KeyIn, mods: ui.Mods) -> Option<AreaChange> {
+    let line = shape.lines[line_of(shape.lines, area.caret)]
+    let target: Option<u64> = match key {
+        .Left => .Some(if mods.cmd { line.from } else { area.before(area.caret) })
+        .Right => .Some(if mods.cmd { line.to } else { area.after(area.caret) })
+        .Up => .Some(if mods.cmd { 0 } else { shape.moved(area, -1) })
+        .Down => .Some(if mods.cmd { area.text.len() } else { shape.moved(area, 1) })
+        .Home => .Some(line.from)
+        .End => .Some(line.to)
+        _ => .None
+    }
+    if target is .Some(caret) { return .Some(.Select { anchor: if mods.shift { area.anchor } else { caret }, caret }) }
+    match key {
+        .Enter => if mods.cmd { .None } else { .Some(.Insert("\n")) }
+        .Backspace => .Some(if mods.opt { .DeleteWord } else { .Backspace })
+        .Delete => .Some(.ForwardDelete)
+        .Char { ch } => if mods.cmd { command_change(ch, mods.shift) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn command_change(letter: u32, shift: bool) -> Option<AreaChange> {
+    match letter {
+        'a' => .Some(.SelectAll)
+        'c' => .Some(.Copy)
+        'x' => .Some(.Cut)
+        'v' => .Some(.Paste)
+        'z' => .Some(if shift { .Redo } else { .Undo })
+        _ => .None
+    }
+}

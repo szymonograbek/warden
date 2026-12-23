@@ -1,0 +1,99 @@
+namespace screens
+
+pub fn draw_strength(mut v: ui.View<Msg>, strength: Strength, s: Skin) {
+    let colour = match strength {
+        .Weak => s.danger
+        .Fair => s.warn
+        .Good | .Excellent => s.accent
+    }
+    v.row("strength", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.row("bars", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+            for i in 0..4 {
+                let lit = i < strength.level()
+                v.rect("bar $i", ui.Box { w: px(22.0), h: px(4.0), style: v.style(ui.Style { bg: .Some(if lit { colour } else { s.border }), radius: 2.0 }) })
+            }
+        }
+        words(mut v, "label", strength.label(), s.words(12.0, colour, ui.FACE_MEDIUM))
+    }
+}
+
+pub fn draw_generator(mut v: ui.View<Msg>, g: Generator, s: Skin) {
+    let panel = v.style(ui.Style { bg: .Some(s.list), border_w: 1.0, border: .Some(s.border), radius: 10.0 })
+    v.col("generator", ui.Box { gap: 12.0, pad: ui.Insets.all(14.0), style: panel }) { mut v =>
+        v.col("value-box", ui.Box { min_h: s.pt(26.0) }) { mut v => draw_secret(mut v, g.value, s, 16.0) }
+        draw_strength(mut v, g.recipe().strength(), s)
+        v.row("mode", ui.Box { gap: 6.0 }) { mut v =>
+            mode_button(mut v, "characters", "Characters", .Characters, g, s)
+            mode_button(mut v, "words", "Words", .Words, g, s)
+        }
+        v.col("choices", ui.Box {}) { mut v => draw_choices(mut v, g, s) }
+        v.row("use", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            button(mut v, "again", "Try another", .Plain, s, .Edit(.Generator(.Again)))
+            button(mut v, "accept", "Use password", .Primary, s, .Edit(.Generator(.Accept)))
+        }
+    }
+}
+
+priv fn draw_choices(mut v: ui.View<Msg>, g: Generator, s: Skin) {
+    match g.mode {
+        .Characters => {
+            draw_amount(mut v, "length", "Length", g.length, LENGTH_MIN, LENGTH_MAX, s, .Characters)
+            option_row(mut v, "uppercase", "Capital letters", .Uppercase, g, s)
+            option_row(mut v, "digits", "Digits", .Digits, g, s)
+            option_row(mut v, "symbols", "Symbols", .Symbols, g, s)
+        }
+        .Words => {
+            draw_amount(mut v, "words-count", "Words", g.word_count, WORDS_MIN, WORDS_MAX, s, .Words)
+            option_row(mut v, "capitals", "Capitalize words", .CapitalWords, g, s)
+            option_row(mut v, "word-digit", "Add a digit", .WordDigit, g, s)
+        }
+    }
+}
+
+priv fn mode_button(mut v: ui.View<Msg>, key: str, label: str, mode: GeneratorMode, g: Generator, s: Skin) {
+    let chosen = g.mode == mode
+    let style = v.style(ui.Style {
+        radius: 7.0, pad: pad(8.0, middle(s.control_height(), s.pt(13.0))), text_align: .Some(.Center), border_w: 1.0, border: .Some(if chosen { s.accent } else { s.border })
+        bg: .Some(if chosen { s.accent_wash } else { s.group }), hover_bg: .Some(if chosen { s.accent_wash } else { s.hover }), pressed_bg: .Some(s.accent_wash)
+        ..s.words(13.0, if chosen { s.accent } else { s.text }, ui.FACE_MEDIUM)
+    })
+    v.button_box(key, label, .Fill, px(s.control_height()), style, .Edit(.Generator(.UseMode(mode))))
+}
+
+priv fn option_row(mut v: ui.View<Msg>, key: str, label: str, option: GeneratorOption, g: Generator, s: Skin) {
+    toggle_row(mut v, key, label, g.is_on(option), s, .Edit(.Generator(.Toggle(option))))
+}
+
+priv const SLIDER_WIDTH: f32 = 124.0
+priv const KNOB: f32 = 16.0
+
+priv fn amount_msg(mode: GeneratorMode, n: u64) -> Msg {
+    .Edit(.Generator(match mode {
+        .Characters => .Length(n)
+        .Words => .Words(n)
+    }))
+}
+
+priv fn draw_amount(mut v: ui.View<Msg>, key: str, label: str, value: u64, low: u64, high: u64, s: Skin, mode: GeneratorMode) {
+    let share = (value - low).to_f32() / (high - low).to_f32()
+    v.row(key, ui.Box { h: px(s.control_height()), align: .Center, gap: 6.0 }) { mut v =>
+        line(mut v, "label", label, s.pt(18.0), s.words(13.0, s.text))
+        icon_button(mut v, "less", "Fewer", "minus", s, s.muted, amount_msg(mode, if value > low { value - 1 } else { low }))
+        v.stack("slider", ui.Box { w: px(SLIDER_WIDTH), h: px(s.control_height()) }) { mut v =>
+            v.row("track", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                v.rect("done", ui.Box { w: px(share * (SLIDER_WIDTH - KNOB) + KNOB / 2.0), h: px(4.0), style: v.style(ui.Style { bg: .Some(s.accent_fill), radius: 2.0 }) })
+                v.rect("rest", ui.Box { h: px(4.0), style: v.style(ui.Style { bg: .Some(s.border), radius: 2.0 }) })
+            }
+            v.row("knob", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: share * (SLIDER_WIDTH - KNOB) } }) { mut v =>
+                v.rect("dot", ui.Box { w: px(KNOB), h: px(KNOB), style: v.style(ui.Style { bg: .Some(s.accent_fill), radius: KNOB / 2.0, border_w: 2.0, border: .Some(s.list) }) })
+            }
+            v.rect("hit", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+            v.on_drag { e =>
+                let next = low + (e.ratio_x() * (high - low).to_f32() + 0.5).to_u64()
+                if next == value { Option<Msg>.None } else { .Some(amount_msg(mode, next)) }
+            }
+        }
+        icon_button(mut v, "more", "More", "plus", s, s.muted, amount_msg(mode, if value < high { value + 1 } else { high }))
+        v.row("value", ui.Box { w: px(s.pt(24.0)), justify: .End }) { mut v => words(mut v, "n", "$value", s.words(13.0, s.text, ui.FACE_TABULAR_MONO)) }
+    }
+}

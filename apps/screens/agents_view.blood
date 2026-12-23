@@ -1,0 +1,132 @@
+namespace screens
+
+pub fn draw_agents(mut v: ui.View<Msg>, m: Session, p: Page) {
+    let s = p.s
+    let a = m.agents.clone()
+    v.col("agents", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(s.ground) }) }) { mut v =>
+        v.row("actions", ui.Box { h: px(if p.shape == .Wide { 24.0 } else { BAR_HEIGHT }), align: .Center, pad: pad(12.0, 0.0) }) { mut v =>
+            if p.shape != .Wide { icon_button(mut v, "places", "Show sidebar", "sidebar.left", s, s.muted, .Browse(.ShowSidebar)) }
+        }
+        v.scroll("page", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, right: 24.0, bottom: 32.0 } }) { mut v =>
+            v.col("content", ui.Box { max_w: PAGE_WIDTH, gap: 18.0 }) { mut v =>
+                v.col("title", ui.Box { gap: 4.0 }) { mut v =>
+                    words(mut v, "name", "Agent access", s.words(20.0, s.text, ui.FACE_SEMIBOLD))
+                    words(mut v, "detail", "AI agents ask here before they use anything in your vault.", s.words(13.0, s.muted))
+                }
+                if a.requests.is_empty() { draw_quiet(mut v, "none", "No agent is waiting for an answer.", s) }
+                for request in a.requests { draw_request(mut v, request, p) }
+                titled_group(mut v, "leases", "Can use items now", s) { mut v =>
+                    if a.leases.is_empty() { draw_row_text(mut v, "none", "No agent has access.", s) }
+                    for i in 0..a.leases.len() {
+                        if i > 0 { divider(mut v, "rule $i", s, 14.0) }
+                        draw_lease(mut v, a.leases[i], p)
+                    }
+                }
+                if !a.activity.is_empty() {
+                    titled_group(mut v, "activity", "Recent activity", s) { mut v =>
+                        for i in 0..a.activity.len() {
+                            if i > 0 { divider(mut v, "rule $i", s, 14.0) }
+                            draw_activity(mut v, i, a.activity[i], p)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_quiet(mut v: ui.View<Msg>, key: str, text: str, s: Skin) {
+    group_box(mut v, key, s) { mut v => draw_row_text(mut v, "text", text, s) }
+}
+
+priv fn draw_row_text(mut v: ui.View<Msg>, key: str, text: str, s: Skin) {
+    v.row(key, ui.Box { pad: pad(14.0, 12.0) }) { mut v => words(mut v, "text", text, s.words(13.0, s.muted)) }
+}
+
+priv fn draw_request(mut v: ui.View<Msg>, r: AgentRequest, p: Page) {
+    let s = p.s
+    let style = v.style(ui.Style { bg: .Some(s.accent_wash), border_w: 1.0, border: .Some(s.accent.with_alpha(0.45)), radius: 12.0 })
+    v.col("request ${r.id}", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0), style }) { mut v =>
+        v.col("who", ui.Box { gap: 3.0 }) { mut v =>
+            words(mut v, "agent", "${r.agent} wants to use ${count_items(r.items.len())}", s.words(15.0, s.text, ui.FACE_SEMIBOLD))
+            words(mut v, "when", "Asked ${ago(r.asked_at, p.now)}", s.words(12.0, s.muted))
+        }
+        labelled(mut v, "items", if r.items.len() == 1 { "Item" } else { "Items" }, std.text.join(r.items, ", "), s)
+        labelled(mut v, "reason", "Reason it gave", r.reason, s)
+        labelled(mut v, "time", "For", duration(r.seconds), s)
+        if r.reads_values {
+            v.row("reads", ui.Box { gap: 6.0, align: .Start }) { mut v =>
+                symbol(mut v, "icon", "exclamationmark.triangle.fill", s.pt(16.0), s.pt(12.0), s.warn)
+                words(mut v, "text", "It will read the values themselves, so they may end up in its conversation.", s.words(12.5, s.warn))
+            }
+        }
+        v.row("answer", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            button(mut v, "deny", "Deny", .Plain, s, .Agents(.Deny(r.id.clone())))
+            button(mut v, "approve", "Approve", .Primary, s, .Agents(.Approve(r.id.clone())))
+        }
+    }
+}
+
+priv fn count_items(n: u64) -> str { if n == 1 { "1 item" } else { "$n items" } }
+
+priv fn labelled(mut v: ui.View<Msg>, key: str, label: str, text: str, s: Skin) {
+    v.col(key, ui.Box { gap: 1.0 }) { mut v =>
+        words(mut v, "label", label, s.words(11.5, s.muted))
+        words(mut v, "text", text, s.words(13.5, s.text))
+    }
+}
+
+priv fn draw_lease(mut v: ui.View<Msg>, l: Lease, p: Page) {
+    let s = p.s
+    v.row("lease ${l.id}", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets { left: 14.0, right: 10.0, top: 9.0, bottom: 9.0 } }) { mut v =>
+        v.col("text", ui.Box { gap: 2.0 }) { mut v =>
+            words(mut v, "agent", l.agent, s.words(13.5, s.text, ui.FACE_MEDIUM))
+            words(mut v, "items", std.text.join(l.items, ", "), s.words(12.5, s.muted))
+            words(mut v, "left", if l.reads_values { "${time_left(l.expires_at, p.now)}, can read values" } else { time_left(l.expires_at, p.now) }, s.words(12.0, if l.reads_values { s.warn } else { s.faint }))
+        }
+        button(mut v, "revoke", "Revoke", .QuietDanger, s, .Agents(.Revoke(l.id.clone())))
+    }
+}
+
+priv fn draw_activity(mut v: ui.View<Msg>, i: u64, a: Activity, p: Page) {
+    let s = p.s
+    v.row("event $i", ui.Box { gap: 10.0, align: .Center, pad: pad(14.0, 8.0) }) { mut v =>
+        symbol(mut v, "icon", a.event.icon(), s.pt(18.0), s.pt(12.0), a.event.colour(s))
+        v.col("text", ui.Box { gap: 1.0 }) { mut v =>
+            words(mut v, "what", "${a.agent} ${a.event.phrase()}", s.words(13.0, s.text))
+            words(mut v, "items", std.text.join(a.items, ", "), s.words(12.0, s.muted))
+        }
+        words(mut v, "when", ago(a.at, p.now), s.words(12.0, s.faint))
+    }
+}
+
+priv fn AgentEvent.phrase(e: AgentEvent) -> str {
+    match e {
+        .Asked => "asked for access"
+        .Approved => "was approved"
+        .Denied => "was denied"
+        .Used => "used an item"
+        .Refused => "was refused"
+        .Revoked => "lost access"
+        .Expired => "ran out of time"
+    }
+}
+
+priv fn AgentEvent.icon(e: AgentEvent) -> str {
+    match e {
+        .Asked => "hand.raised"
+        .Approved => "checkmark.circle"
+        .Used => "key"
+        .Denied | .Refused => "xmark.circle"
+        .Revoked => "minus.circle"
+        .Expired => "clock"
+    }
+}
+
+priv fn AgentEvent.colour(e: AgentEvent, s: Skin) -> ui.Color {
+    match e {
+        .Approved | .Used => s.accent
+        .Denied | .Refused | .Revoked => s.danger
+        .Asked | .Expired => s.muted
+    }
+}

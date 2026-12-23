@@ -1,0 +1,121 @@
+namespace screens
+
+pub fn draw_sidebar(mut v: ui.View<Msg>, m: Session, s: Skin, now: i64, b: ui.Box) {
+    v.col("sidebar", ui.Box { style: v.style(ui.Style { bg: .Some(s.sidebar) }), ..b }) { mut v =>
+        v.scroll("places", ui.Box { h: .Fill, pad: pad(8.0, 10.0), gap: 1.0 }) { mut v =>
+            draw_place(mut v, "all", .All, m, s)
+            draw_place(mut v, "favorites", .Favorites, m, s)
+            draw_place(mut v, "agents", .Agents, m, s)
+            heading(mut v, "types-title", "Types", s)
+            for kind in KINDS { draw_place(mut v, kind.singular(), .Type(kind), m, s) }
+            if !m.folders.is_empty() {
+                heading(mut v, "folders-title", "Folders", s)
+                for folder in m.folders { draw_place(mut v, "folder ${folder.id}", .Folder(folder.id.clone()), m, s) }
+            }
+            v.spacer("gap", .Fill, px(14.0))
+            draw_place(mut v, "archive", .Archive, m, s)
+            draw_place(mut v, "trash", .Trash, m, s)
+        }
+        divider(mut v, "rule", s)
+        draw_status(mut v, m, s, now)
+    }
+}
+
+priv fn heading(mut v: ui.View<Msg>, key: str, text: str, s: Skin) {
+    v.row(key, ui.Box { pad: ui.Insets { left: 8.0, top: 14.0, bottom: 4.0 } }) { mut v =>
+        words(mut v, "text", text, s.words(11.5, s.faint, ui.FACE_SEMIBOLD))
+    }
+}
+
+pub fn Place.icon(place: Place) -> str {
+    match place {
+        .All => "rectangle.stack"
+        .Favorites => "star"
+        .Agents => "person.badge.key"
+        .Type(.Login) => "key"
+        .Type(.Note) => "note.text"
+        .Type(.Card) => "creditcard"
+        .Type(.Identity) => "person"
+        .Type(.SshKey) => "terminal"
+        .Type(.BankAccount) => "building.columns"
+        .Type(.Passport) => "globe.europe.africa"
+        .Type(.DriversLicense) => "car"
+        .Folder(_) => "folder"
+        .Archive => "archivebox"
+        .Trash => "trash"
+    }
+}
+
+pub fn Session.place_name(m: Session, place: Place) -> str {
+    match place {
+        .All => "All items"
+        .Favorites => "Favorites"
+        .Agents => "Agent access"
+        .Type(kind) => kind.plural()
+        .Folder(id) => m.folder_name(id)
+        .Archive => "Archive"
+        .Trash => "Trash"
+    }
+}
+
+pub fn Session.folder_name(m: Session, id: str) -> str {
+    for folder in m.folders {
+        if folder.id == id { return folder.name.clone() }
+    }
+    "Folder"
+}
+
+priv fn draw_place(mut v: ui.View<Msg>, key: str, place: Place, m: Session, s: Skin) {
+    let chosen = m.place == place
+    let name = m.place_name(place)
+    let count = if place == .Agents { m.agents.requests.len() } else { m.catalog.count(place) }
+    let tall: f32 = if s.touch { 44.0 } else { 28.0 }
+    let press = Press {
+        h: px(tall), gap: 8.0, pad: pad(8.0, 0.0), hover: if chosen { s.chosen } else { s.hover }, fill: if chosen { s.chosen } else { ui.Color.clear() }
+    }
+    pressable(mut v, key, "$name, $count", press, .Browse(.Show(place.clone()))) { mut v =>
+        v.decorative()
+        symbol(mut v, "icon", place.icon(), s.pt(18.0), s.pt(13.0), if chosen { s.accent } else { s.muted })
+        line(mut v, "name", name, s.pt(17.0), s.words(13.0, s.text, if chosen { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+        if place == .Agents && count > 0 { badge(mut v, count, s) }
+        else if count > 0 { words(mut v, "count", "$count", s.words(11.5, s.faint, ui.FACE_TABULAR_MONO)) }
+    }
+}
+
+priv fn badge(mut v: ui.View<Msg>, count: u64, s: Skin) {
+    v.row("badge", ui.Box { w: .Hug, h: px(s.pt(17.0)), min_w: s.pt(17.0), align: .Center, justify: .Center, pad: pad(5.0, 0.0), style: v.style(ui.Style { bg: .Some(s.accent_fill), radius: s.pt(8.5) }) }) { mut v =>
+        words(mut v, "count", "$count", s.words(11.0, s.on_accent, ui.FACE_SEMIBOLD))
+    }
+}
+
+priv fn draw_status(mut v: ui.View<Msg>, m: Session, s: Skin, now: i64) {
+    v.row("status", ui.Box { h: px(s.icon_button() + 16.0), align: .Center, gap: 2.0, pad: ui.Insets { left: 16.0, right: 8.0 } }) { mut v =>
+        v.col("text", ui.Box { justify: .Center }) { mut v =>
+            line(mut v, "state", m.sync.phase.label() ?? m.account.email, s.pt(15.0), s.words(11.5, m.sync.phase.colour(s)))
+            line(mut v, "last", last_sync(m.sync, now), s.pt(15.0), s.words(11.5, s.faint))
+        }
+        icon_button(mut v, "sync-now", if m.sync.phase is .Failed(_) { "Try sync again" } else { "Sync now" }, "arrow.clockwise", s, s.muted, .Browse(.Sync))
+        icon_button(mut v, "lock", "Lock", "lock", s, s.muted, .Browse(.Lock))
+    }
+}
+
+priv fn SyncPhase.colour(phase: SyncPhase, s: Skin) -> ui.Color {
+    match phase {
+        .Idle | .Working => s.muted
+        .Offline => s.warn
+        .Failed(_) => s.danger
+    }
+}
+
+priv fn SyncPhase.label(phase: SyncPhase) -> Option<str> {
+    match phase {
+        .Idle => .None
+        .Working => .Some("Syncing…")
+        .Offline => .Some("Offline")
+        .Failed(_) => .Some("Sync failed")
+    }
+}
+
+priv fn last_sync(sync: Sync, now: i64) -> str {
+    if sync.last_at is .Some(at) { "Synced ${ago(at, now)}" } else { "Never synced" }
+}

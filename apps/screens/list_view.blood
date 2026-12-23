@@ -1,0 +1,154 @@
+namespace screens
+
+const BAR_HEIGHT: f32 = 52.0
+const TITLE_HEIGHT: f32 = 34.0
+const BANNER_HEIGHT: f32 = 72.0
+
+pub fn draw_list(mut v: ui.View<Msg>, m: Session, s: Skin, input: InputStyle, shape: Shape, height: f32, b: ui.Box) {
+    let rows = m.rows()
+    let banner = m.sync.phase is .Failed(_)
+    let list_height = height - BAR_HEIGHT - TITLE_HEIGHT - (if banner { BANNER_HEIGHT } else { 0.0 })
+    v.col("list", ui.Box { style: v.style(ui.Style { bg: .Some(s.list) }), ..b }) { mut v =>
+        if m.editor is .None && m.overlay is .None {
+            v.key(.Down, ui.Mods {}, .Browse(.Step { by: 1, list_height }))
+            v.key(.Up, ui.Mods {}, .Browse(.Step { by: -1, list_height }))
+        }
+        draw_bar(mut v, m, s, shape)
+        draw_title(mut v, m, s, rows)
+        if banner { draw_failure(mut v, m, s) }
+        if rows.is_empty() { draw_empty(mut v, m, s) }
+        else { draw_rows(mut v, m, s, input, rows, list_height) }
+    }
+}
+
+priv fn draw_bar(mut v: ui.View<Msg>, m: Session, s: Skin, shape: Shape) {
+    v.row("bar", ui.Box { h: px(BAR_HEIGHT), align: .Center, gap: 4.0, pad: pad(10.0, 0.0) }) { mut v =>
+        if shape != .Wide { icon_button(mut v, "places", "Show sidebar", "sidebar.left", s, s.muted, .Browse(.ShowSidebar)) }
+        well(mut v, "search", s, s.control_height()) { mut v =>
+            symbol(mut v, "icon", "magnifyingglass", s.pt(16.0), s.pt(12.0), s.faint)
+            v.field("input", "Search", m.query, input_spec(mut v, s, Blank.of(m.query.is_empty()), s.control_height()), { move t => .Browse(.Search(move t)) })
+            v.on_key(.Enter, ui.Mods {}, .Browse(.OpenSelected))
+            v.on_key(.Escape, ui.Mods {}, .Browse(.Search("")))
+            if !m.query.is_empty() { icon_button(mut v, "clear", "Clear search", "xmark.circle.fill", s, s.faint, .Browse(.Search(""))) }
+        }
+        icon_button(mut v, "new", "New item", "plus", s, s.accent, .Browse(.PickType))
+    }
+}
+
+priv fn draw_title(mut v: ui.View<Msg>, m: Session, s: Skin, rows: Vec<ListRow>) {
+    let count: u64 = 0
+    for row in rows { if row is .Item(_) { count += 1 } }
+    v.row("title", ui.Box { h: px(TITLE_HEIGHT), align: .Center, gap: 8.0, pad: ui.Insets { left: 16.0, right: 14.0, bottom: 4.0 } }) { mut v =>
+        line(mut v, "name", m.place_name(m.place), s.pt(20.0), s.words(15.0, s.text, ui.FACE_SEMIBOLD))
+        words(mut v, "count", if count == 1 { "1 item" } else { "$count items" }, s.words(11.5, s.faint))
+    }
+}
+
+priv fn draw_failure(mut v: ui.View<Msg>, m: Session, s: Skin) {
+    if m.sync.phase is .Failed(reason) {
+        v.row("failure", ui.Box { h: px(BANNER_HEIGHT), align: .Center, gap: 8.0, pad: ui.Insets { left: 16.0, right: 4.0 }, style: v.style(ui.Style { bg: .Some(s.danger_wash) }) }) { mut v =>
+            v.col("text", ui.Box { gap: 1.0 }) { mut v =>
+                words(mut v, "title", "Sync failed", s.words(12.5, s.danger, ui.FACE_SEMIBOLD))
+                v.text_box("reason", reason, .Fill, px(s.pt(32.0)), v.style(s.words(12.0, s.muted)))
+            }
+            button(mut v, "retry", "Try again", .Quiet, s, .Browse(.Sync))
+        }
+    }
+}
+
+priv fn draw_empty(mut v: ui.View<Msg>, m: Session, s: Skin) {
+    let searching = !m.query.trim().is_empty()
+    let title = if searching { "Nothing matches “${m.query.trim()}”" } else { m.empty_title() }
+    v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 6.0, pad: pad(24.0, 24.0) }) { mut v =>
+        symbol(mut v, "icon", if searching { "magnifyingglass" } else { m.place.icon() }, 40.0, 28.0, s.faint)
+        v.text_box("title", title, .Fill, .Hug, v.style(ui.Style { text_align: .Some(.Center), ..s.words(13.5, s.text, ui.FACE_MEDIUM) }))
+        v.text_box("detail", if searching { "Passwords and hidden fields are never searched." } else { m.empty_detail() }, .Fill, .Hug, v.style(ui.Style { text_align: .Some(.Center), ..s.words(12.5, s.muted) }))
+        if !searching && m.place.takes_new_items() {
+            v.spacer("gap", px(1.0), px(4.0))
+            button(mut v, "new", "New item", .Primary, s, .Browse(.PickType))
+        }
+    }
+}
+
+priv fn Place.takes_new_items(place: Place) -> bool {
+    match place {
+        .All | .Type(_) | .Folder(_) => true
+        .Favorites | .Archive | .Trash | .Agents => false
+    }
+}
+
+priv fn Session.empty_title(m: Session) -> str {
+    match m.place {
+        .All => "Your vault is empty"
+        .Favorites => "No favorites yet"
+        .Type(kind) => "No ${std.text.lower(kind.plural()).replace("ssh", "SSH")} yet"
+        .Folder(_) => "This folder is empty"
+        .Archive => "Nothing is archived"
+        .Trash => "Trash is empty"
+        .Agents => ""
+    }
+}
+
+priv fn Session.empty_detail(m: Session) -> str {
+    match m.place {
+        .All => "Add your first login, card or note."
+        .Favorites => "Star an item to keep it here."
+        .Type(_) | .Folder(_) => "Items you add will show up here."
+        .Archive => "Archived items stay out of your lists and search."
+        .Trash => "Items you delete wait here until you remove them."
+        .Agents => ""
+    }
+}
+
+priv fn draw_rows(mut v: ui.View<Msg>, m: Session, s: Skin, input: InputStyle, rows: Vec<ListRow>, list_height: f32) {
+    let offset = clamp_offset(rows, input, list_height, m.list_offset)
+    let at = visible_rows(rows, input, list_height, offset)
+    let total = rows_height(rows, input)
+    v.stack("rows", ui.Box { h: .Fill }) { mut v =>
+        v.list("items", ui.Box { h: .Fill }, at) { mut v =>
+            for r in at.first..at.end {
+                match rows[r] {
+                    .Letter(letter) => v.row_ix(r, ui.Box { h: px(LETTER_HEIGHT), align: .End, pad: ui.Insets { left: 16.0, bottom: 4.0 } }) { mut v =>
+                        words(mut v, "letter", letter, s.words(11.5, s.faint, ui.FACE_SEMIBOLD))
+                    }
+                    .Item(ix) => v.row_ix(r, ui.Box { h: px(item_height(input)), pad: pad(8.0, 1.0) }) { mut v =>
+                        draw_item(mut v, m.catalog.items[ix], m.selected is .Some(id) && id == m.catalog.items[ix].id, s, input)
+                    }
+                }
+            }
+        }
+        if total > list_height {
+            let thumb = std.num.max(list_height * list_height / total, 28.0)
+            v.row("bar", ui.Box { h: .Fill, justify: .End }) { mut v =>
+                v.col("track", ui.Box { w: px(7.0), h: .Fill }) { mut v =>
+                    v.spacer("above", px(1.0), px((list_height - thumb) * offset / (total - list_height)))
+                    v.rect("thumb", ui.Box { w: px(4.0), h: px(thumb), style: v.style(ui.Style { bg: .Some(s.faint.with_alpha(0.45)), radius: 2.0 }) })
+                }
+            }
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Wheel { dy, .. } => .Send(.Browse(.ScrollList { by: dy, list_height }))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn draw_item(mut v: ui.View<Msg>, item: vault.Item, chosen: bool, s: Skin, input: InputStyle) {
+    let title = title_of(item)
+    let subtitle = subtitle_of(item)
+    let press = Press {
+        h: .Fill, radius: 8.0, gap: 10.0, pad: pad(8.0, 0.0)
+        fill: if chosen { s.chosen } else { ui.Color.clear() }, hover: if chosen { s.chosen } else { s.hover }
+    }
+    pressable(mut v, "item", if subtitle.is_empty() { title.clone() } else { "$title, $subtitle" }, press, .Browse(.Open(item.id.clone()))) { mut v =>
+        v.decorative()
+        tile(mut v, "tile", item, if input == .Touch { 40.0 } else { 34.0 })
+        v.col("text", ui.Box { gap: 1.0, justify: .Center }) { mut v =>
+            line(mut v, "title", title, s.pt(17.0), s.words(13.0, s.text, ui.FACE_MEDIUM))
+            line(mut v, "subtitle", if subtitle.is_empty() { kind_of(item.content).singular() } else { subtitle.clone() }, s.pt(15.0), s.words(12.0, s.muted))
+        }
+        if item.favorite { symbol(mut v, "star", "star.fill", 14.0, s.pt(10.0), s.star) }
+    }
+}

@@ -1,0 +1,189 @@
+namespace screens
+
+struct Probe { model: Model, effects: Vec<Effect> = [] }
+
+struct Rig { scene: ui.Scene<Msg>, shell: ui.FakeShell = ui.FakeShell {}, probe: Probe }
+
+fn draw_probe(p: Probe, mut v: ui.View<Msg>) { draw(p.model, mut v) }
+
+fn probe_reply(mut p: Probe, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    for effect in update(mut p.model, move msg) { p.effects.push(effect.clone()) }
+    cmds
+}
+
+fn Rig.open(move model: Model, width: f32 = 1120.0) -> Rig {
+    let scene = ui.Scene.open<Msg>(4096, width, 720.0)
+    scene.prefer(.Instant)
+    let rig = Rig { scene: move scene, probe: Probe { model: move model } }
+    rig.paint()
+    rig
+}
+
+fn Rig.paint(mut r: Rig) {
+    r.scene.invalidate()
+    let _ = r.scene.step_with(r.probe, mut r.shell, ui.OutlineText {}, draw_probe)
+}
+
+fn Rig.input(mut r: Rig, e: ui.Input) {
+    r.scene.input_with(mut r.probe, e, draw_probe, probe_reply)
+    r.paint()
+}
+
+fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { r.input(.Key { key, mods }) }
+
+fn Rig.shows(r: Rig, target: FocusTarget) -> bool { r.scene.rect_of(target.id()) is .Some(_) }
+
+fn Rig.click(mut r: Rig, id: ui.Id) {
+    let .Some(at) = r.scene.rect_of(id) else {
+        assert false
+        return
+    }
+    let x = at.x + at.w / 2.0
+    let y = at.y + at.h / 2.0
+    r.input(.Move { x, y })
+    r.input(.Down { x, y })
+    r.input(.Up { x, y })
+}
+
+fn Rig.send(mut r: Rig, move msg: Msg) {
+    let _ = update(mut r.probe.model, move msg)
+    r.paint()
+}
+
+fn locked() -> Model {
+    let m = Model { environment: Environment {}, now: NOW }
+    let _ = update(mut m, .Host(.NeedsUnlock(account())))
+    m
+}
+
+fn chosen(r: Rig) -> str { session(r.probe.model).selected ?? "" }
+
+fn note_text(r: Rig) -> str {
+    let s = session(r.probe.model)
+    if s.editor is .Some(e) && e.buffer_index(.Notes) is .Some(i) && e.buffers[i].buffer is .Area(area) { return area.text.clone() }
+    "no editor"
+}
+
+test "every focus target is a field on its screen" {
+    let gate = Rig.open(Model { environment: Environment {} })
+    gate.send(.Host(.NeedsSignIn))
+    assert gate.shows(.Server) && gate.shows(.Password)
+    gate.send(.Host(.NeedsTwoFactor))
+    assert gate.shows(.TwoFactorCode)
+    assert Rig.open(locked()).shows(.Password)
+    let main = Rig.open(three())
+    assert main.shows(.Search)
+    main.send(.Browse(.Create(.Login)))
+    assert main.shows(.ItemName)
+    let guarded = login("a", "Alder", "one")
+    guarded.reprompt = true
+    let asking = Rig.open(opened([move guarded]))
+    asking.send(.Browse(.Open("a")))
+    asking.send(.Browse(.CopyMain))
+    assert asking.shows(.ProofPassword)
+}
+
+test "typing a master password and pressing Enter unlocks" {
+    let r = Rig.open(locked())
+    r.input(.Focus { id: FocusTarget.Password.id() })
+    for c in "open sesame".chars() {
+        let ch: u32 = c
+        r.key(if ch == ' ' { ui.KeyIn.Space } else { .Char { ch } })
+    }
+    r.key(.Enter)
+    assert r.probe.effects == [.Unlock { password: "open sesame" }]
+}
+
+fn row_id(ix: u64) -> ui.Id { id_of(["root", "body", "list", "rows", "items"]).index(ix).child("item") }
+
+fn field_id(ix: u64) -> ui.Id { id_of(["root", "body", "detail", "page a", "content", "group 1", "group", "field $ix"]) }
+
+test "clicking a row opens it and arrows move from there, also from the search field" {
+    let r = Rig.open(three())
+    r.click(row_id(1))
+    assert chosen(r) == "a"
+    r.key(.Down)
+    assert chosen(r) == "b"
+    r.input(.Focus { id: FocusTarget.Search.id() })
+    r.key(.Down)
+    assert chosen(r) == "c"
+    r.key(.Up)
+    assert chosen(r) == "b"
+}
+
+test "clicking a value copies it and clicking its eye only reveals it" {
+    let r = Rig.open(three())
+    r.click(row_id(1))
+    r.probe.effects.clear()
+    r.click(field_id(1).child("reveal"))
+    assert r.probe.effects.is_empty()
+    assert session(r.probe.model).revealed.contains(.Slot(.Login(.Password)))
+    r.click(field_id(1))
+    assert r.probe.effects.len() == 1
+    assert r.probe.effects[0] is .Copy { .. }
+}
+
+test "shortcuts copy, find and create" {
+    let r = Rig.open(three())
+    r.click(row_id(1))
+    r.probe.effects.clear()
+    r.key(.Char { ch: 'c' }, ui.Mods { cmd: true })
+    r.key(.Char { ch: 'c' }, ui.Mods { cmd: true, shift: true })
+    assert r.probe.effects.len() == 2
+    r.key(.Char { ch: 'f' }, ui.Mods { cmd: true })
+    assert r.probe.effects.len() == 3 && r.probe.effects[2] == .Focus(.Search)
+    r.key(.Char { ch: 'n' }, ui.Mods { cmd: true })
+    assert session(r.probe.model).overlay is .NewItem
+    r.key(.Escape)
+    assert session(r.probe.model).overlay is .None
+}
+
+test "typing in the search field filters the list and Escape clears it" {
+    let r = Rig.open(three())
+    r.input(.Focus { id: FocusTarget.Search.id() })
+    r.input(.Commit { text: "ced" })
+    assert names(session(r.probe.model)) == ["Cedar"]
+    r.key(.Escape)
+    assert names(session(r.probe.model)).len() == 3
+}
+
+test "the notes editor takes clicks, typing, new lines, selection and undo" {
+    let r = Rig.open(three())
+    r.click(row_id(1))
+    r.send(.Browse(.Edit))
+    let area = id_of(["root", "body", "detail", "form", "page", "top", "notes", "area"])
+    r.input(.Focus { id: area })
+    r.input(.Commit { text: "first" })
+    r.key(.Enter)
+    r.input(.Commit { text: "second" })
+    assert note_text(r) == "first\nsecond"
+    r.key(.Up)
+    r.key(.End)
+    r.input(.Commit { text: "!" })
+    assert note_text(r) == "first!\nsecond"
+    r.key(.Left, ui.Mods { shift: true })
+    r.key(.Backspace)
+    assert note_text(r) == "first\nsecond"
+    r.key(.Char { ch: 'z' }, ui.Mods { cmd: true })
+    assert note_text(r) == "first!\nsecond"
+}
+
+test "a narrow window shows one pane at a time and comes back from an item" {
+    let r = Rig.open(three(), 380.0)
+    r.click(row_id(1))
+    assert r.scene.rect_of(row_id(1)) is .None
+    r.click(id_of(["root", "body", "detail", "actions", "back"]))
+    assert r.scene.rect_of(row_id(1)) is .Some(_)
+}
+
+test "copy shortcuts still work while the search field has focus" {
+    let r = Rig.open(three())
+    r.input(.Focus { id: FocusTarget.Search.id() })
+    r.input(.Commit { text: "ald" })
+    assert chosen(r) == "a"
+    r.probe.effects.clear()
+    r.key(.Char { ch: 'c' }, ui.Mods { cmd: true })
+    assert r.probe.effects.len() == 1
+    r.key(.Char { ch: 'c' }, ui.Mods { cmd: true, shift: true })
+    assert r.probe.effects.len() == 2
+}

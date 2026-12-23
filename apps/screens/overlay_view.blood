@@ -1,0 +1,83 @@
+namespace screens
+
+pub fn draw_overlay(mut v: ui.View<Msg>, m: Session, biometrics: Biometrics, s: Skin) {
+    match m.overlay {
+        .None => {}
+        .NewItem => dialog(mut v, "new", "New item", s, 460.0) { mut v => draw_kinds(mut v, s) }
+        .Discard(_) => dialog(mut v, "discard", "Discard your changes?", s, 360.0) { mut v =>
+            words(mut v, "detail", "What you changed in this item has not been saved.", s.words(13.0, s.muted))
+            answers(mut v, "Keep editing", "Discard changes", .Danger, s, .Browse(.ConfirmDiscard))
+        }
+        .Delete { name, .. } => dialog(mut v, "delete", "Delete “$name” forever?", s, 360.0) { mut v =>
+            words(mut v, "detail", "This also removes it from the server. It cannot be brought back.", s.words(13.0, s.muted))
+            answers(mut v, "Cancel", "Delete forever", .Danger, s, .Browse(.ConfirmDelete))
+        }
+        .Proof(prompt) => dialog(mut v, "proof", prompt.title(), s, 380.0) { mut v => draw_proof(mut v, prompt, biometrics, s) }
+    }
+}
+
+priv fn answers(mut v: ui.View<Msg>, stay: str, go: str, tone: ButtonTone, s: Skin, move msg: Msg) {
+    v.row("answers", ui.Box { gap: 8.0, justify: .End, pad: ui.Insets { top: 4.0 } }) { mut v =>
+        button(mut v, "stay", stay, .Plain, s, .Browse(.CloseOverlay))
+        button(mut v, "go", go, tone, s, msg.clone())
+    }
+}
+
+priv fn draw_kinds(mut v: ui.View<Msg>, s: Skin) {
+    let half = KINDS.len() / 2
+    for r in 0..half {
+        v.row("row $r", ui.Box { gap: 8.0 }) { mut v =>
+            for kind in [KINDS[r * 2], KINDS[r * 2 + 1]] {
+                let press = Press { h: px(s.pt(48.0)), radius: 9.0, gap: 10.0, pad: pad(10.0, 0.0), fill: s.list, hover: s.chosen }
+                pressable(mut v, kind.singular(), kind.singular(), press, .Browse(.Create(kind))) { mut v =>
+                    v.decorative()
+                    v.row("tile", ui.Box { w: px(30.0), h: px(30.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(kind.colour()), radius: 8.0, squircle: true }) }) { mut v =>
+                        symbol(mut v, "icon", kind.icon(), 20.0, 14.0, rgb(0xFFFFFF))
+                    }
+                    line(mut v, "name", kind.singular(), s.pt(18.0), s.words(13.5, s.text, ui.FACE_MEDIUM))
+                }
+            }
+        }
+    }
+}
+
+priv fn ProofPrompt.title(p: ProofPrompt) -> str {
+    match p.purpose {
+        .Reveal { .. } => "Confirm it is you"
+        .Approve { agent, .. } => "Approve $agent?"
+    }
+}
+
+priv fn draw_proof(mut v: ui.View<Msg>, p: ProofPrompt, biometrics: Biometrics, s: Skin) {
+    let detail = match p.purpose {
+        .Reveal { .. } => "This item asks for your master password before it shows or copies anything."
+        .Approve { .. } => "Your master password proves that a person is answering, not a program."
+    }
+    words(mut v, "detail", detail, s.words(13.0, s.muted))
+    secret_well(mut v, "password", "Master password", p.password, s, .Proof(.Submit), .Proof(.ToggleReveal), { move c => .Proof(.Password(move c)) })
+    problem_line(mut v, "problem", p.progress, s)
+    v.row("answers", ui.Box { gap: 8.0, justify: .End, pad: ui.Insets { top: 4.0 } }) { mut v =>
+        if biometrics != .Unavailable { button(mut v, "biometrics", biometrics.label(), .Quiet, s, .Proof(.UseBiometrics)) }
+        v.space()
+        button(mut v, "stay", "Cancel", .Plain, s, .Browse(.CloseOverlay))
+        button(mut v, "go", if p.progress is .Working { "Checking…" } else if p.purpose is .Approve { .. } { "Approve" } else { "Confirm" }, .Primary, s, .Proof(.Submit))
+    }
+}
+
+pub fn draw_toast(mut v: ui.View<Msg>, toast: Toast, s: Skin) {
+    v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, pad: pad(16.0, 24.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.decorative()
+        let style = v.style(ui.Style {
+            overlay: true, blocks_input: false, bg: .Some(if s.theme is .Dark { rgb(0x3A403F) } else { rgb(0x1F2524) }), radius: 11.0
+            shadow_blur: 22.0, shadow_dy: 6.0, shadow_alpha: 0.25, fade_enter: true, fade_exit: true
+        })
+        v.row("note", ui.Box { w: .Hug, max_w: 420.0, gap: 9.0, align: .Center, pad: pad(14.0, 10.0), style }) { mut v =>
+            let done = toast.tone == .Done
+            symbol(mut v, "icon", if done { "checkmark.circle.fill" } else { "exclamationmark.triangle.fill" }, s.pt(18.0), s.pt(14.0), if done { rgb(0x6FD6C2) } else { rgb(0xF2B84B) })
+            v.col("text", ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
+                words(mut v, "what", toast.text, s.words(13.0, rgb(0xFFFFFF), ui.FACE_MEDIUM))
+                if !toast.detail.is_empty() { words(mut v, "detail", toast.detail, s.words(12.0, rgb(0xC3CBC9))) }
+            }
+        }
+    }
+}
