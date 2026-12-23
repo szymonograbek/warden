@@ -74,7 +74,6 @@ priv fn draw_place(mut v: ui.View<Msg>, key: str, place: Place, m: Session, s: S
         h: px(tall), gap: 8.0, pad: pad(8.0, 0.0), hover: if chosen { s.chosen } else { s.hover }, fill: if chosen { s.chosen } else { ui.Color.clear() }
     }
     pressable(mut v, key, "$name, $count", press, .Browse(.Show(place.clone()))) { mut v =>
-        v.decorative()
         symbol(mut v, "icon", place.icon(), s.pt(18.0), s.pt(13.0), if chosen { s.accent } else { s.muted })
         line(mut v, "name", name, s.pt(17.0), s.words(13.0, s.text, if chosen { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
         if place == .Agents && count > 0 { badge(mut v, count, s) }
@@ -89,7 +88,7 @@ priv fn badge(mut v: ui.View<Msg>, count: u64, s: Skin) {
 }
 
 priv fn draw_status(mut v: ui.View<Msg>, m: Session, s: Skin, now: i64) {
-    v.row("status", ui.Box { h: px(s.icon_button() + 16.0), align: .Center, gap: 2.0, pad: ui.Insets { left: 16.0, right: 8.0 } }) { mut v =>
+    v.row("status", ui.Box { h: px(s.icon_button() + 16.0 + s.foot), align: .Center, gap: 2.0, pad: ui.Insets { left: 16.0, right: 8.0, bottom: s.foot } }) { mut v =>
         v.col("text", ui.Box { justify: .Center }) { mut v =>
             line(mut v, "state", m.sync.phase.label() ?? m.account.email, s.pt(15.0), s.words(11.5, m.sync.phase.colour(s)))
             line(mut v, "last", last_sync(m.sync, now), s.pt(15.0), s.words(11.5, s.faint))

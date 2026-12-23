@@ -102,7 +102,7 @@ priv fn Session.empty_detail(m: Session) -> str {
 
 priv fn draw_rows(mut v: ui.View<Msg>, m: Session, s: Skin, input: InputStyle, rows: Vec<ListRow>, list_height: f32) {
     let offset = clamp_offset(rows, input, list_height, m.list_offset)
-    let at = visible_rows(rows, input, list_height, offset)
+    let at = visible_rows(rows, input, list_height + s.foot, offset)
     let total = rows_height(rows, input)
     v.stack("rows", ui.Box { h: .Fill }) { mut v =>
         v.list("items", ui.Box { h: .Fill }, at) { mut v =>
@@ -143,7 +143,6 @@ fn draw_item(mut v: ui.View<Msg>, item: vault.Item, chosen: bool, s: Skin, input
         fill: if chosen { s.chosen } else { ui.Color.clear() }, hover: if chosen { s.chosen } else { s.hover }
     }
     pressable(mut v, "item", if subtitle.is_empty() { title.clone() } else { "$title, $subtitle" }, press, move msg) { mut v =>
-        v.decorative()
         tile(mut v, "tile", item, if input == .Touch { 40.0 } else { 34.0 })
         v.col("text", ui.Box { gap: 1.0, justify: .Center }) { mut v =>
             line(mut v, "title", title, s.pt(17.0), s.words(13.0, s.text, ui.FACE_MEDIUM))

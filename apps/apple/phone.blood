@@ -5,6 +5,9 @@ pub shareable extern service NativePhone {
     fn start_vault_thread(jobs: u64, done: u64) = "warden_start_vault_thread"
     fn request(method: [u8], url: [u8], headers: [u8], body: [u8]) -> u32 = "warden_request"
     fn reply(mut out: [u8]) -> u64 = "warden_reply_text"
+    fn inset_top() -> f32 = "warden_inset_top"
+    fn inset_bottom() -> f32 = "warden_inset_bottom"
+    fn show_names(handle: u64, nodes: [ui.engine.A11yNode], removed: [u64], text: [u8], focus: u64, focus_changed: u64) -> u64 = "warden_show_names"
 }
 
 struct Phone {
@@ -98,7 +101,9 @@ pub fn blood_ios_event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns
     let .Some(phone) = std.hot.try_box_take<Phone>(handle) else { return 0 }
     phone.surface.window.prefer(if reduce_motion { .Reduced } else { .Full })
     let requests: u32 = 0
-    provide { std.sys.Clock.Live, apple.NativeSys, ui.WindowHost } {
+    provide { std.sys.Clock.Live, apple.NativeSys, ui.WindowHost, NativePhone } {
+        let insets = ui.Insets { top: NativePhone.inset_top(), bottom: NativePhone.inset_bottom() }
+        if insets != phone.hand.app.model.environment.insets { phone.hand.act(phone.hand.app.send(.Host(.Changed(screens.Environment { insets, ..phone.hand.app.model.environment })))) }
         let event = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
         if event.ime_input(std.text.from_utf8_slice(text) catch { std.Malformed { .. } => "" }) is .Some(typed) { phone.input(typed) }
         else { ui.ios.route_with(mut phone.surface.window, mut phone.hand, event, draw, hear) }
@@ -149,7 +154,23 @@ priv fn Hand.act(mut hand: Hand, move acts: Vec<apple.Act>) { for act in move ac
 
 priv fn Phone.input(mut phone: Phone, input: ui.Input) { phone.surface.window.input_with(mut phone.hand, input, draw, hear) }
 
-priv fn Phone.frame(mut phone: Phone, handle: u64) needs { ui.WindowHost } { phone.surface.frame_with(phone.hand, handle, draw) }
+priv fn Phone.frame(mut phone: Phone, handle: u64) needs { ui.WindowHost, NativePhone } {
+    phone.surface.frame_with(phone.hand, handle, draw)
+    let window = phone.surface.window
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let button_end: u64 = 0
+    for i in 0..window.slab.v.decl.len() {
+        let .Some(sem) = window.a11y.node(window.slab.shown.id[i]) else { continue }
+        if window.slab.shown.alpha[i] <= 0.0 || (i < button_end && !(sem.role is .Button)) { continue }
+        if sem.role is .Button { button_end = window.slab.v.decl.end[i].to_u64() }
+        let r = ui.engine.clip_to(window.slab.shown.clip[i], window.slab.shown.presented[i])
+        if r.w <= 0.0 || r.h <= 0.0 { continue }
+        let node = ui.engine.A11yNode { x: r.x, y: r.y, w: r.w, h: r.h, ..sem.to_abi(sem.label_at, sem.value_at) }
+        if node.label_len == 0 && sem.role is .Button { node = ui.engine.A11yNode { label_at: node.value_at, label_len: node.value_len, value_len: 0, ..node } }
+        if node.label_len > 0 { nodes.push(node) }
+    }
+    let _ = NativePhone.show_names(handle, nodes.view_of(), [], window.a11y.curr.bytes.view_of(), window.focused().bits, 0)
+}
 
 /// Trades with the vault's thread and the system until nothing is left to do, and returns the field to focus.
 priv fn Phone.carry_out(mut phone: Phone) -> Option<screens.FocusTarget> needs { apple.NativeSys } {

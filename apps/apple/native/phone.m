@@ -1,5 +1,9 @@
 #import "warden.h"
+// Blood's iPhone host leaves pressable rows out of what VoiceOver reads, so phone.blood sends the
+// screen's names itself through this function under its new name.
+#define blood_ui_a11y_update warden_show_names
 #import "BloodViewController.m"
+#undef blood_ui_a11y_update
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 enum { WENT_AWAY = 1, CAME_BACK = 2, THEME_CHANGED = 3, SWIPED_BACK = 4 };
@@ -44,13 +48,18 @@ static __weak WardenSurface *shown;
 
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text {
     if (![super send:kind mods:mods a:a b:b text:text]) return NO;
+    if (!self.finger) [self settleKeyboard];
+    return YES;
+}
+
+/// Waits for the finger to lift, because the keyboard moves what is under it.
+- (void)settleKeyboard {
     Typing next = self.editorBytes;
-    if (next == _typing) return YES;
+    if (next == _typing) return;
     _typing = next;
     if (next == TypingNothing) [self resignFirstResponder];
     else if (self.isFirstResponder) [self reloadInputViews];
     else [self becomeFirstResponder];
-    return YES;
 }
 
 - (BOOL)hasText { return YES; }
@@ -73,8 +82,11 @@ static __weak WardenSurface *shown;
 }
 
 - (void)held:(UILongPressGestureRecognizer *)press {
-    if (press.state != UIGestureRecognizerStateBegan || _typing == TypingNothing) return;
-    [_menu presentEditMenuWithConfiguration:[UIEditMenuConfiguration configurationWithIdentifier:nil sourcePoint:[press locationInView:self]]];
+    if (press.state != UIGestureRecognizerStateEnded) return;
+    CGPoint at = [press locationInView:self];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_typing != TypingNothing) [self->_menu presentEditMenuWithConfiguration:[UIEditMenuConfiguration configurationWithIdentifier:nil sourcePoint:at]];
+    });
 }
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender { return action == @selector(paste:) && _typing != TypingNothing && UIPasteboard.generalPasteboard.hasStrings; }
 - (void)paste:(id)sender {
@@ -105,9 +117,14 @@ static __weak WardenSurface *shown;
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     BOOL dragged = self.dragging;
     [super touchesEnded:touches withEvent:event];
+    [self settleKeyboard];
     if (!dragged || fabs(_speed) < 80 || CACurrentMediaTime() - _moved > 0.08) return;
     _coast = [CADisplayLink displayLinkWithTarget:self selector:@selector(coast:)];
     [_coast addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesCancelled:touches withEvent:event];
+    [self settleKeyboard];
 }
 - (void)coast:(CADisplayLink *)link {
     [self send:Scroll mods:0 a:0 b:fixed(_speed * link.duration) text:nil];
@@ -130,11 +147,11 @@ static __weak WardenSurface *shown;
     WardenSurface *surface = [[WardenSurface alloc] initWithFrame:CGRectZero];
     surface.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:surface];
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    self.view.keyboardLayoutGuide.usesBottomSafeArea = NO;
     [NSLayoutConstraint activateConstraints:@[
-        [surface.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [surface.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [surface.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [surface.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [surface.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [surface.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [surface.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]
     ]];
 }
@@ -180,6 +197,12 @@ static __weak WardenSurface *shown;
     return scene;
 }
 @end
+
+uint64_t blood_ui_a11y_update(uint64_t handle, const UiA11yNode *nodes, uint64_t count, const uint64_t *removed, uint64_t removed_count, const uint8_t *text, uint64_t length, uint64_t focus, uint64_t focus_changed) { return 1; }
+
+float warden_inset_top(void) { return shown.window.safeAreaInsets.top; }
+/// The keyboard covers the home indicator.
+float warden_inset_bottom(void) { return CGRectGetMaxY(shown.frame) < CGRectGetMaxY(shown.superview.bounds) ? 0 : shown.window.safeAreaInsets.bottom; }
 
 void warden_wake(void) { dispatch_async(dispatch_get_main_queue(), ^{ [shown refresh]; }); }
 

@@ -6,7 +6,7 @@ const LIST_WIDTH: f32 = 300.0
 pub fn draw(m: Model, mut v: ui.View<Msg>) {
     let s = skin_for(m.environment)
     let edges = m.environment.insets
-    if m.stage is .Open(_) { edges = ui.Insets { top: 0.0, ..edges } }
+    if m.stage is .Open(_) { edges = ui.Insets {} }
     v.stack("root", ui.Box { h: .Fill, pad: edges, style: v.style(ui.Style { bg: .Some(m.ground(v.width(), s)), color: .Some(s.text) }) }) { mut v =>
         v.key(.Hotkey { id: QUICK_HOTKEY }, ui.Mods {}, .Quick(.Toggle))
         match m.stage {

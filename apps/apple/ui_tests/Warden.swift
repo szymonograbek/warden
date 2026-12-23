@@ -14,7 +14,6 @@ class WardenCase: XCTestCase {
     override func tearDown() {
         if let run = testRun, run.failureCount > 0 {
             shot("failed-\(name.filter(\.isLetter))")
-            print(XCUIApplication(bundleIdentifier: "com.ograbek.warden").debugDescription)
         }
     }
 
@@ -25,7 +24,9 @@ class WardenCase: XCTestCase {
         kept.lifetime = .keepAlways
         add(kept)
         guard let folder = ProcessInfo.processInfo.environment["WARDEN_SHOTS"] else { return }
-        try? picture.pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+        let file = URL(fileURLWithPath: folder).appendingPathComponent(name)
+        try? picture.pngRepresentation.write(to: file.appendingPathExtension("png"))
+        try? app.debugDescription.write(to: file.appendingPathExtension("txt"), atomically: true, encoding: .utf8)
     }
 
     /// The app draws its own controls, so they are all plain elements with a label.
@@ -44,9 +45,20 @@ class WardenCase: XCTestCase {
         see(label, line: line).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
+    /// A field shares its label with the words above it and comes after them.
+    func tapField(_ label: String, line: UInt = #line) {
+        see(label, line: line)
+        let fields = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
+        fields.element(boundBy: fields.count - 1).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
     func gone(_ label: String, within seconds: TimeInterval = 15, line: UInt = #line) {
         XCTAssertTrue(element(label).waitForNonExistence(timeout: seconds), "\(label) is still there", line: line)
     }
 
-    func type(_ text: String) { app.typeText(text) }
+    func type(_ text: String) {
+        let tip = app.buttons["Continue"]
+        if app.keyboards.firstMatch.waitForExistence(timeout: 5), tip.exists { tip.tap() }
+        app.typeText(text)
+    }
 }
