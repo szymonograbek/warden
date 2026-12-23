@@ -7,6 +7,14 @@ pub struct Client {
     priv saved: Option<session.SavedAccount>
     priv open: Option<Open>
     priv second_step: session.SecondStep
+    /// The edit that was refused because another device had changed the item. Saving it again replaces that version.
+    priv refused_edit: Option<Edit>
+}
+
+@derive(Eq)
+priv struct Edit {
+    item_id: str
+    based_on: str
 }
 
 priv struct Open {
@@ -39,7 +47,7 @@ pub fn Client.start(folder: str, platform: session.Platform, device_name: str) -
     let saved = (try read_account(account_file)).ok()
     let id = if saved is .Some(account) { account.device_id.clone() } else { random_id()? }
     let device = session.Device { platform, name: device_name.clone(), id }
-    Client { device, account_file, saved, open: .None, second_step: .Authenticator }
+    Client { device, account_file, saved, open: .None, second_step: .Authenticator, refused_edit: .None }
 }
 
 /// A missing or damaged file means the person signs in again.
@@ -91,6 +99,7 @@ pub fn Client.perform(mut client: Client, effect: screens.Effect, now: i64) -> A
 
 /// Wipes the keys and forgets the readable vault.
 pub fn Client.lock(mut client: Client) {
+    client.refused_edit = .None
     let .Some(open) = std.mem.replace(mut client.open, .None) else { return }
     let Open { live, vault } = move open
     session.OpenVault.lock(move vault)
@@ -232,9 +241,17 @@ priv fn Open.save(mut open: Open, item: vault.Item) -> vault.Item needs { sessio
 }
 
 priv fn Client.save(mut client: Client, item: vault.Item) -> Answer needs { session.Server, std.sys.Fs, std.sys.Random } {
-    match (try client.with_open({ mut open => try open.save(item) })) {
-        .Ok(stored) => Answer { replies: [.Saved(stored)], sync_next: true }
-        .Err(trouble) => Answer { replies: [.SaveFailed(explain(trouble))], sync_next: trouble is .OutOfDate }
+    let sent = item.clone()
+    let edit = Edit { item_id: item.id.clone(), based_on: item.revised_at.clone() }
+    if client.refused_edit == Option<Edit>.Some(edit.clone()) && client.stored_item(item.id) is .Some(newer) { sent.revised_at = newer.revised_at.clone() }
+    client.refused_edit = .None
+    match (try client.with_open({ mut open => try open.save(sent) })) {
+        .Ok(stored) => Answer { replies: [.Saved(stored.clone())], sync_next: true }
+        .Err(.OutOfDate) => {
+            client.refused_edit = .Some(edit)
+            Answer { replies: [.SaveFailed(explain(.OutOfDate))], sync_next: true }
+        }
+        .Err(trouble) => answer(.SaveFailed(explain(trouble)))
     }
 }
 

@@ -31,6 +31,9 @@ priv fn reply_to(request: session.Request) -> session.Response {
     }
     if request.path.contains("/sync") { return ok("{\"profile\":{},\"folders\":[],\"ciphers\":[]}") }
     if request.body is .Json(body) {
+        if body.contains("\"lastKnownRevisionDate\":\"2026-01-01") {
+            return session.Response { status: 400, body: "{\"message\":\"The client copy of this cipher is out of date. Resync the client and try again.\"}" }
+        }
         let dates = "\"creationDate\":\"2026-12-23T10:00:00Z\",\"revisionDate\":\"2026-12-23T10:00:00Z\""
         return ok("{\"id\":\"7\",$dates,${body[1..body.len()]}")
     }
@@ -125,4 +128,18 @@ test "each login with a one-time password shows its current code" {
     let login = vault.Login { username: "me", password: "", password_revised_at: .None, totp: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", sites: [], autofill_on_page_load: .None, http_authentication: .None, passkeys: [] }
     let item = vault.Item { id: "7", content: .Login(login), ..note("Shop") }
     assert codes([item, note("No code")], 59) == [screens.OneTimeCode { item_id: "7", digits: "287082", seconds_left: 1, period: 30 }]
+}
+
+test "saving again after a conflict replaces the other version, but only for the same edit" {
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore } {
+        let client = signed_in()?
+        let _ = client.perform(.Save(note("Shop")), 100)
+        let old_edit = vault.Item { id: "7", revised_at: "2026-01-01T00:00:00Z", ..note("Mine") }
+        let older_edit = vault.Item { id: "7", revised_at: "2026-01-01T09:00:00Z", ..note("Other") }
+        let refused = client.perform(.Save(old_edit.clone()), 100)
+        assert refused.replies[0] is .SaveFailed(_) && refused.sync_next
+        assert client.perform(.Save(older_edit), 100).replies[0] is .SaveFailed(_)
+        assert client.perform(.Save(old_edit.clone()), 100).replies[0] is .SaveFailed(_)
+        assert client.perform(.Save(old_edit), 100).replies[0] is .Saved(item) && item.name == "Mine"
+    }
 }

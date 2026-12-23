@@ -21,13 +21,19 @@ priv fn write_login_summary(mut writer: std.json.Writer, item: vault.Item) {
     }
 }
 
+/// The logins that may be offered at `address`. `top` is the page of the whole tab, when that is not `address`.
+priv fn offered(state: State, json: std.json.Value) -> Vec<vault.Item> fails { Problem } {
+    let address = needed_text(json, "address")?
+    autofill.logins_in_frame(unlocked(state)?.items, address, optional_text(json, "top") ?? address)
+}
+
 /// The logins for a page, without their passwords.
 priv fn logins(state: State, json: std.json.Value) -> str fails { Problem } {
     let writer = std.json.Writer.new()
     writer.begin_object()
     writer.key("logins")
     writer.begin_array()
-    for item in autofill.logins_for(unlocked(state)?.items, needed_text(json, "address")?) { write_login_summary(mut writer, item) }
+    for item in offered(state, json)? { write_login_summary(mut writer, item) }
     writer.end_array()
     writer.end_object()
     std.json.Writer.finish(move writer)
@@ -61,11 +67,9 @@ priv fn code_text(totp: str, now_ms: u64) -> Option<otp.Code> {
 priv fn fill(state: State, json: std.json.Value, now_ms: u64) -> str fails { Problem } {
     let item = item_with_id(state, needed_text(json, "id")?)?
     let login = login_of(item)?
-    let address = needed_text(json, "address")?
-    let belongs = false
-    for saved_site in login.sites { if autofill.site_matches(saved_site, address) { belongs = true } }
+    let belongs = offered(state, json)?.any({ candidate => candidate.id == item.id })
     if !belongs && !flag(json, "chosen") { fail problem("wrong_site", "That login was not saved for this site.") }
-    if item.reprompt { check_password(state, json)? }
+    check_password_for(item, state, json)?
     let writer = std.json.Writer.new()
     writer.begin_object()
     writer.field_str("username", login.username)
@@ -78,8 +82,10 @@ priv fn fill(state: State, json: std.json.Value, now_ms: u64) -> str fails { Pro
     std.json.Writer.finish(move writer)
 }
 
-priv fn check_password(state: State, json: std.json.Value) fails { Problem } {
-    let .Some(password) = optional_text(json, "password") else { fail problem("asks_password", "This item asks for the master password.") }
+/// An item can ask for the master password each time it is used.
+priv fn check_password_for(item: vault.Item, state: State, json: std.json.Value) fails { Problem } {
+    if !item.reprompt { return }
+    let .Some(password) = optional_text(json, "master_password") else { fail problem("asks_password", "This item asks for the master password.") }
     let key = try { saved(state)?.unlock(password)? } catch { session.UnlockError.WrongPassword => fail from_unlock(.WrongPassword), session.UnlockError.Unusable => fail from_unlock(.Unusable), other => fail move other }
     bitwarden.SymmetricKey.wipe(move key)
 }
@@ -105,6 +111,7 @@ priv fn save_login(mut state: State, json: std.json.Value, now_ms: u64) -> str n
     let request = match optional_text(json, "id") {
         .Some(id) => {
             let item = item_with_id(state, id)?
+            check_password_for(item, state, json)?
             update_request(state, with_password(item, password, now_ms)?)?
         }
         .None => {
@@ -115,6 +122,34 @@ priv fn save_login(mut state: State, json: std.json.Value, now_ms: u64) -> str n
         }
     }
     send_to_vault(mut state, request, .Change)?
+}
+
+/// What to offer after a person submitted a form: nothing, a new login, or a new password for one that is saved.
+priv fn save_offer(state: State, json: std.json.Value) -> str fails { Problem } {
+    let typed = autofill.Typed { username: needed_text(json, "username")?, password: needed_text(json, "password")?, old_password: optional_text(json, "old_password") }
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    match autofill.save_offer(offered(state, json)?, typed) {
+        .AlreadySaved => writer.field_str("offer", "none")
+        .New => writer.field_str("offer", "new")
+        .Update { item_id } => {
+            writer.field_str("offer", "update")
+            writer.key("login")
+            write_login_summary(mut writer, item_with_id(state, item_id)?)
+        }
+    }
+    writer.end_object()
+    std.json.Writer.finish(move writer)
+}
+
+priv fn generate_password(json: std.json.Value) -> str needs { std.sys.Random } fails { Problem } {
+    let options = generator.Characters { length: std.num.clamp(needed_number(json, "length")?, 8, 128) }
+    let password = try { generator.characters(options)? } catch { std.os.Errno { .. } => fail no_random() }
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("password", password)
+    writer.end_object()
+    std.json.Writer.finish(move writer)
 }
 
 /// Bitwarden keeps the last five passwords.

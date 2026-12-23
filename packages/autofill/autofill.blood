@@ -56,3 +56,18 @@ pub fn logins_for(items: [vault.Item], address: str) -> Vec<vault.Item> {
     for item in related { exact.push(item.clone()) }
     exact
 }
+
+priv fn is_same_site(address: str, top: str) -> bool {
+    let .Ok(frame_url) = (try std.url.parse(address)) else { return false }
+    let .Ok(top_url) = (try std.url.parse(top)) else { return false }
+    !frame_url.host.is_empty() && same_owner(frame_url, top_url)
+}
+
+/// The logins to offer in a frame at `address` on a tab that shows `top`.
+/// A frame from another site gets only the logins that also fit the page around it.
+pub fn logins_in_frame(items: [vault.Item], address: str, top: str) -> Vec<vault.Item> {
+    let for_frame = logins_for(items, address)
+    if is_same_site(address, top) { return for_frame }
+    let for_top = [item.id.clone() for item in logins_for(items, top)]
+    [item.clone() for item in for_frame if for_top.contains(item.id)]
+}

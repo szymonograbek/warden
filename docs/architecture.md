@@ -12,13 +12,32 @@ Generic packages know nothing about Warden, so other projects can use them.
 | `packages/otp` | HOTP, TOTP, Steam codes, `otpauth://` parsing | yes |
 | `packages/ssh` | OpenSSH keys and the SSH agent protocol | yes |
 | `packages/webauthn` | software passkey authenticator | yes |
+| `packages/dotenv` | reads and edits `.env` files, keeping comments and layout | yes |
+| `packages/generator` | random passwords and word passwords | yes |
+| `packages/site` | which part of a host is one site, from the Public Suffix List | yes |
 | `packages/vault` | the decrypted item types every app shows | no |
 | `packages/bitwarden` | key derivation, encrypted strings, API payloads | yes, over `vault` types |
+| `packages/autofill` | which logins and passkeys belong to a page | no |
+| `packages/session` | sign-in, sync, changes and the encrypted account file | yes, for any Bitwarden server |
+| `packages/connection` | sends `session` requests over HTTPS | yes, for any Bitwarden server |
+| `apps/bridge` | the vault behind JSON commands, for the Chrome extension and the Apple AutoFill extensions | no |
+| `apps/extension` | the Chrome extension, thin TypeScript around `apps/bridge` | no |
+| `apps/client` | carries out what the screens ask for, on the account kept on this device | no |
 | `apps/cli` | `warden`: vault commands, background agent, MCP server | no |
 | `apps/screens` | the UI shared by Mac, iPhone and the Chrome popup | no |
 | `apps/desktop` | the Mac window around `apps/screens`, with sample data for now | no |
 
-Packages have no I/O. The time, random bytes and network responses are arguments.
+Packages have no I/O, except `connection`. The time and network responses are arguments, and random bytes come from the `std.sys.Random` service.
+
+## On this device
+
+`session.SavedAccount` is one text file: the server's address, the email, the wrapped user key, the refresh token sealed with the user key, and the last sync. Nothing in it opens without the master password, so the vault unlocks without a connection. The user key itself is kept only where the system guards it: the Keychain behind Touch ID or Face ID, or Chrome's in-memory session storage.
+
+## Changes
+
+The screens show a change at once, then `client` sends it. A refused change puts the stored item back. When another device changed the item first, saving is refused once with an explanation, and saving the same edit again replaces the other version.
+
+An item keeps the format it was stored in. New items on an account with a newer key use Bitwarden's sealed format.
 
 ## Leases
 

@@ -6,7 +6,7 @@ priv const PAYLOAD_VERSION: str = "1"
 priv fn sealed_container(stored: std.json.Value) -> Option<std.json.Value> {
     let .Some(data) = stored.get_view("data") else { return .None }
     let .Some(text) = data.as_str() else { return .None }
-    let container = try { std.json.Value.parse(text)? } catch { _ => return .None }
+    let container = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => return .None }
     if container.get_view("format_version").is_some() { .Some(container) } else { .None }
 }
 

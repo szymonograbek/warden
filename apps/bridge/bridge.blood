@@ -33,6 +33,8 @@ priv fn run_command(mut state: State, request: str, now_ms: u64) -> str needs { 
         "logins" => logins(state, json)?
         "search" => search(state, json)?
         "fill" => fill(state, json, now_ms)?
+        "generate_password" => generate_password(json)?
+        "save_offer" => save_offer(state, json)?
         "save_login" => save_login(mut state, json, now_ms)?
         "passkeys" => passkeys(state, json)?
         "use_passkey" => use_passkey(mut state, json)?
