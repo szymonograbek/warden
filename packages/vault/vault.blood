@@ -11,7 +11,10 @@ pub struct Item {
     pub reprompt: bool
     pub content: Content
     pub fields: Vec<Field>
+    pub password_history: Vec<PastPassword>
+    pub created_at: str
     pub revised_at: str
+    pub archived_at: Option<str>
     pub deleted_at: Option<str>
 }
 
@@ -22,14 +25,26 @@ pub enum Content {
     Card(Card)
     Identity(Identity)
     SshKey(SshKey)
+    BankAccount(BankAccount)
+    Passport(Passport)
+    DriversLicense(DriversLicense)
+}
+
+@derive(Eq)
+pub struct PastPassword {
+    pub password: str
+    pub last_used_at: str
 }
 
 @derive(Eq)
 pub struct Login {
     pub username: str
     pub password: str
+    pub password_revised_at: Option<str>
     pub totp: str
     pub sites: Vec<Site>
+    pub autofill_on_page_load: Option<bool>
+    pub http_authentication: Option<bool>
     pub passkeys: Vec<Passkey>
 }
 
@@ -58,7 +73,7 @@ pub struct Passkey {
     pub user_handle: Vec<u8>
     pub user_name: str
     pub user_display_name: str
-    pub counter: u32
+    pub counter: u64
     pub discoverable: bool
     pub created_at: str
 }
@@ -100,6 +115,52 @@ pub struct SshKey {
     pub private_key: str
     pub public_key: str
     pub fingerprint: str
+}
+
+@derive(Eq)
+pub struct BankAccount {
+    pub bank_name: str
+    pub name_on_account: str
+    pub account_type: str
+    pub account_number: str
+    pub routing_number: str
+    pub branch_number: str
+    pub pin: str
+    pub swift_code: str
+    pub iban: str
+    pub bank_phone: str
+}
+
+@derive(Eq)
+pub struct Passport {
+    pub surname: str
+    pub given_name: str
+    pub date_of_birth: str
+    pub sex: str
+    pub birth_place: str
+    pub nationality: str
+    pub issuing_country: str
+    pub passport_number: str
+    pub passport_type: str
+    pub national_id: str
+    pub issuing_authority: str
+    pub issued_on: str
+    pub expires_on: str
+}
+
+@derive(Eq)
+pub struct DriversLicense {
+    pub first_name: str
+    pub middle_name: str
+    pub last_name: str
+    pub date_of_birth: str
+    pub license_number: str
+    pub issuing_country: str
+    pub issuing_state: str
+    pub issued_on: str
+    pub expires_on: str
+    pub issuing_authority: str
+    pub license_class: str
 }
 
 @derive(Eq)
