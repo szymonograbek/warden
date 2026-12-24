@@ -35,7 +35,7 @@ export class TestBrowser {
     this.extension = extension;
   }
 
-  static async open(chrome: string, extensionPath: string, profile = mkdtempSync(`${tmpdir()}/warden-ext-`)): Promise<TestBrowser> {
+  static async open(chrome: string, extensionPath: string, sitePort: number, profile = mkdtempSync(`${tmpdir()}/warden-ext-`)): Promise<TestBrowser> {
     console.log(`Chrome's profile for this run is ${profile}`);
     const browser = await puppeteer.launch({
       executablePath: chrome,
@@ -43,7 +43,7 @@ export class TestBrowser {
       enableExtensions: true,
       pipe: true,
       defaultViewport: null,
-      args: ['--no-sandbox', '--ignore-certificate-errors', '--host-resolver-rules=MAP *.test 127.0.0.1, MAP *.example.com 127.0.0.1', '--window-size=1000,740'],
+      args: ['--no-sandbox', '--ignore-certificate-errors', `--host-resolver-rules=MAP ext-shop.test:443 127.0.0.1:${sitePort}, MAP *.test 127.0.0.1, MAP *.example.com 127.0.0.1`, '--window-size=1000,740'],
     });
     return new TestBrowser(browser, await browser.installExtension(extensionPath), profile);
   }

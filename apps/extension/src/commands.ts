@@ -1,4 +1,5 @@
 export type LoginSummary = { id: string; name: string; username: string; has_code: boolean; asks_password: boolean };
+export type PasskeySite = { rp_id: string; origin: string; related_origins?: string };
 export type PasskeySummary = { id: string; credential_id: string; name: string; username: string; asks_password: boolean };
 export type SecondStep = { step: 'authenticator' | 'email' | 'yubikey' | 'unsupported'; address?: string };
 export type LoginSecrets = { username: string; password: string; code?: string; code_seconds_left?: number };
@@ -28,10 +29,10 @@ export type Commands = {
   generate_password: [{ length: number }, { password: string }];
   save_offer: [{ username: string; password: string; old_password?: string } & Place, SaveOffer];
   save_login: [({ id: string } | { address: string; name?: string }) & { username: string; password: string } & MasterPassword, Done];
-  passkeys: [{ rp_id: string; origin: string; allowed: string[] }, { passkeys: PasskeySummary[] }];
-  use_passkey: [{ rp_id: string; origin: string; challenge: string; credential_id: string; user_verified: boolean } & MasterPassword, Assertion];
+  passkeys: [PasskeySite & { allowed: string[] }, { passkeys: PasskeySummary[] }];
+  use_passkey: [PasskeySite & { challenge: string; credential_id: string; user_verified: boolean } & MasterPassword, Assertion];
   make_passkey: [
-    { rp_id: string; rp_name: string; origin: string; challenge: string; user_handle: string; username: string; display_name: string; allowed: string[]; user_verified: boolean; id?: string } & MasterPassword,
+    PasskeySite & { rp_name: string; challenge: string; user_handle: string; username: string; display_name: string; allowed: string[]; user_verified: boolean; id?: string } & MasterPassword,
     Attestation,
   ];
 };

@@ -30,7 +30,7 @@ await account.add({ name: 'Ext guarded', username: 'guarded@shop.example', passw
 const AWKWARD = ['Ext 🦊', 'Ext تسجيل الدخول إلى المتجر', `Ext ${'very long name '.repeat(12)}`, 'Ext 日本語のログイン', 'Ext five', 'Ext six', 'Ext seven', 'Ext eight'];
 for (const [index, name] of AWKWARD.entries()) await account.add({ name, username: index === 4 ? '' : `${'long.username.'.repeat(index * 2)}${index}@shop.example`, password: 'x', address: 'https://ext-many.test' });
 
-let tester = await TestBrowser.open(CHROME, EXTENSION);
+let tester = await TestBrowser.open(CHROME, EXTENSION, site.port);
 let failures = 0;
 let isSignedIn = true;
 
@@ -481,6 +481,30 @@ await step('a passkey offered in the menu', () => visit('/passkey', async (page)
   check('the signature verifies', used['signature'] === true, used);
 }));
 
+await step('a page uses the passkeys of another domain that lists it', () => visit('/passkey', async (page) => {
+  await page.click('#create');
+  const chooser = await tester.overlay(page, 'passkey');
+  await Bun.sleep(300);
+  await shoot(page, 'passkey-related-create-light');
+  await clickIn(page, chooser, '.row:last-child');
+  const created = await outcomeOf(page, 'created');
+  check('the passkey is made for this page', created['isCredential'] === true && created['origin'] === at('', 'ext-related.test'), created);
+  await waitFor('the chooser to close', async () => !tester.hasOverlay(page, 'passkey'));
+  await page.evaluate(() => {
+    const all = window as unknown as { saved: { id: ArrayBuffer }; use(extra: object): Promise<unknown> } & Record<string, unknown>;
+    all['used'] = 'waiting';
+    all.use({ allowCredentials: [{ type: 'public-key', id: all.saved.id }] }).then((got) => (all['used'] = got), (error: Error) => (all['used'] = { error: error.name }));
+  });
+  const asking = await tester.overlay(page, 'passkey');
+  await Bun.sleep(300);
+  await shoot(page, 'passkey-related-use-light');
+  await clickIn(page, asking, '.row');
+  const used = await outcomeOf(page, 'used');
+  check('the signature verifies', used['signature'] === true && used['rpHash'] === true, used);
+  await page.click('input[name=email]');
+  await rowOf(await tester.overlay(page, 'menu'), 'ext-passkey@ext-shop.test');
+}, 'ext-related.test'));
+
 await step('a page cannot use passkeys of another site', () => visit('/passkey', async (page) => {
   const refused = await page.evaluate(() => (window as unknown as { use(extra: object): Promise<unknown> }).use({}).then(() => 'answered', (error: Error) => error.name));
   check('the browser refuses it', refused === 'SecurityError', refused);
@@ -566,7 +590,7 @@ if (WARDEN) {
   });
   const restartChrome = async (): Promise<void> => {
     await tester.close();
-    tester = await TestBrowser.open(CHROME, EXTENSION, tester.profile);
+    tester = await TestBrowser.open(CHROME, EXTENSION, site.port, tester.profile);
   };
   const answerInWarden = async (words: string[]): Promise<void> => {
     let hasTyped = false;
@@ -587,7 +611,7 @@ if (WARDEN) {
   });
   await step('a new browser signs in with the app after one approval, with nothing typed in it', async () => {
     const used = tester;
-    tester = await TestBrowser.open(CHROME, EXTENSION);
+    tester = await TestBrowser.open(CHROME, EXTENSION, site.port);
     try {
       tester.connectToWarden(WARDEN);
       await visit('/login', async (page) => {

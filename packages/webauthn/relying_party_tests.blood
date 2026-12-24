@@ -50,3 +50,40 @@ test "a registry's domain is refused, so one site cannot claim passkeys for its 
     assert !rp_id_allowed("github.io", "https://alice.github.io")
     assert rp_id_allowed("alice.github.io", "https://alice.github.io")
 }
+
+priv fn list_of(origins: [str]) -> str {
+    let quoted: Vec<str> = []
+    for origin in origins { quoted.push("\"$origin\"") }
+    "{\"origins\":[${std.text.join(quoted, ",")}]}"
+}
+
+test "a page may use passkeys of an RP ID that lists its origin" {
+    let list = list_of(["https://messenger.com", "https://www.facebook.com", "https://shop.example.com:8443"])
+    assert related_origin_allowed("accounts.meta.com", list, "https://www.facebook.com")
+    assert related_origin_allowed("accounts.meta.com", list, "https://shop.example.com:8443")
+}
+
+test "a listed origin counts only when scheme, host and port are the same" {
+    let list = list_of(["https://www.facebook.com", "http://plain.example.com", "https://shop.example.com:8443"])
+    for origin in ["https://facebook.com", "https://evil.www.facebook.com", "https://www.facebook.com.evil.net", "http://www.facebook.com", "https://www.facebook.com:444", "https://shop.example.com", "http://plain.example.com", "https://evil.net", ""] {
+        assert !related_origin_allowed("accounts.meta.com", list, origin)
+    }
+}
+
+test "a list is refused for an RP ID that is no site of its own" {
+    let list = list_of(["https://www.facebook.com"])
+    for rp_id in ["", "com", "co.uk", "localhost", "127.0.0.1", "evil.net/x"] { assert !related_origin_allowed(rp_id, list, "https://www.facebook.com") }
+}
+
+test "a damaged list allows nothing" {
+    for list in ["", "[]", "{}", "{\"origins\":\"https://www.facebook.com\"}", "{\"origins\":[\"https://www.facebook.com\",7]}", "<html></html>"] {
+        assert !related_origin_allowed("accounts.meta.com", list, "https://www.facebook.com")
+    }
+}
+
+test "only the first five names on a list count, whatever their endings" {
+    let list = list_of(["not an origin", "https://a.com", "https://b.com", "https://c.com", "https://d.com", "https://e.com", "https://f.com", "https://www.a.co.uk"])
+    assert related_origin_allowed("rp.example.com", list, "https://e.com")
+    assert !related_origin_allowed("rp.example.com", list, "https://f.com")
+    assert related_origin_allowed("rp.example.com", list, "https://www.a.co.uk")
+}

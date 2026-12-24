@@ -67,6 +67,7 @@ export async function startSite(tls: { key: string; cert: string }): Promise<{ p
       posts.push({ path, ...Object.fromEntries(new URLSearchParams(body)) });
     }
     if (path === '/react.js' || path === '/vue.js') return void response.setHeader('content-type', 'text/javascript').end(scripts[path === '/react.js' ? 0 : 1]);
+    if (path === '/.well-known/webauthn' && request.headers.host === 'ext-shop.test') return void response.setHeader('content-type', 'application/json').end(JSON.stringify({ origins: [`https://ext-related.test:${port()}`] }));
     const page = pages[path];
     response.statusCode = page ? 200 : 404;
     response.setHeader('content-type', 'text/html').end(page ? look + page() : '');
