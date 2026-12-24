@@ -80,7 +80,7 @@ test "generated passwords have the length a field allows and never repeat" {
 test "passkeys are listed only for an origin that may use them" {
     provide { std.sys.Random.Live } {
         let state = unlocked_with(move [shop_login()])?
-        assert error_in(ask(mut state, "{\"do\":\"passkeys\",\"rp_id\":\"shop.test\",\"origin\":\"https://evil.net\"}")?) == "wrong_site"
+        assert error_in(ask(mut state, "{\"do\":\"passkeys\",\"rp_id\":\"shop.test\",\"origin\":\"https://evil.net\",\"related_origins\":\"\"}")?) == "wrong_site"
         assert error_in(ask(mut state, "{\"do\":\"passkeys\",\"rp_id\":\"shop.test\",\"origin\":\"https://www.shop.test\"}")?).is_empty()
     }
 }
@@ -91,15 +91,9 @@ test "a page on another domain gets passkeys only from a site that lists it" {
         let page = "\"rp_id\":\"accounts.shop.test\",\"origin\":\"https://www.store.test\""
         let list = "\"related_origins\":\"{\\\"origins\\\":[\\\"https://www.store.test\\\"]}\""
         let creation = "\"do\":\"make_passkey\",\"challenge\":\"AAAA\",\"user_handle\":\"AAAA\",\"username\":\"me\",\"user_verified\":true"
-        assert error_in(ask(mut state, "{$creation,$page}")?) == "wrong_site"
-        assert error_in(ask(mut state, "{\"do\":\"passkeys\",$page}")?) == "wrong_site"
+        assert error_in(ask(mut state, "{$creation,$page}")?) == "needs_related_origins"
+        assert error_in(ask(mut state, "{\"do\":\"passkeys\",$page}")?) == "needs_related_origins"
         assert error_in(ask(mut state, "{\"do\":\"passkeys\",$page,$list}")?).is_empty()
         assert error_in(ask(mut state, "{\"do\":\"passkeys\",\"rp_id\":\"accounts.shop.test\",\"origin\":\"https://evil.net\",$list}")?) == "wrong_site"
     }
-}
-
-test "a login made for a passkey belongs to the page that asked, when its site is elsewhere" {
-    let related = std.json.Value.parse("{\"origin\":\"https://www.store.test\",\"related_origins\":\"{\\\"origins\\\":[\\\"https://www.store.test\\\"]}\"}")?
-    assert address_for(related, "accounts.shop.test") == "https://www.store.test"
-    assert address_for(std.json.Value.parse("{\"origin\":\"https://www.shop.test\"}")?, "shop.test") == "https://shop.test"
 }

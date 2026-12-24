@@ -482,6 +482,8 @@ await step('a passkey offered in the menu', () => visit('/passkey', async (page)
 }));
 
 await step('a page uses the passkeys of another domain that lists it', () => visit('/passkey', async (page) => {
+  const whileListFails = await page.evaluate(() => (window as unknown as { use(extra: object, options: object): Promise<unknown> }).use({}, { signal: AbortSignal.timeout(2000) }).then(() => 'answered', (error: Error) => error.name));
+  check('Warden stays out while the list cannot be read', whileListFails !== 'answered' && !tester.hasOverlay(page, 'passkey'), whileListFails);
   await page.click('#create');
   const chooser = await tester.overlay(page, 'passkey');
   await Bun.sleep(300);
@@ -503,6 +505,20 @@ await step('a page uses the passkeys of another domain that lists it', () => vis
   check('the signature verifies', used['signature'] === true && used['rpHash'] === true, used);
   await page.click('input[name=email]');
   await rowOf(await tester.overlay(page, 'menu'), 'ext-passkey@ext-shop.test');
+}, 'ext-related.test'));
+
+await step('a passkey list that never arrives does not hold back the logins', () => visit('/passkey', async (page) => {
+  await page.evaluate(() => {
+    const stop = new AbortController();
+    void (window as unknown as { use(extra: object, options: object): Promise<unknown> }).use({ rpId: 'ext-slow.test' }, { mediation: 'conditional', signal: stop.signal }).catch(() => undefined);
+  });
+  const started = performance.now();
+  await page.click('input[name=email]');
+  const menu = await tester.overlay(page, 'menu');
+  await menu.waitForSelector('.row');
+  const waited = Math.round(performance.now() - started);
+  check('the menu shows logins within a second and a half', waited < 1500, waited);
+  return `${waited} ms`;
 }, 'ext-related.test'));
 
 await step('a page cannot use passkeys of another site', () => visit('/passkey', async (page) => {

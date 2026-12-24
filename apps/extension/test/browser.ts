@@ -43,7 +43,7 @@ export class TestBrowser {
       enableExtensions: true,
       pipe: true,
       defaultViewport: null,
-      args: ['--no-sandbox', '--ignore-certificate-errors', `--host-resolver-rules=MAP ext-shop.test:443 127.0.0.1:${sitePort}, MAP *.test 127.0.0.1, MAP *.example.com 127.0.0.1`, '--window-size=1000,740'],
+      args: ['--no-sandbox', '--ignore-certificate-errors', `--host-resolver-rules=MAP ext-shop.test:443 127.0.0.1:${sitePort}, MAP ext-slow.test:443 127.0.0.1:${sitePort}, MAP *.test 127.0.0.1, MAP *.example.com 127.0.0.1`, '--window-size=1000,740'],
     });
     return new TestBrowser(browser, await browser.installExtension(extensionPath), profile);
   }

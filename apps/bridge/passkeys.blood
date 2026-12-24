@@ -14,17 +14,18 @@ priv fn hash_from(bytes: [u8]) -> [u8; 32] fails { Problem } {
     hash
 }
 
-priv fn is_related(json: std.json.Value, rp_id: str, origin: str) -> bool {
-    if optional_text(json, "related_origins") is .Some(list) { webauthn.related_origin_allowed(rp_id, list, origin) } else { false }
-}
-
 priv fn check_origin(json: std.json.Value, rp_id: str, origin: str) fails { Problem } {
-    if !webauthn.rp_id_allowed(rp_id, origin) && !is_related(json, rp_id, origin) { fail problem("wrong_site", "This site cannot use passkeys for $rp_id.") }
+    match webauthn.page_access(rp_id, origin, optional_text(json, "related_origins")) {
+        .Allowed => {}
+        .NeedsList => fail problem("needs_related_origins", "Only $rp_id can say whether this site may use its passkeys.")
+        .Refused => fail problem("wrong_site", "This site cannot use passkeys for $rp_id.")
+    }
 }
 
-/// The address a login made for a passkey gets, so it is offered again on the page that made it.
-priv fn address_for(json: std.json.Value, rp_id: str) -> str {
-    if optional_text(json, "origin") is .Some(origin) && is_related(json, rp_id, origin) { origin } else { "https://$rp_id" }
+priv fn page_to_save(json: std.json.Value, rp_id: str) -> str {
+    let own_page = "https://$rp_id"
+    let origin = optional_text(json, "origin") ?? own_page
+    if webauthn.page_access(rp_id, origin, .None) == .Allowed { own_page } else { origin }
 }
 
 priv fn ceremony_of(json: std.json.Value, kind: webauthn.Ceremony, rp_id: str) -> Ceremony fails { Problem } {
@@ -140,7 +141,7 @@ priv fn make_passkey(mut state: State, json: std.json.Value, now_ms: u64) -> str
     }
     let item = match optional_text(json, "id") {
         .Some(id) => item_with_id(state, id)?
-        .None => new_login(creation.rp_name, address_for(json, rp_id), creation.user_name, "")
+        .None => new_login(creation.rp_name, page_to_save(json, rp_id), creation.user_name, "")
     }
     check_password_for(item, state, json)?
     let login = login_of(item)?

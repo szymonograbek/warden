@@ -2,7 +2,7 @@ import type { PasskeySummary } from '../commands.ts';
 import { CommandFailed } from '../bridge.ts';
 import type { Outcome, PasskeyAnswer, PasskeyChoice, PasskeyCreate, PasskeyGet, PasskeyState } from '../shared/messages.ts';
 import { sharesOriginWithTop, siteName, type Frame } from './frames.ts';
-import { passkeySite } from './related_origins.ts';
+import { runForPasskeySite } from './related_origins.ts';
 import { openPopup, tell } from './tabs.ts';
 import { dropTicket, findTicket, issueTicket, type Ticket } from './tickets.ts';
 import type { Vault } from './vault.ts';
@@ -12,7 +12,7 @@ type PasskeyTicket = Extract<Ticket, { kind: 'passkey_get' | 'passkey_create' }>
 /** Nothing when this page may not use passkeys for `rpId`, so the browser gets to refuse it. */
 export async function passkeysFor(vault: Vault, frame: Frame, rpId: string, allowed: string[]): Promise<PasskeySummary[] | null> {
   try {
-    return (await vault.run({ do: 'passkeys', ...(await passkeySite(frame, rpId)), allowed })).passkeys;
+    return (await runForPasskeySite(frame, rpId, (site) => vault.run({ do: 'passkeys', ...site, allowed }))).passkeys;
   } catch (problem) {
     if (problem instanceof CommandFailed && (problem.code === 'wrong_site' || problem.code === 'bad_request')) return null;
     throw problem;
@@ -59,19 +59,19 @@ async function finish(id: string, frame: Frame, answer: PasskeyAnswer): Promise<
 const VERIFIED = { user_verified: true };
 
 export async function answerPasskey(vault: Vault, id: string, frame: Frame, request: PasskeyGet, credentialId: string, masterPassword: string | undefined): Promise<void> {
-  const value = await vault.run({
-    do: 'use_passkey', ...(await passkeySite(frame, request.rpId)), challenge: request.challenge, credential_id: credentialId, ...VERIFIED,
+  const value = await runForPasskeySite(frame, request.rpId, (site) => vault.run({
+    do: 'use_passkey', ...site, challenge: request.challenge, credential_id: credentialId, ...VERIFIED,
     ...(masterPassword ? { master_password: masterPassword } : {}),
-  });
+  }));
   await finish(id, frame, { kind: 'assertion', value });
 }
 
 async function makePasskey(vault: Vault, id: string, frame: Frame, request: PasskeyCreate, loginId: string | null, masterPassword: string | undefined): Promise<void> {
-  const value = await vault.run({
-    do: 'make_passkey', ...(await passkeySite(frame, request.rpId)), rp_name: request.rpName, challenge: request.challenge, user_handle: request.userHandle,
+  const value = await runForPasskeySite(frame, request.rpId, (site) => vault.run({
+    do: 'make_passkey', ...site, rp_name: request.rpName, challenge: request.challenge, user_handle: request.userHandle,
     username: request.username, display_name: request.displayName, allowed: request.excluded, ...VERIFIED,
     ...(loginId ? { id: loginId } : {}), ...(masterPassword ? { master_password: masterPassword } : {}),
-  });
+  }));
   await finish(id, frame, { kind: 'attestation', value });
 }
 

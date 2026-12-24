@@ -1,11 +1,13 @@
 namespace webauthn
 
+priv fn is_allowed(rp_id: str, origin: str) -> bool { page_access(rp_id, origin, .None) == .Allowed }
+
 test "an RP ID matches its own host and the subdomains under it" {
-    assert rp_id_allowed("example.com", "https://example.com")
-    assert rp_id_allowed("example.com", "https://login.example.com:8443")
-    assert rp_id_allowed("login.example.com", "https://a.b.login.example.com")
-    assert rp_id_allowed("example.com", "https://LOGIN.Example.COM")
-    assert rp_id_allowed("xn--bcher-kva.example", "https://bücher.example")
+    assert is_allowed("example.com", "https://example.com")
+    assert is_allowed("example.com", "https://login.example.com:8443")
+    assert is_allowed("login.example.com", "https://a.b.login.example.com")
+    assert is_allowed("example.com", "https://LOGIN.Example.COM")
+    assert is_allowed("xn--bcher-kva.example", "https://bücher.example")
 }
 
 test "an RP ID outside the origin's host is refused" {
@@ -19,36 +21,36 @@ test "an RP ID outside the origin's host is refused" {
         ("other.org", "https://example.com"),
         ("example.com", "not an origin"),
     ]
-    for (rp_id, origin) in cases { assert !rp_id_allowed(rp_id, origin) }
+    for (rp_id, origin) in cases { assert !is_allowed(rp_id, origin) }
 }
 
 test "RP IDs that are not a domain with several labels are refused" {
     for rp_id in ["com", "", ".", ".com", "com.", ".example.com", "example..com", "EXAMPLE.com"] {
-        assert !rp_id_allowed(rp_id, "https://example.com")
+        assert !is_allowed(rp_id, "https://example.com")
     }
-    assert !rp_id_allowed("com.", "https://example.com.")
-    assert !rp_id_allowed("intranet", "https://intranet")
+    assert !is_allowed("com.", "https://example.com.")
+    assert !is_allowed("intranet", "https://intranet")
 }
 
 test "IP addresses are never RP IDs" {
-    assert !rp_id_allowed("127.0.0.1", "https://127.0.0.1")
-    assert !rp_id_allowed("0.1", "https://127.0.0.1")
-    assert !rp_id_allowed("[::1]", "https://[::1]")
+    assert !is_allowed("127.0.0.1", "https://127.0.0.1")
+    assert !is_allowed("0.1", "https://127.0.0.1")
+    assert !is_allowed("[::1]", "https://[::1]")
 }
 
 test "only localhost may use plain http or a single label" {
-    assert rp_id_allowed("localhost", "http://localhost:3000")
-    assert rp_id_allowed("localhost", "https://localhost")
-    assert rp_id_allowed("app.localhost", "http://app.localhost")
-    assert !rp_id_allowed("localhost", "http://app.localhost")
-    assert !rp_id_allowed("example.com", "http://example.com")
-    assert !rp_id_allowed("example.com", "ftp://example.com")
+    assert is_allowed("localhost", "http://localhost:3000")
+    assert is_allowed("localhost", "https://localhost")
+    assert is_allowed("app.localhost", "http://app.localhost")
+    assert !is_allowed("localhost", "http://app.localhost")
+    assert !is_allowed("example.com", "http://example.com")
+    assert !is_allowed("example.com", "ftp://example.com")
 }
 
 test "a registry's domain is refused, so one site cannot claim passkeys for its neighbours" {
-    assert !rp_id_allowed("co.uk", "https://example.co.uk")
-    assert !rp_id_allowed("github.io", "https://alice.github.io")
-    assert rp_id_allowed("alice.github.io", "https://alice.github.io")
+    assert !is_allowed("co.uk", "https://example.co.uk")
+    assert !is_allowed("github.io", "https://alice.github.io")
+    assert is_allowed("alice.github.io", "https://alice.github.io")
 }
 
 priv fn list_of(origins: [str]) -> str {
@@ -59,31 +61,39 @@ priv fn list_of(origins: [str]) -> str {
 
 test "a page may use passkeys of an RP ID that lists its origin" {
     let list = list_of(["https://messenger.com", "https://www.facebook.com", "https://shop.example.com:8443"])
-    assert related_origin_allowed("accounts.meta.com", list, "https://www.facebook.com")
-    assert related_origin_allowed("accounts.meta.com", list, "https://shop.example.com:8443")
+    assert page_access("accounts.meta.com", "https://www.facebook.com", .Some(list.clone())) == .Allowed
+    assert page_access("accounts.meta.com", "https://shop.example.com:8443", .Some(list.clone())) == .Allowed
+}
+
+test "the list is asked for only when it can matter" {
+    assert page_access("accounts.meta.com", "https://www.facebook.com", .None) == .NeedsList
+    assert page_access("facebook.com", "https://www.facebook.com", .None) == .Allowed
+    assert page_access("com", "https://www.facebook.com", .None) == .Refused
+    assert page_access("accounts.meta.com", "http://www.facebook.com", .None) == .Refused
+    assert page_access("accounts.meta.com", "https://www.facebook.com", .Some("")) == .Refused
 }
 
 test "a listed origin counts only when scheme, host and port are the same" {
     let list = list_of(["https://www.facebook.com", "http://plain.example.com", "https://shop.example.com:8443"])
     for origin in ["https://facebook.com", "https://evil.www.facebook.com", "https://www.facebook.com.evil.net", "http://www.facebook.com", "https://www.facebook.com:444", "https://shop.example.com", "http://plain.example.com", "https://evil.net", ""] {
-        assert !related_origin_allowed("accounts.meta.com", list, origin)
+        assert page_access("accounts.meta.com", origin, .Some(list.clone())) == .Refused
     }
 }
 
 test "a list is refused for an RP ID that is no site of its own" {
     let list = list_of(["https://www.facebook.com"])
-    for rp_id in ["", "com", "co.uk", "localhost", "127.0.0.1", "evil.net/x"] { assert !related_origin_allowed(rp_id, list, "https://www.facebook.com") }
+    for rp_id in ["", "com", "co.uk", "localhost", "127.0.0.1", "evil.net/x"] { assert page_access(rp_id, "https://www.facebook.com", .Some(list.clone())) == .Refused }
 }
 
 test "a damaged list allows nothing" {
     for list in ["", "[]", "{}", "{\"origins\":\"https://www.facebook.com\"}", "{\"origins\":[\"https://www.facebook.com\",7]}", "<html></html>"] {
-        assert !related_origin_allowed("accounts.meta.com", list, "https://www.facebook.com")
+        assert page_access("accounts.meta.com", "https://www.facebook.com", .Some(list.clone())) == .Refused
     }
 }
 
 test "only the first five names on a list count, whatever their endings" {
     let list = list_of(["not an origin", "https://a.com", "https://b.com", "https://c.com", "https://d.com", "https://e.com", "https://f.com", "https://www.a.co.uk"])
-    assert related_origin_allowed("rp.example.com", list, "https://e.com")
-    assert !related_origin_allowed("rp.example.com", list, "https://f.com")
-    assert related_origin_allowed("rp.example.com", list, "https://www.a.co.uk")
+    assert page_access("rp.example.com", "https://e.com", .Some(list.clone())) == .Allowed
+    assert page_access("rp.example.com", "https://f.com", .Some(list.clone())) == .Refused
+    assert page_access("rp.example.com", "https://www.a.co.uk", .Some(list.clone())) == .Allowed
 }

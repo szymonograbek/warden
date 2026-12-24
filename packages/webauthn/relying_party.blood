@@ -1,6 +1,24 @@
 namespace webauthn
 
-pub fn rp_id_allowed(rp_id: str, origin: str) -> bool {
+@derive(Copy, Eq, Show)
+pub enum PageAccess {
+    Allowed
+    /// Only the list of origins at `https://<rp_id>/.well-known/webauthn` can tell. Ask again with its text.
+    NeedsList
+    Refused
+}
+
+/// Whether the page at `origin` may use the passkeys of `rp_id`. Pass an empty `related_origins` when the site has no list.
+/// The rules are https://www.w3.org/TR/webauthn-3/#sctn-related-origins
+pub fn page_access(rp_id: str, origin: str, related_origins: Option<str>) -> PageAccess {
+    if is_own_site(rp_id, origin) { return .Allowed }
+    let page = std.url.parse(origin) catch { std.Malformed { .. } => return .Refused }
+    if page.scheme != "https" || !is_public_host(rp_id) { return .Refused }
+    let .Some(list) = related_origins else { return .NeedsList }
+    if is_listed(page, origins_in(list)) { .Allowed } else { .Refused }
+}
+
+priv fn is_own_site(rp_id: str, origin: str) -> bool {
     let url = std.url.parse(origin) catch { std.Malformed { .. } => return false }
     if is_ip_address(url.host) { return false }
     let is_local = url.host == "localhost" || url.host.ends_with(".localhost")
@@ -9,20 +27,15 @@ pub fn rp_id_allowed(rp_id: str, origin: str) -> bool {
     site.registrable_domain(rp_id).is_some() && (url.host == rp_id || url.host.ends_with(".$rp_id"))
 }
 
-/// A list naming more sites than this is cut short, as browsers do, so no domain can speak for the whole web.
+/// Browsers read no more site names than this from one list.
 priv const MAX_RELATED_NAMES: u64 = 5
 
-/// Whether a site shares its passkeys with a page elsewhere, as Meta does for facebook.com.
-/// `list` is what `https://<rp_id>/.well-known/webauthn` answered: https://www.w3.org/TR/webauthn-3/#sctn-related-origins
-pub fn related_origin_allowed(rp_id: str, list: str, origin: str) -> bool {
-    let page = std.url.parse(origin) catch { std.Malformed { .. } => return false }
-    if page.scheme != "https" || !is_public_host(rp_id) { return false }
+priv fn is_listed(page: std.url.Url, origins: [std.url.Url]) -> bool {
     let names: std.Set<str> = std.Set.new()
-    for listed in origins_in(list) {
-        if (try std.url.parse(listed)) is .Ok(url) && registrable_name(url.host) is .Some(name) {
-            if names.len() < MAX_RELATED_NAMES { let _ = names.insert(name.clone()) }
-            if names.contains(name) && is_same_origin(url, page) { return true }
-        }
+    for origin in origins {
+        let name = first_label_of_domain(origin.host) ?? ""
+        if names.len() < MAX_RELATED_NAMES && !name.is_empty() { let _ = names.insert(name.clone()) }
+        if names.contains(name) && is_same_origin(origin, page) { return true }
     }
     false
 }
@@ -34,20 +47,23 @@ priv fn is_public_host(host: str) -> bool {
 
 priv fn is_same_origin(a: std.url.Url, b: std.url.Url) -> bool { a.scheme == b.scheme && a.host == b.host && a.port == b.port }
 
-/// `example` for both `www.example.com` and `example.co.uk`.
-priv fn registrable_name(host: str) -> Option<str> {
+priv fn first_label_of_domain(host: str) -> Option<str> {
     if site.registrable_domain(host) is .Some(domain) { .Some(domain.split(".")[0].clone()) } else { .None }
 }
 
-priv fn origins_in(list: str) -> Vec<str> {
+priv fn origins_in(list: str) -> Vec<std.url.Url> {
     let json = std.json.Value.parse(list) catch { std.json.Bad { .. } => return [] }
-    let origins: Vec<str> = []
-    if json.get_view("origins") is .Some(entries) {
-        for i in 0..entries.len() {
-            if entries.at_view(i) is .Some(entry) && entry.as_str() is .Some(text) { origins.push(text) } else { return [] }
-        }
+    let entries = json.get("origins") catch { NotFound { .. } => return [] }
+    let origins: Vec<std.url.Url> = []
+    for i in 0..entries.len() {
+        let .Some(text) = text_at(entries, i) else { return [] }
+        if (try std.url.parse(text)) is .Ok(url) { origins.push(url) }
     }
     origins
+}
+
+priv fn text_at(entries: std.json.Value, i: u64) -> Option<str> {
+    if entries.at_view(i) is .Some(entry) { entry.as_str() } else { .None }
 }
 
 priv fn is_ip_address(host: str) -> bool {

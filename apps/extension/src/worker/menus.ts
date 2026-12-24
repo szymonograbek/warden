@@ -1,4 +1,5 @@
-import type { ContentRequests, FillValues, MenuChoice, MenuState, Outcome } from '../shared/messages.ts';
+import type { PasskeySummary } from '../commands.ts';
+import type { ContentRequests, FillValues, MenuChoice, MenuState, Outcome, PasskeyGet } from '../shared/messages.ts';
 import { sharesOriginWithTop, siteName, type Frame } from './frames.ts';
 import { answerPasskey, passkeysFor } from './passkeys.ts';
 import type { PendingSaves } from './saving.ts';
@@ -8,6 +9,7 @@ import type { Vault } from './vault.ts';
 
 const LONGEST_PASSWORD = 20;
 const NEXT_STEP_MS = 5 * 60_000;
+const LONGEST_WAIT_FOR_PASSKEYS_MS = 600;
 
 type LastFill = { tabId: number; id: string; at: number };
 
@@ -22,6 +24,12 @@ async function continuesLogin(vault: Vault, frame: Frame): Promise<boolean> {
   const last = await lastFill(frame.tabId);
   if (!last || !(await vault.isUnlocked())) return false;
   return (await loginsIn(vault, frame)).some((login) => login.id === last.id);
+}
+
+async function passkeysInTime(vault: Vault, frame: Frame, { rpId, allowed }: PasskeyGet): Promise<PasskeySummary[]> {
+  const { promise: late, resolve } = Promise.withResolvers<null>();
+  setTimeout(resolve, LONGEST_WAIT_FOR_PASSKEYS_MS, null);
+  return (await Promise.race([passkeysFor(vault, frame, rpId, allowed), late])) ?? [];
 }
 
 /** A menu opens for a person's click or key, or by itself on the next step of a login they just filled. */
@@ -42,7 +50,7 @@ export async function menuState(vault: Vault, id: string, tabId: number | undefi
   const last = await lastFill(frame.tabId);
   const fitting = (await loginsIn(vault, frame)).filter((login) => role !== 'code' || login.has_code);
   const logins = fitting.toSorted((a, b) => Number(b.id === last?.id) - Number(a.id === last?.id));
-  const passkeys = ticket.passkey ? ((await passkeysFor(vault, frame, ticket.passkey.rpId, ticket.passkey.allowed)) ?? []) : [];
+  const passkeys = ticket.passkey ? await passkeysInTime(vault, frame, ticket.passkey) : [];
   return { kind: 'logins', site: siteName(frame.address), role, logins, passkeys, generated };
 }
 

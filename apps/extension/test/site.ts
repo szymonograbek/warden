@@ -38,6 +38,7 @@ export async function startSite(tls: { key: string; cert: string }): Promise<{ p
   const built = await Bun.build({ entrypoints: [`${import.meta.dir}/pages/react.ts`, `${import.meta.dir}/pages/vue.ts`], target: 'browser', define: { 'process.env.NODE_ENV': '"production"', __VUE_OPTIONS_API__: 'true', __VUE_PROD_DEVTOOLS__: 'false', __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false' } });
   const scripts = await Promise.all(built.outputs.map((output) => output.text()));
   const posts: Record<string, string>[] = [];
+  let listRequests = 0;
   const port = (): number => (server.address() as AddressInfo).port;
   const pages: Record<string, () => string> = {
     '/login': () => login('/welcome'),
@@ -67,7 +68,11 @@ export async function startSite(tls: { key: string; cert: string }): Promise<{ p
       posts.push({ path, ...Object.fromEntries(new URLSearchParams(body)) });
     }
     if (path === '/react.js' || path === '/vue.js') return void response.setHeader('content-type', 'text/javascript').end(scripts[path === '/react.js' ? 0 : 1]);
-    if (path === '/.well-known/webauthn' && request.headers.host === 'ext-shop.test') return void response.setHeader('content-type', 'application/json').end(JSON.stringify({ origins: [`https://ext-related.test:${port()}`] }));
+    if (path === '/.well-known/webauthn' && request.headers.host === 'ext-slow.test') return;
+    if (path === '/.well-known/webauthn' && request.headers.host === 'ext-shop.test') {
+      response.statusCode = listRequests++ === 0 ? 503 : 200;
+      return void response.setHeader('content-type', 'application/json').end(JSON.stringify({ origins: [`https://ext-related.test:${port()}`] }));
+    }
     const page = pages[path];
     response.statusCode = page ? 200 : 404;
     response.setHeader('content-type', 'text/html').end(page ? look + page() : '');
