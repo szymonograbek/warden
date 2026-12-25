@@ -55,6 +55,7 @@ test "only asks from paired machines that open with this vault's keys are heard"
             asks.WaitingAsk { machine: stranger.machine().to_text(), id: id.clone(), box: unpaired.box.clone() }
             asks.WaitingAsk { machine: "not a machine", id: id.clone(), box: good.box.clone() }
         ]
+        assert unpaired_asks(access, waiting) == [waiting[2].clone()]
         let heard = heard_asks(access, user_key, waiting)
         assert heard.len() == 1 && heard[0].ask == .Some(ask) && heard[0].machine.name == "lab"
     }

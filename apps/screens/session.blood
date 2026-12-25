@@ -480,12 +480,12 @@ priv fn Session.submit_remote_form(mut s: Session) -> Vec<Effect> {
 priv fn Session.allow(mut s: Session, id: str, always: bool) -> Vec<Effect> {
     for request in s.remote.requests {
         if request.id != id { continue }
-        let item_id = match request.wish {
-            .Login { .. } => s.picked_login(request) ?? return []
-            .Keys { can_be_always, .. } => if always && !can_be_always { return [] } else { "" }
+        let given: Given = match request.wish {
+            .Login { .. } => .Login { item_id: s.picked_login(request) ?? return [] }
+            .Keys { can_be_always, .. } => if always && !can_be_always { return [] } else { .Keys }
             .Impossible { .. } => return []
         }
-        s.overlay = .Proof(ProofPrompt { purpose: .Allow { request_id: id.clone(), item_id, always, agent: request.agent.clone() } })
+        s.overlay = .Proof(ProofPrompt { purpose: .Allow { request_id: id.clone(), given, always, agent: request.agent.clone() } })
         return [.Focus(.ProofPassword)]
     }
     []
@@ -526,7 +526,7 @@ priv fn ProofPrompt.send(mut p: ProofPrompt, move proof: Proof) -> Effect {
     match p.purpose {
         .Reveal { .. } => .CheckProof(move proof)
         .Approve { request_id, .. } => .Approve { request_id: request_id.clone(), proof: move proof }
-        .Allow { request_id, item_id, always, .. } => .Allow { request_id: request_id.clone(), item_id: item_id.clone(), always, proof: move proof }
+        .Allow { request_id, given, always, .. } => .Allow { request_id: request_id.clone(), given: given.clone(), always, proof: move proof }
     }
 }
 
@@ -549,9 +549,9 @@ priv fn Session.proof_accepted(mut s: Session, now: i64) -> Vec<Effect> {
                     s.agents.requests = [r.clone() for r in s.agents.requests if r.id != request_id]
                     s.say("Approved for $agent", "", .Done, now)
                 }
-                .Allow { request_id, always, agent, .. } => {
+                .Allow { request_id, always, .. } => {
                     s.remote.requests = [r.clone() for r in s.remote.requests if r.id != request_id]
-                    s.say(if always { "Always allowed for $agent" } else { "Allowed once for $agent" }, "", .Done, now)
+                    s.say(if always { "Always allowed" } else { "Allowed once" }, "", .Done, now)
                 }
             }
         }

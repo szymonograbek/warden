@@ -3,18 +3,19 @@ namespace screens
 fn draw_remote_request(mut v: ui.View<Msg>, r: RemoteRequest, picked: Option<str>, p: Page) {
     let s = p.s
     question_box(mut v, r.id, r.title(), r.origin(p.now), s, { mut v =>
-        labelled(mut v, "agent", "Agent, by the name it gave", r.agent, s)
-        if !r.reason.is_empty() { labelled(mut v, "reason", "Reason it gave", r.reason, s) }
+        exactly(mut v, "agent", "Agent, by the name it gave", r.agent, p)
+        if !r.reason.is_empty() { exactly(mut v, "reason", "Reason it gave", r.reason, p) }
         match r.wish {
             .Login { site, choices } => {
                 exactly(mut v, "site", "Website", site, p)
-                draw_logins(mut v, r.id, choices, picked, s)
+                draw_logins(mut v, r.id, choices, picked, p)
+                if has_codes(choices, picked) { words(mut v, "codes", "Warden gives its one-time code only when you allow once. With Always allow, a site that wants a code still needs you.", s.words(12.5, s.muted)) }
             }
             .Keys { names, program, command, can_be_always } => {
                 exactly(mut v, "keys", if names.len() == 1 { "Key" } else { "Keys" }, std.text.join(names, ", "), p)
                 exactly(mut v, "program", "Program that gets it", program, p)
                 exactly(mut v, "command", "Command it says it runs", command, p)
-                if !can_be_always { words(mut v, "once", "Can only be allowed once.", s.words(12.5, s.muted)) }
+                words(mut v, "scope", if can_be_always { "Always allow covers every command with this program, also ones that send the key elsewhere." } else { "Can only be allowed once." }, s.words(12.5, s.muted))
             }
             .Impossible { what, why } => {
                 exactly(mut v, "what", "Wants to use", what, p)
@@ -29,10 +30,19 @@ fn draw_remote_request(mut v: ui.View<Msg>, r: RemoteRequest, picked: Option<str
 }
 
 priv fn exactly(mut v: ui.View<Msg>, key: str, label: str, text: str, p: Page) {
+    claimed(mut v, key, label, text, p.text_width - 34.0, p.s)
+}
+
+fn claimed(mut v: ui.View<Msg>, key: str, label: str, text: str, width: f32, s: Skin) {
     v.col(key, ui.Box { gap: 2.0 }) { mut v =>
-        words(mut v, "label", label, p.s.words(11.5, p.s.muted))
-        exact_text(mut v, "text", text, p.text_width - 34.0, 13.0, p.s.text, p.s)
+        words(mut v, "label", label, s.words(11.5, s.muted))
+        exact_text(mut v, "text", text, width, 13.0, s.text, s)
     }
+}
+
+priv fn has_codes(choices: Vec<LoginChoice>, picked: Option<str>) -> bool {
+    for choice in choices { if choice.has_codes && picked == .Some(choice.item_id.clone()) { return true } }
+    false
 }
 
 priv fn RemoteRequest.title(r: RemoteRequest) -> str {
@@ -59,13 +69,14 @@ priv fn RemoteWish.can_be_always(wish: RemoteWish, picked: Option<str>) -> bool 
     wish.can_be_allowed(picked) && !(wish is .Keys { can_be_always, .. } && !can_be_always)
 }
 
-priv fn draw_logins(mut v: ui.View<Msg>, request_id: str, choices: Vec<LoginChoice>, picked: Option<str>, s: Skin) {
+priv fn draw_logins(mut v: ui.View<Msg>, request_id: str, choices: Vec<LoginChoice>, picked: Option<str>, p: Page) {
+    let s = p.s
     if choices.is_empty() {
         draw_warning(mut v, "none", "Your vault has no login for this website. Add one, or deny this.", s)
         return
     }
     if choices.len() == 1 {
-        labelled(mut v, "login", "Login", choices[0].label(), s)
+        exactly(mut v, "login", "Login", choices[0].label(), p)
         return
     }
     v.col("logins", ui.Box { gap: 6.0 }) { mut v =>
@@ -73,17 +84,18 @@ priv fn draw_logins(mut v: ui.View<Msg>, request_id: str, choices: Vec<LoginChoi
         group_box(mut v, "choices", s) { mut v =>
             for i in 0..choices.len() {
                 if i > 0 { divider(mut v, "rule $i", s, 14.0) }
-                draw_login(mut v, request_id, choices[i], picked == .Some(choices[i].item_id.clone()), s)
+                draw_login(mut v, request_id, choices[i], picked == .Some(choices[i].item_id.clone()), p)
             }
         }
     }
 }
 
-priv fn draw_login(mut v: ui.View<Msg>, request_id: str, choice: LoginChoice, is_picked: bool, s: Skin) {
+priv fn draw_login(mut v: ui.View<Msg>, request_id: str, choice: LoginChoice, is_picked: bool, p: Page) {
+    let s = p.s
     let press = Press { min_h: if s.touch { 44.0 } else { 34.0 }, gap: 10.0, pad: pad(14.0, 8.0), hover: s.hover, radius: 0.0 }
     pressable(mut v, "login ${choice.item_id}", if is_picked { "${choice.label()}, picked" } else { choice.label() }, press, .Agents(.PickLogin { request_id: request_id.clone(), item_id: choice.item_id.clone() })) { mut v =>
         symbol(mut v, "icon", if is_picked { "checkmark.circle.fill" } else { "circle" }, s.pt(18.0), s.pt(14.0), if is_picked { s.accent } else { s.faint })
-        words(mut v, "name", choice.label(), s.words(13.5, s.text))
+        exact_text(mut v, "name", choice.label(), p.text_width - 74.0 - s.pt(18.0), 13.0, s.text, s)
     }
 }
 

@@ -117,6 +117,9 @@ priv fn agent_shots() -> Vec<Shot> {
     let choosing_email = remote_msgs(screens.RemoteAccess { setup: .NotSetUp })
     choosing_email.push(.Agents(.OpenForm(.AgentsEmail)))
     choosing_email.push(.Agents(.TypeInForm("agents@fernhill.example")))
+    let hard_always = remote_msgs(hard_remote(SAMPLE_NOW))
+    hard_always.push(.Agents(.PickLogin { request_id: "h1", item_id: "c1" }))
+    hard_always.push(.Agents(.AllowAlways("h1")))
     let pairing: Vec<screens.Msg> = [.Agents(.OpenForm(.MachineCode)), .Agents(.TypeInForm("warden1.sample")), .Agents(.SubmitForm), .Host(.RemoteFailed("That isn't a pairing code. Copy the whole line that starts with warden1."))]
     [
         Shot { name: "60-agents", h: 1900.0, msgs: [.Browse(.Show(.Agents))] }
@@ -127,11 +130,19 @@ priv fn agent_shots() -> Vec<Shot> {
         Shot { name: "66-remote-command", msgs: remote_msgs(screens.RemoteAccess { setup: not_ready() }) }
         Shot { name: "67-remote-pair", h: 900.0, unanswered: move pairing, msgs: remote_msgs(screens.RemoteAccess { setup: .Ready }) }
         Shot { name: "68-remote-always", msgs: [.Browse(.Show(.Agents)), .Agents(.PickLogin { request_id: "m1", item_id: "larch" }), .Agents(.AllowAlways("m1"))] }
+        Shot { name: "69-remote-hard-always", msgs: move hard_always }
         Shot { name: "61-approve", msgs: [.Browse(.Show(.Agents)), .Agents(.Approve("r1")), .Proof(.Password(typed("wrong"))), .Proof(.Submit)] }
     ]
 }
 
 priv fn small_shots() -> Vec<Shot> {
+    let phone_picked = remote_msgs(hard_remote(SAMPLE_NOW))
+    phone_picked.push(.Agents(.PickLogin { request_id: "h1", item_id: "c1" }))
+    let phone_always = phone_picked.clone()
+    phone_always.push(.Agents(.AllowAlways("h1")))
+    let phone_pairing = remote_msgs(screens.RemoteAccess { setup: .Ready })
+    phone_pairing.push(.Agents(.OpenForm(.MachineCode)))
+    phone_pairing.push(.Agents(.TypeInForm("warden1.SAMPLEsampleSAMPLEsampleSAMPLEsampleSAMPLEsam.U2FtcGxlIG1hY2hpbmUgd2l0aCBhIGxvbmcgbmFtZQ")))
     [
         Shot { name: "70-phone-list", w: PHONE_W, h: PHONE_H, input: .Touch }
         Shot { name: "71-phone-login", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: opened("larch") }
@@ -141,6 +152,9 @@ priv fn small_shots() -> Vec<Shot> {
         Shot { name: "76-phone-remote", w: PHONE_W, h: 1900.0, input: .Touch, msgs: remote_msgs(remote(SAMPLE_NOW)) }
         Shot { name: "77-phone-remote-hard", w: PHONE_W, h: 3200.0, input: .Touch, msgs: remote_msgs(hard_remote(SAMPLE_NOW)) }
         Shot { name: "78-phone-remote-command", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: remote_msgs(screens.RemoteAccess { setup: not_ready() }) }
+        Shot { name: "79-phone-remote-always", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: move phone_always }
+        Shot { name: "79-phone-remote-pair", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: move phone_pairing }
+        Shot { name: "79-phone-remote-picked", w: PHONE_W, h: 1900.0, input: .Touch, msgs: move phone_picked }
         Shot { name: "75-phone-locked", w: PHONE_W, h: PHONE_H, input: .Touch, locked: true }
         Shot { name: "80-popup-list", w: 380.0, h: 600.0 }
         Shot { name: "81-popup-login", w: 380.0, h: 600.0, msgs: opened("larch") }

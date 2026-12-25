@@ -1,5 +1,7 @@
 namespace screens
 
+priv const PROOF_WIDTH: f32 = 380.0
+
 pub fn draw_overlay(mut v: ui.View<Msg>, m: Session, biometrics: Biometrics, s: Skin) {
     match m.overlay {
         .None => {}
@@ -12,7 +14,7 @@ pub fn draw_overlay(mut v: ui.View<Msg>, m: Session, biometrics: Biometrics, s: 
             words(mut v, "detail", "This also removes it from the server. It cannot be brought back.", s.words(13.0, s.muted))
             answers(mut v, "Cancel", "Delete forever", .Danger, s, .Browse(.ConfirmDelete))
         }
-        .Proof(prompt) => dialog(mut v, "proof", prompt.title(), s, 380.0) { mut v => draw_proof(mut v, prompt, biometrics, s) }
+        .Proof(prompt) => dialog(mut v, "proof", prompt.title(), s, PROOF_WIDTH) { mut v => draw_proof(mut v, prompt, biometrics, s) }
     }
 }
 
@@ -44,7 +46,7 @@ priv fn ProofPrompt.title(p: ProofPrompt) -> str {
     match p.purpose {
         .Reveal { .. } => "Confirm it is you"
         .Approve { agent, .. } => "Approve $agent?"
-        .Allow { agent, always, .. } => if always { "Always allow $agent?" } else { "Allow $agent once?" }
+        .Allow { always, .. } => if always { "Always allow this?" } else { "Allow this once?" }
     }
 }
 
@@ -61,11 +63,15 @@ priv fn draw_proof(mut v: ui.View<Msg>, p: ProofPrompt, biometrics: Biometrics, 
         .Reveal { .. } => "This item asks for your master password before it shows or copies anything."
         .Approve { .. } | .Allow { .. } => "Your master password proves that a person is answering, not a program."
     }
+    if p.purpose is .Allow { agent, .. } { claimed(mut v, "agent", "Agent, by the name it gave", agent, std.num.min(v.width() - 72.0, PROOF_WIDTH - 40.0), s) }
     words(mut v, "detail", detail, s.words(13.0, s.muted))
     secret_well(mut v, "password", "Master password", p.password, s, .Proof(.Submit), .Proof(.ToggleReveal), { move c => .Proof(.Password(move c)) })
     problem_line(mut v, "problem", p.progress, s)
+    let narrow = shape_for(v.width()) == .Narrow
+    let has_biometrics = biometrics != .Unavailable
+    if has_biometrics && narrow { button(mut v, "biometrics", biometrics.label(), .Plain, s, .Proof(.UseBiometrics), .Fill) }
     v.row("answers", ui.Box { gap: 8.0, justify: .End, pad: ui.Insets { top: 4.0 } }) { mut v =>
-        if biometrics != .Unavailable { button(mut v, "biometrics", biometrics.label(), .Quiet, s, .Proof(.UseBiometrics)) }
+        if has_biometrics && !narrow { button(mut v, "biometrics", biometrics.label(), .Quiet, s, .Proof(.UseBiometrics)) }
         v.space()
         button(mut v, "stay", "Cancel", .Plain, s, .Browse(.CloseOverlay))
         button(mut v, "go", if p.progress is .Working { "Checking…" } else { p.purpose.answer() }, .Primary, s, .Proof(.Submit))

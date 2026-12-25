@@ -57,7 +57,8 @@ priv fn Client.poll(mut client: Client, access: asks.Access, now: i64) needs { s
     match move waiting {
         .Ok(found) => {
             client.remote.relay = .Answers
-            if client.open is .Some(open) { client.remote.heard = heard_asks(access, open.live.user_key, found.asks) }
+            let known = client.access_covering(access, found.asks)
+            if client.open is .Some(open) { client.remote.heard = heard_asks(known, open.live.user_key, found.asks) }
             client.remote.next_poll_at = now + if client.remote.is_member_ready { POLL_SECONDS } else { SETUP_SECONDS }
         }
         .Err(trouble) => {
@@ -66,6 +67,27 @@ priv fn Client.poll(mut client: Client, access: asks.Access, now: i64) needs { s
             client.remote.next_poll_at = now + if client.remote.is_member_ready { RETRY_SECONDS } else { SETUP_SECONDS }
         }
     }
+}
+
+/// Another device may just have paired or removed the machine, so only a vault read just now can say that it isn't paired.
+priv fn Client.access_covering(mut client: Client, access: asks.Access, waiting: [asks.WaitingAsk]) -> asks.Access needs { session.Server, std.sys.Fs, std.sys.Random } {
+    if unpaired_asks(access, waiting).is_empty() || (try client.with_open({ mut open => try open.read_again() })) is .Err(_) { return access.clone() }
+    let .Some(open) = client.open else { return access.clone() }
+    let .Found { access: current, .. } = asks.find_access(open.vault.internal) else { return access.clone() }
+    for ask in unpaired_asks(current, waiting) { let _ = try client.with_open({ mut open => try open.turn_away(ask) }) }
+    current
+}
+
+fn unpaired_asks(access: asks.Access, waiting: [asks.WaitingAsk]) -> Vec<asks.WaitingAsk> {
+    [ask.clone() for ask in waiting if (try asks.MachineId.parse(ask.machine)) is .Ok(machine) && access.machine(machine).is_none()]
+}
+
+priv fn Open.turn_away(mut open: Open, waiting: asks.WaitingAsk) needs { session.Server, std.sys.Random } fails { Trouble } {
+    let encoded = open.live.user_key.to_encoded()
+    defer std.mem.volatile_zero_slice(mut encoded)
+    let (.Ok(machine), .Ok(id)) = ((try asks.MachineId.parse(waiting.machine)), (try asks.PublicKey.parse(waiting.id))) else { return }
+    let sealed = try { asks.MachineKey.of_vault(encoded, machine).seal_answer(asks.OneUseKey.generate()?, id, .NotPaired)? } catch { _ => fail .Said(NO_RANDOM.clone()) }
+    let _ = open.ask_relay<asks.AskState>(asks.put_answer(machine, id, sealed))?
 }
 
 fn heard_asks(access: asks.Access, user_key: bitwarden.SymmetricKey, waiting: [asks.WaitingAsk]) -> Vec<HeardAsk> {
@@ -139,7 +161,7 @@ priv fn shown_request(heard: HeardAsk, items: [vault.Item], now: i64) -> screens
 
 fn shown_wish(ask: asks.Ask, items: [vault.Item], now: i64) -> screens.RemoteWish {
     match ask.scope.want {
-        .Login { site } => .Login { site: leases.on_one_line(site, 100), choices: [screens.LoginChoice { item_id: item.id.clone(), name: item.name.clone(), username: lookup.username_of(item) } for item in logins_at(items, site)] }
+        .Login { site } => .Login { site: leases.on_one_line(site, 100), choices: [screens.LoginChoice { item_id: item.id.clone(), name: item.name.clone(), username: lookup.username_of(item), has_codes: item.content is .Login(login) && !login.totp.is_empty() } for item in logins_at(items, site)] }
         .Keys { names, program } => {
             let what = leases.on_one_line(key_names(names), 300)
             match (try source_of_keys(items, names, now)) {
@@ -235,20 +257,22 @@ fn Client.settle(mut client: Client, now: i64) needs { session.Server, std.sys.F
 
 /// Another device may have changed the record since this one read it, so a refused change is made again on the newer one.
 priv fn Open.change_access(mut open: Open, now: i64, change: (asks.Access) -> asks.Access) needs { session.Server, std.sys.Random } fails { Trouble } {
-    let is_saved = false
     for _ in 0..3 {
-        if is_saved { continue }
-        let .Found { item, access } = asks.find_access(open.vault.internal) else { fail .Said("Agent access isn't set up.") }
-        try {
-            let _ = open.save(change(access).to_item(.Some(item)))?
-            is_saved = true
-        } catch {
-            Trouble.OutOfDate => open.read_again()?
-            trouble => fail move trouble
-        }
+        if open.try_change(change)? { return open.settle_copies(now)? }
+        open.read_again()?
     }
-    if !is_saved { fail .Said("Another device keeps changing this. Try again.") }
-    open.settle_copies(now)?
+    fail .Said("Another device keeps changing this. Try again.")
+}
+
+priv fn Open.try_change(mut open: Open, change: (asks.Access) -> asks.Access) -> bool needs { session.Server, std.sys.Random } fails { Trouble } {
+    let .Found { item, access } = asks.find_access(open.vault.internal) else { fail .Said("Agent access isn't set up.") }
+    try {
+        let _ = open.save(change(access).to_item(.Some(item)))?
+        true
+    } catch {
+        Trouble.OutOfDate => false
+        trouble => fail move trouble
+    }
 }
 
 priv fn Open.set_up(mut open: Open, email: str) needs { session.Server, std.sys.Random } fails { Trouble } {
@@ -352,7 +376,7 @@ priv fn Client.send_answer(mut client: Client, heard: HeardAsk, user_key: [u8], 
 
 pub struct Allowed {
     pub request_id: str
-    pub item_id: str
+    pub given: screens.Given
     pub always: bool
 }
 
@@ -364,7 +388,7 @@ fn Client.allow(mut client: Client, allowed: Allowed, proof: screens.Proof, now:
     defer std.mem.volatile_zero_slice(mut key)
     let .Some(heard) = client.heard_ask(allowed.request_id) else { return answer(.ProofRefused(ANSWERED_ALREADY)) }
     let (.Some(ask), .Some(open)) = (heard.ask.clone(), client.open.clone()) else { return answer(.ProofRefused(ANSWERED_ALREADY)) }
-    let .Some(source) = source_for(ask, allowed.item_id, open.vault.items, now) else { return answer(.ProofRefused("Your vault doesn't have this any more.")) }
+    let .Some(source) = source_for(ask, allowed.given, open.vault.items, now) else { return answer(.ProofRefused("Your vault doesn't have this any more.")) }
     let .Some(given) = source.answer(open.vault.items, now.to_u64()) else { return answer(.ProofRefused("Your vault doesn't have this any more.")) }
     if source is .Login { item } { given = given.with_codes(next_codes(open.vault.items, item, now.to_u64())) }
     if client.send_answer(heard, key, move given) is .Err(trouble) { return answer(.ProofRefused(explain(trouble))) }
@@ -379,9 +403,10 @@ fn Client.allow(mut client: Client, allowed: Allowed, proof: screens.Proof, now:
     Answer { replies, sync_next: false }
 }
 
-priv fn source_for(ask: asks.Ask, item_id: str, items: [vault.Item], now: i64) -> Option<asks.Source> {
+priv fn source_for(ask: asks.Ask, given: screens.Given, items: [vault.Item], now: i64) -> Option<asks.Source> {
     match ask.scope.want {
         .Login { site } => {
+            let .Login { item_id } = given else { return .None }
             for login in logins_at(items, site) { if login.id == item_id { return .Some(.Login { item: item_id.clone() }) } }
             .None
         }

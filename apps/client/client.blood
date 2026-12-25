@@ -145,7 +145,7 @@ priv fn Client.carry_out(mut client: Client, effect: screens.Effect, now: i64) -
         .ConnectBrowser(id) => client.connect_browser(id, now)
         .Deny(id) => client.tell_agent(.DenyLease { lease: id.clone() }, now)
         .Revoke(id) => client.tell_agent(.RevokeLease { lease: id.clone() }, now)
-        .Allow { request_id, item_id, always, proof } => client.allow(Allowed { request_id: request_id.clone(), item_id: item_id.clone(), always }, proof, now)
+        .Allow { request_id, given, always, proof } => client.allow(Allowed { request_id: request_id.clone(), given: given.clone(), always }, proof, now)
         .DenyRemote(id) => client.deny_remote(id, now)
         .TakeBack(id) => client.take_back(id, now)
         .RemoveMachine(id) => client.remove_machine(id, now)

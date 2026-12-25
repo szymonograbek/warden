@@ -181,7 +181,7 @@ pub struct ProofPrompt {
 pub enum Purpose {
     Reveal { item_id: str, then: Guarded }
     Approve { request_id: str, agent: str }
-    Allow { request_id: str, item_id: str, always: bool, agent: str }
+    Allow { request_id: str, given: Given, always: bool, agent: str }
 }
 
 @derive(Copy, Eq)
@@ -278,6 +278,13 @@ pub struct LoginChoice {
     pub item_id: str
     pub name: str
     pub username: str
+    pub has_codes: bool = false
+}
+
+@derive(Eq)
+pub enum Given {
+    Login { item_id: str }
+    Keys
 }
 
 @derive(Eq)

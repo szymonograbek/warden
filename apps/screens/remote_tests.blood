@@ -48,7 +48,7 @@ priv fn prove(mut m: Model) -> Vec<Effect> {
 test "allowing needs a proof, and only an accepted one takes the request away" {
     let m = hearing([key("k", true)])
     assert update(mut m, .Agents(.AllowOnce("k"))) == [.Focus(.ProofPassword)]
-    assert prove(mut m) == [.Allow { request_id: "k", item_id: "", always: false, proof: .Password("pw") }]
+    assert prove(mut m) == [.Allow { request_id: "k", given: .Keys, always: false, proof: .Password("pw") }]
     let _ = update(mut m, .Host(.ProofRefused("That password is not right.")))
     assert session(m).waiting_requests() == 1
     let _ = update(mut m, .Proof(.Submit))
@@ -59,7 +59,7 @@ test "allowing needs a proof, and only an accepted one takes the request away" {
 test "always allow asks for the same proof and says so to the host" {
     let m = hearing([key("k", true)])
     let _ = update(mut m, .Agents(.AllowAlways("k")))
-    assert prove(mut m) == [.Allow { request_id: "k", item_id: "", always: true, proof: .Password("pw") }]
+    assert prove(mut m) == [.Allow { request_id: "k", given: .Keys, always: true, proof: .Password("pw") }]
 }
 
 test "a key that can only be allowed once is never always allowed" {
@@ -76,10 +76,10 @@ test "the only login is taken, and one of several must be picked first" {
     let _ = update(mut m, .Agents(.PickLogin { request_id: "two", item_id: "b" }))
     let _ = update(mut m, .Agents(.PickLogin { request_id: "two", item_id: "c" }))
     let _ = update(mut m, .Agents(.AllowOnce("two")))
-    assert prove(mut m) == [.Allow { request_id: "two", item_id: "c", always: false, proof: .Password("pw") }]
+    assert prove(mut m) == [.Allow { request_id: "two", given: .Login { item_id: "c" }, always: false, proof: .Password("pw") }]
     let _ = update(mut m, .Browse(.CloseOverlay))
     let _ = update(mut m, .Agents(.AllowOnce("one")))
-    assert prove(mut m) == [.Allow { request_id: "one", item_id: "b", always: false, proof: .Password("pw") }]
+    assert prove(mut m) == [.Allow { request_id: "one", given: .Login { item_id: "b" }, always: false, proof: .Password("pw") }]
 }
 
 test "a picked login that the vault no longer offers has to be picked again" {

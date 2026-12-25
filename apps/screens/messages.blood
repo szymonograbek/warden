@@ -188,7 +188,7 @@ pub enum Effect {
     ConnectBrowser(str)
     Deny(str)
     Revoke(str)
-    Allow { request_id: str, item_id: str, always: bool, proof: Proof }
+    Allow { request_id: str, given: Given, always: bool, proof: Proof }
     DenyRemote(str)
     TakeBack(str)
     RemoveMachine(str)
