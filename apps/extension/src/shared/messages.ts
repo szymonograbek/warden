@@ -39,6 +39,9 @@ export type ContentReplies = {
   passkey_create: { ticket: string } | null;
 };
 
+export const loginPage = record({ address: text, roles: listOf(role), hasCaptcha: flag });
+export type LoginPage = Parsed<typeof loginPage>;
+
 export type FillValues = { username?: string; password?: string; newPassword?: string; code?: string };
 export type PasskeyAnswer = { kind: 'assertion'; value: Assertion } | { kind: 'attestation'; value: Attestation } | { kind: 'already_saved' } | { kind: 'use_browser' };
 
@@ -48,6 +51,8 @@ export type ToContent =
   | { kind: 'close_overlay'; ticket: string }
   | { kind: 'offer_save'; ticket: string }
   | { kind: 'fill_waits' }
+  | { kind: 'look_at_login' }
+  | { kind: 'fill_login'; site: string; values: FillValues }
   | { kind: 'reopen_menu' };
 
 /** How `page/passkeys.ts`, which runs among the page's own scripts, talks to the content script. */

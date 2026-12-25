@@ -3,7 +3,7 @@ import { optional, record, text } from '../shared/parse.ts';
 const HOST = 'com.ograbek.warden';
 const parseReply = record({ key: optional(text), account: optional(text), problem: optional(text) });
 
-type Question = { ask: 'hello' } | { ask: 'key'; link: string } | { ask: 'connect' };
+type Question = { ask: 'hello' } | { ask: 'key'; link: string } | { ask: 'connect' } | { ask: 'sign_ins' };
 
 const answerTo = async (question: Question) => parseReply(await chrome.runtime.sendNativeMessage(HOST, question));
 
@@ -28,4 +28,16 @@ export function accountFromApp(cancelled: AbortSignal): Promise<{ account: strin
   });
   port.postMessage({ ask: 'connect' } satisfies Question);
   return promise;
+}
+
+/** Chrome keeps the worker running while this port is open. On a computer not paired for agents the program ends at once, which closes it. */
+export function openSignIns(asked: (message: unknown) => void, closed: () => void): chrome.runtime.Port {
+  const port = chrome.runtime.connectNative(HOST);
+  port.onMessage.addListener(asked);
+  port.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError;
+    closed();
+  });
+  port.postMessage({ ask: 'sign_ins' } satisfies Question);
+  return port;
 }

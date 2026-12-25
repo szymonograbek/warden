@@ -1,5 +1,7 @@
-import { askFromContent, type FillValues, type Role, type ToContent } from '../shared/messages.ts';
+import { askFromContent, type FillValues, type LoginPage, type Role, type ToContent } from '../shared/messages.ts';
+import { isWithin } from '../shared/site.ts';
 import { FieldButtons } from './buttons.ts';
+import { hasCaptcha } from './captcha.ts';
 import { focusedField, rootsWithin, type Root } from './dom.ts';
 import { findGroups, type Field, type Group } from './fields.ts';
 import { FieldMenu } from './menu.ts';
@@ -23,9 +25,8 @@ const buttons = new FieldButtons((input) => {
 });
 const submissions = new Submissions(() => groups, (typed) => void askFromContent('submitted', typed).catch(() => null));
 
-function rolesNow(): Role[] {
-  return [...new Set(groups.flatMap((group) => group.fields.map((field) => field.role)))];
-}
+const rolesIn = (among: Group[]): Role[] => [...new Set(among.flatMap((group) => group.fields.map((field) => field.role)))];
+const rolesNow = (): Role[] => rolesIn(groups);
 
 function find(input: HTMLInputElement): { field: Field; group: Group } | null {
   const known = lookUp(input);
@@ -69,9 +70,9 @@ function offerSave(ticket: string): void {
   saveOverlay = overlay;
 }
 
-function groupInUse(): Group | undefined {
+function groupInUse(among = groups): Group | undefined {
   const focused = focusedField();
-  const usable = groups.filter((group) => group.fields.some((field) => field.role !== 'new_password'));
+  const usable = among.filter((group) => group.fields.some((field) => field.role !== 'new_password'));
   return usable.find((group) => group.fields.some((field) => field.input === focused)) ?? usable.find((group) => group.fields.some((field) => field.role === 'password')) ?? usable[0];
 }
 
@@ -84,7 +85,23 @@ async function fillFromPopup(): Promise<void> {
   if (values) menu.fillInto(group, values);
 }
 
-chrome.runtime.onMessage.addListener((message: ToContent) => {
+function loginGroup(): Group | undefined {
+  scan();
+  return groupInUse(groups.filter((group) => group.fields.every((field) => field.role !== 'new_password')));
+}
+
+function lookAtLogin(): LoginPage {
+  const group = loginGroup();
+  return { address: location.href, roles: group ? rolesIn([group]) : [], hasCaptcha: hasCaptcha() };
+}
+
+function fillLogin(site: string, values: FillValues): boolean {
+  const group = isWithin(location.href, site) ? loginGroup() : undefined;
+  if (group) menu.fillInto(group, values);
+  return group !== undefined;
+}
+
+chrome.runtime.onMessage.addListener((message: ToContent, _sender, reply: (value: LoginPage | boolean) => void) => {
   switch (message.kind) {
     case 'fill':
       return menu.fill(message.ticket, message.values);
@@ -99,6 +116,10 @@ chrome.runtime.onMessage.addListener((message: ToContent) => {
       return offerSave(message.ticket);
     case 'fill_waits':
       return void fillFromPopup();
+    case 'look_at_login':
+      return reply(lookAtLogin());
+    case 'fill_login':
+      return reply(fillLogin(message.site, message.values));
     case 'reopen_menu':
       return menu.reopen();
     default:
