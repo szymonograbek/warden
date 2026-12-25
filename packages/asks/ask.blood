@@ -1,0 +1,145 @@
+namespace asks
+
+/// What an agent wants. `site` is a registrable domain, `program` the full path of what gets the keys.
+@derive(Eq, Show, std.Json)
+pub enum Want {
+    Login { site: str }
+    Keys { names: Vec<KeyName>, program: str }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KeyName {
+    pub item: str
+    pub field: str
+}
+
+/// What an "always allow" covers, besides the machine.
+@derive(Eq, Show, std.Json)
+pub struct Scope {
+    pub agent: str
+    pub want: Want
+}
+
+/// Everything in it is what the machine claims. `asked_at` is in Unix seconds and only shown.
+@derive(Eq, Show, std.Json)
+pub struct Ask {
+    pub scope: Scope
+    pub reason: str
+    pub asked_at: u64
+}
+
+@derive(Eq, std.Json)
+pub enum Answer {
+    Denied
+    Login { username: str, password: str, codes: Vec<OneTimeCode> }
+    /// In the order they were asked for.
+    Keys { values: Vec<str> }
+}
+
+/// `until` is in Unix seconds.
+@derive(Eq, std.Json)
+pub struct OneTimeCode {
+    pub code: str
+    pub until: u64
+}
+
+pub fn Answer.wipe(move answer: Answer) {
+    match move answer {
+        .Denied => {}
+        .Login { password, .. } => std.text.zeroize(mut password)
+        .Keys { values } => for value in mut values { std.text.zeroize(mut value) }
+    }
+}
+
+/// An answer as it travels. `key` is the answering side's one-use public key.
+@derive(Eq, Show, std.Json)
+pub struct SealedAnswer {
+    pub key: str
+    pub box: str
+}
+
+/// An ask as it travels. Its name is the public half of the asker's one-use key.
+/// `rule` is `RuleKey.match_for` this ask, which only a relay with that rule recognizes.
+@derive(Eq, Show, std.Json)
+pub struct SealedAsk {
+    pub box: str
+    pub rule: str
+}
+
+priv fn MachineKey.ask_box_key(key: MachineKey, ask: PublicKey) -> [u8; 32] { derive(key.secret, "ask", [key.machine.to_bytes(), ask.to_bytes()]) }
+
+pub fn MachineKey.seal_ask(key: MachineKey, own: OneUseKey, ask: Ask) -> SealedAsk {
+    SealedAsk {
+        box: seal(key.ask_box_key(own.public), std.json.encode(ask))
+        rule: key.rule_key(ask.scope).match_for(key.machine, own.public)
+    }
+}
+
+pub fn MachineKey.open_ask(key: MachineKey, ask: PublicKey, box: str) -> Ask fails { Unopened, Malformed } {
+    let text = open(key.ask_box_key(ask), box)?
+    try { std.json.decode<Ask>(text)? } catch { std.json.Bad { .. } => fail Malformed {} }
+}
+
+priv fn answer_key(secret: [u8], label: str, shared: [u8], machine: MachineId, ask: PublicKey, answerer: PublicKey) -> [u8; 32] {
+    let both = secret.to_vec()
+    both.append_copy(shared.to_vec())
+    defer std.mem.volatile_zero_slice(mut both)
+    derive(both, label, [machine.to_bytes(), ask.to_bytes(), answerer.to_bytes()])
+}
+
+priv const BY_PERSON: str = "answer"
+priv const BY_RULE: str = "kept answer"
+
+pub fn MachineKey.seal_answer(key: MachineKey, own: OneUseKey, ask: PublicKey, answer: Answer) -> SealedAnswer fails { Unopened } {
+    let text = std.json.encode(answer)
+    defer std.text.zeroize(mut text)
+    SealedAnswer { key: own.public.to_text(), box: seal(answer_key(key.secret, BY_PERSON, own.shared_with(ask)?, key.machine, ask, own.public), text) }
+}
+
+/// `answer` is the JSON the person's device kept with the rule.
+pub fn RuleKey.seal_kept(key: RuleKey, own: OneUseKey, machine: MachineId, ask: PublicKey, answer: str) -> SealedAnswer fails { Unopened } {
+    SealedAnswer { key: own.public.to_text(), box: seal(answer_key(key.secret, BY_RULE, own.shared_with(ask)?, machine, ask, own.public), answer) }
+}
+
+/// Opens what a device or a rule for exactly this scope answered.
+pub fn MachineKey.open_answer(key: MachineKey, own: OneUseKey, scope: Scope, sealed: SealedAnswer) -> Answer fails { Unopened } {
+    try {
+        let answerer = PublicKey.parse(sealed.key)?
+        let shared = own.shared_with(answerer)?
+        let by_person = answer_key(key.secret, BY_PERSON, shared, key.machine, own.public, answerer)
+        let by_rule = answer_key(key.rule_key(scope).secret, BY_RULE, shared, key.machine, own.public, answerer)
+        let text = open(by_person, sealed.box) catch { Unopened {} => open(by_rule, sealed.box)? }
+        defer std.text.zeroize(mut text)
+        let answer = std.json.decode<Answer>(text)?
+        if !answer.fits(scope.want) { fail Unopened {} }
+        answer
+    } catch { _ => fail Unopened {} }
+}
+
+fn Answer.fits(answer: Answer, want: Want) -> bool {
+    match answer {
+        .Denied => true
+        .Login { .. } => want is .Login { .. }
+        .Keys { values } => want is .Keys { names, .. } && names.len() == values.len()
+    }
+}
+
+priv const RUNS_ANYTHING: [str; 23] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "env", "xargs", "sudo", "node", "bun", "deno", "python", "ruby", "perl", "php", "npx", "npm", "pnpm", "yarn", "make", "printenv", "awk"]
+
+priv fn program_name(path: str) -> str {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1].clone()
+    while !name.is_empty() && (name.ends_with(".") || std.text.is_ascii_digit(name.byte(name.len() - 1))) { name = name[..name.len() - 1].clone() }
+    name
+}
+
+/// "Always" for a program that runs whatever it is told would mean "for anything", and a kept one-time code is soon a wrong one.
+pub fn Want.can_be_always(want: Want) -> bool {
+    match want {
+        .Login { .. } => true
+        .Keys { names, program } => {
+            for name in names { if name.field == lookup.CODE_FIELD { return false } }
+            program.starts_with("/") && !RUNS_ANYTHING.to_vec().contains(program_name(program))
+        }
+    }
+}

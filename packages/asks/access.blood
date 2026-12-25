@@ -1,0 +1,199 @@
+/// What the person allows, kept in their own vault. The copies that the relay reads are made from it and never read back.
+namespace asks
+
+@derive(Eq, std.Json)
+pub struct Access {
+    /// Shared with the account of the relay, which can only read it.
+    pub organization: str
+    pub collection: str
+    pub relay_email: str
+    pub machines: Vec<Machine>
+    pub rules: Vec<Rule>
+}
+
+@derive(Eq, std.Json)
+pub struct Machine {
+    pub id: MachineId
+    pub name: str
+}
+
+@derive(Eq, std.Json)
+pub struct Rule {
+    pub machine: MachineId
+    pub scope: Scope
+    pub source: Source
+}
+
+/// Which of the person's items an answer comes from. Items are named by their ids.
+@derive(Eq, std.Json)
+pub enum Source {
+    Login { item: str }
+    Keys { fields: Vec<KeyName> }
+}
+
+@derive(Eq, std.Json)
+priv struct StoredAccess {
+    version: u64
+    access: Access
+}
+
+priv const STORED_VERSION: u64 = 1
+priv const ACCESS_KIND: str = "agent access"
+priv const RULE_KIND: str = "always allowed"
+priv const VALUE_FIELD: str = "value"
+priv const KEY_FIELD: str = "key"
+
+pub enum FoundAccess {
+    Missing
+    /// A newer Warden wrote it, so this one leaves everything as it is.
+    Newer
+    Found { item: vault.Item, access: Access }
+}
+
+pub fn Access.new(organization: str, collection: str, relay_email: str) -> Access {
+    Access { organization: organization.clone(), collection: collection.clone(), relay_email: relay_email.clone(), machines: [], rules: [] }
+}
+
+/// When two devices both began, the older record counts.
+pub fn find_access(internal: [vault.Item]) -> FoundAccess {
+    let found: Option<vault.Item> = .None
+    for item in internal {
+        if item.organization_id.is_none() && item.deleted_at.is_none() && item.internal_kind() == Option<str>.Some(ACCESS_KIND) {
+            let is_older = if found is .Some(other) { item.created_at < other.created_at || (item.created_at == other.created_at && item.id < other.id) } else { true }
+            if is_older { found = .Some(item.clone()) }
+        }
+    }
+    let .Some(item) = found else { return .Missing }
+    let .Ok(stored) = (try std.json.decode<StoredAccess>(item.hidden_field(VALUE_FIELD) ?? "")) else { return .Newer }
+    if stored.version != STORED_VERSION { return .Newer }
+    .Found { item, access: stored.access }
+}
+
+priv fn hidden(name: str, value: str) -> vault.Field { vault.Field { name: name.clone(), value: .Hidden(value.clone()) } }
+
+priv fn internal_item(name: str, move organization_id: Option<str>, move fields: Vec<vault.Field>) -> vault.Item {
+    vault.Item {
+        id: "", folder_id: .None, organization_id, name: name.clone(), notes: "Warden keeps this for agent access. Change it in Warden, under Agent access."
+        favorite: false, reprompt: false, content: .Note, fields, password_history: []
+        created_at: "", revised_at: "", archived_at: .None, deleted_at: .None
+    }
+}
+
+/// The item that holds this record, in the place of `stored` when there is one.
+pub fn Access.to_item(access: Access, stored: Option<vault.Item>) -> vault.Item {
+    let fields = [hidden(vault.INTERNAL_FIELD, ACCESS_KIND), hidden(VALUE_FIELD, std.json.encode(StoredAccess { version: STORED_VERSION, access: access.clone() }))].to_vec()
+    if stored is .Some(item) { return vault.Item { fields, ..item.clone() } }
+    internal_item("Warden agent access", .None, move fields)
+}
+
+pub fn Access.machine(access: Access, id: MachineId) -> Option<Machine> {
+    for machine in access.machines { if machine.id == id { return .Some(machine.clone()) } }
+    .None
+}
+
+pub fn Access.with_machine(access: Access, machine: Machine) -> Access {
+    let changed = access.clone()
+    changed.machines = [kept.clone() for kept in access.machines if kept.id != machine.id]
+    changed.machines.push(machine.clone())
+    changed
+}
+
+/// What was always allowed on the machine goes with it.
+pub fn Access.without_machine(access: Access, id: MachineId) -> Access {
+    Access { machines: [kept.clone() for kept in access.machines if kept.id != id], rules: [kept.clone() for kept in access.rules if kept.machine != id], ..access.clone() }
+}
+
+pub fn Rule.covers_same(rule: Rule, other: Rule) -> bool { rule.machine == other.machine && rule.scope == other.scope }
+
+pub fn Access.with_rule(access: Access, rule: Rule) -> Access {
+    let changed = access.without_rule(rule)
+    changed.rules.push(rule.clone())
+    changed
+}
+
+pub fn Access.without_rule(access: Access, rule: Rule) -> Access {
+    Access { rules: [kept.clone() for kept in access.rules if !kept.covers_same(rule)], ..access.clone() }
+}
+
+/// The current values of the items behind an answer, or nothing when one of them is gone.
+pub fn Source.answer(source: Source, items: [vault.Item], now: u64) -> Option<Answer> {
+    match source {
+        .Login { item } => {
+            let found = usable_item(items, item)?
+            let .Login(login) = found.content else { return .None }
+            .Some(.Login { username: login.username.clone(), password: login.password.clone(), codes: [] })
+        }
+        .Keys { fields } => {
+            let values: Vec<str> = []
+            for field in fields {
+                let .Ok(found) = (try lookup.field_named(usable_item(items, field.item)?, field.field, now)) else { return .None }
+                values.push(found.value.clone())
+            }
+            .Some(.Keys { values })
+        }
+    }
+}
+
+priv fn usable_item(items: [vault.Item], id: str) -> Option<vault.Item> {
+    for item in items { if item.id == id && item.deleted_at.is_none() { return .Some(item.clone()) } }
+    .None
+}
+
+pub enum CopyChange {
+    Create(vault.Item)
+    Update(vault.Item)
+    Delete { item_id: str }
+}
+
+priv fn Access.copy_of(access: Access, rule: Rule, user_key: [u8], items: [vault.Item], now: u64) -> Option<vault.Item> {
+    let machine = access.machine(rule.machine)?
+    let answer = rule.source.answer(items, now)?
+    let key = MachineKey.of_vault(user_key, rule.machine).rule_key(rule.scope)
+    let fields = [hidden(vault.INTERNAL_FIELD, RULE_KIND), hidden(KEY_FIELD, key.to_text()), hidden(VALUE_FIELD, std.json.encode(answer))]
+    .Some(internal_item("${rule.scope.agent} on ${machine.name}: ${rule.scope.want.summary()}", .Some(access.organization.clone()), fields.to_vec()))
+}
+
+pub fn Want.summary(want: Want) -> str {
+    match want {
+        .Login { site } => site.clone()
+        .Keys { names, .. } => std.text.join(["${name.item}/${name.field}" for name in names], ", ")
+    }
+}
+
+/// What makes the copies in the shared collection equal to what the person allows. Nothing, when they already are.
+pub fn Access.changes_to_copies(access: Access, user_key: [u8], items: [vault.Item], internal: [vault.Item], now: u64) -> Vec<CopyChange> {
+    let changes: Vec<CopyChange> = []
+    let kept: Vec<str> = []
+    let copies = [item.clone() for item in internal if item.organization_id == Option<str>.Some(access.organization.clone())]
+    for rule in access.rules {
+        let .Some(wanted) = access.copy_of(rule, user_key, items, now) else { continue }
+        let present: Option<vault.Item> = .None
+        for copy in copies { if present.is_none() && copy.hidden_field(KEY_FIELD) == wanted.hidden_field(KEY_FIELD) { present = .Some(copy.clone()) } }
+        match present {
+            .None => changes.push(.Create(wanted))
+            .Some(copy) => {
+                kept.push(copy.id.clone())
+                if copy.fields != wanted.fields || copy.name != wanted.name { changes.push(.Update(vault.Item { name: wanted.name.clone(), fields: wanted.fields.clone(), ..copy.clone() })) }
+            }
+        }
+    }
+    for copy in copies { if !kept.contains(copy.id) { changes.push(.Delete { item_id: copy.id.clone() }) } }
+    changes
+}
+
+/// A rule as the relay's account sees it.
+pub struct KeptRule {
+    pub key: RuleKey
+    /// JSON of an `Answer`, which the relay passes on unread.
+    pub answer: str
+}
+
+pub fn kept_rules(internal: [vault.Item]) -> Vec<KeptRule> {
+    let rules: Vec<KeptRule> = []
+    for item in internal {
+        if item.internal_kind() == Option<str>.Some(RULE_KIND) && item.deleted_at.is_none() && item.hidden_field(KEY_FIELD) is .Some(text) && item.hidden_field(VALUE_FIELD) is .Some(answer) {
+            if (try RuleKey.parse(text)) is .Ok(key) { rules.push(KeptRule { key, answer }) }
+        }
+    }
+    rules
+}

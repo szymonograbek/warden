@@ -1,0 +1,60 @@
+namespace asks
+
+/// What a machine shows the person once. It holds a public key, so whoever reads it later learns nothing from it.
+@derive(Eq)
+pub struct PairingCode {
+    pub key: PublicKey
+    pub name: str
+}
+
+priv const CODE_START: str = "warden1"
+priv const LONGEST_NAME: u64 = 60
+
+pub fn PairingCode.to_text(code: PairingCode) -> str { "$CODE_START.${code.key.to_text()}.${encoded(code.name)}" }
+
+pub fn PairingCode.parse(text: str) -> PairingCode fails { Malformed } {
+    let parts = text.trim().split(".")
+    if parts.len() != 3 || parts[0] != CODE_START { fail Malformed {} }
+    let written = decoded(parts[2])?
+    let name = std.text.from_utf8(written) catch { std.Malformed { .. } => fail Malformed {} }
+    if name.is_empty() || name.len() > LONGEST_NAME { fail Malformed {} }
+    PairingCode { key: PublicKey.parse(parts[1])?, name }
+}
+
+pub fn PairingCode.new(key: PublicKey, host_name: str) -> PairingCode {
+    let name = host_name[..host_name.floor_char_boundary(std.num.min(host_name.len(), LONGEST_NAME))].clone()
+    PairingCode { key, name: if name.is_empty() { "a computer" } else { name } }
+}
+
+/// The relay sees this name and never the key, so it can't answer in the person's place.
+pub fn PublicKey.machine(key: PublicKey) -> MachineId { MachineId { text: encoded(derive(key.bytes, "machine id", [])[..MACHINE_ID_BYTES]) } }
+
+@derive(Eq, std.Json)
+priv struct Welcome {
+    key: str
+    token: str
+}
+
+/// What a machine needs to ask from now on.
+pub struct Paired {
+    pub key: MachineKey
+    pub token: str
+}
+
+priv fn pairing_key(shared: [u8], code: PublicKey, answerer: PublicKey) -> [u8; 32] { derive(shared, "pairing", [code.to_bytes(), answerer.to_bytes()]) }
+
+pub fn PairingCode.welcome(code: PairingCode, own: OneUseKey, paired: Paired) -> SealedAnswer fails { Unopened } {
+    let text = std.json.encode(Welcome { key: paired.key.to_text(), token: paired.token.clone() })
+    defer std.text.zeroize(mut text)
+    SealedAnswer { key: own.public.to_text(), box: seal(pairing_key(own.shared_with(code.key)?, code.key, own.public), text) }
+}
+
+pub fn OneUseKey.open_welcome(own: OneUseKey, sealed: SealedAnswer) -> Paired fails { Unopened } {
+    try {
+        let answerer = PublicKey.parse(sealed.key)?
+        let text = open(pairing_key(own.shared_with(answerer)?, own.public, answerer), sealed.box)?
+        defer std.text.zeroize(mut text)
+        let welcome = std.json.decode<Welcome>(text)?
+        Paired { key: MachineKey.parse(own.public.machine(), welcome.key)?, token: welcome.token }
+    } catch { _ => fail Unopened {} }
+}

@@ -1,0 +1,96 @@
+/// Who can open what. Every key here comes from one derivation, and every key that seals is used for one message.
+namespace asks
+
+/// The bytes were not sealed for this reader, or someone changed them.
+@derive(Copy, Eq, Show)
+pub struct Unopened {}
+
+/// Not a value of the kind its place asks for.
+@derive(Copy, Eq, Show)
+pub struct Malformed {}
+
+priv const KEY_BYTES: u64 = 32
+priv const TAG_BYTES: u64 = 16
+/// Messages are padded to a multiple of this, so that their length doesn't tell a refusal from a password.
+priv const PADDED_TO: u64 = 1024
+
+/// HKDF-SHA-256 for one block of output.
+fn derive(secret: [u8], label: str, parts: [Vec<u8>]) -> [u8; 32] {
+    let info = std.bytes.Bytes.new()
+    info.push_str("warden/1 $label")
+    for part in parts {
+        info.push_u32_be(part.len().to_u32())
+        info.push_bytes(part)
+    }
+    let extracted = std.crypto.hkdf_sha256_extract("", secret)
+    defer std.mem.volatile_zero_slice(mut extracted)
+    info.push_byte(1)
+    std.crypto.hmac_sha256(extracted, info)
+}
+
+fn encoded(bytes: [u8]) -> str { std.enc.base64_str(bytes, .UrlNoPad) }
+
+fn decoded(text: str) -> Vec<u8> fails { Malformed } {
+    try { std.enc.base64_decode_vec(text, .UrlNoPad)? } catch { std.Malformed { .. } => fail Malformed {} }
+}
+
+fn exactly_32(bytes: [u8]) -> [u8; 32] fails { Malformed } {
+    if bytes.len != KEY_BYTES { fail Malformed {} }
+    let fixed: [u8; 32] = [0; 32]
+    for i in 0..KEY_BYTES { fixed[i] = bytes[i] }
+    fixed
+}
+
+/// A key pair for one message. Its public half also names what it was made for.
+pub struct OneUseKey {
+    priv secret: [u8; 32]
+    pub public: PublicKey
+}
+
+@derive(Copy, Eq, Show)
+pub struct PublicKey {
+    priv bytes: [u8; 32]
+}
+
+pub fn OneUseKey.generate() -> OneUseKey needs { std.sys.Random } fails { std.os.Errno } {
+    let secret = exactly_32(std.sys.Random.bytes(KEY_BYTES)?) ?? [0; 32]
+    OneUseKey { secret, public: PublicKey { bytes: std.crypto.x25519_public(secret) } }
+}
+
+pub fn OneUseKey.wipe(mut key: OneUseKey) { std.mem.volatile_zero_slice(mut key.secret) }
+
+pub fn OneUseKey.to_text(key: OneUseKey) -> str { encoded(key.secret) }
+
+pub fn OneUseKey.parse(text: str) -> OneUseKey fails { Malformed } {
+    let secret = exactly_32(decoded(text)?)?
+    OneUseKey { secret, public: PublicKey { bytes: std.crypto.x25519_public(secret) } }
+}
+
+pub fn PublicKey.parse(text: str) -> PublicKey fails { Malformed } { PublicKey { bytes: exactly_32(decoded(text)?)? } }
+
+pub fn PublicKey.to_text(key: PublicKey) -> str { encoded(key.bytes) }
+
+fn PublicKey.to_bytes(key: PublicKey) -> Vec<u8> { key.bytes.to_vec() }
+
+/// What both ends compute, after `shared_with`, when each has the other's public half.
+fn OneUseKey.shared_with(key: OneUseKey, peer: PublicKey) -> Vec<u8> fails { Unopened } {
+    try { std.crypto.x25519_shared(key.secret, peer.bytes)?.to_vec() } catch { _ => fail Unopened {} }
+}
+
+/// `text` is JSON, which ignores the spaces that pad it.
+fn seal(key: [u8; 32], text: str) -> str {
+    let padded = std.bytes.of_str(text)
+    while padded.len() % PADDED_TO != 0 { padded.push(' ') }
+    defer std.mem.volatile_zero_slice(mut padded)
+    let sealed = std.bytes.Bytes.new()
+    std.crypto.chacha20_poly1305_seal(key, [0; 12], "", padded, mut sealed) catch { _ => assert false }
+    encoded(sealed)
+}
+
+fn open(key: [u8; 32], sealed: str) -> str fails { Unopened } {
+    try {
+        let opened = std.bytes.Bytes.new()
+        std.crypto.chacha20_poly1305_open(key, [0; 12], "", decoded(sealed)?, mut opened)?
+        opened.to_str()?
+    } catch { _ => fail Unopened {} }
+}
