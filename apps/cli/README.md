@@ -95,9 +95,10 @@ warden run -- npm start     # reads .env and asks for the master password
 - The requester's name on an approval comes from the operating system and shows who asks. It proves nothing.
 - After an update of the app, unlocking it replaces the running agent, but not while a lease waits or is active. Without the app, the old agent stays until `warden stop`.
 - Wrong passwords and wrong keys share one limit, so another process that guesses can delay your approval by up to 5 minutes.
-- `warden ask` keeps secrets out of a transcript by accident. It doesn't stop an agent that sets out to get them: it can read a filled field in the page, or use `--print`.
+- `warden ask` prevents accidents, where a secret ends up in a transcript without anyone meaning it to. It doesn't stop an agent that sets out to get them: it can read a filled field in the page, or use `--print`.
 - Every agent machine reads everything in the Agents folder, and so does whoever can read `agents-account.json`. Put nothing there that no agent should have.
 - One tap allows a request, without Touch ID, also for an item that asks for the master password.
+- Warden finds the folder by its name. If you rename the "Agents" organization, agents stop working until you name it that again.
 - If you answer on two devices within about a second, both answers may count.
 - A secret that was given out stays known to whoever got it, also after **Take back**. Change it if you no longer trust the machine.
 - Other Bitwarden apps show the copies in the Agents folder as second items.

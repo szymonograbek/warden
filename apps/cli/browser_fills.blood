@@ -89,23 +89,26 @@ priv fn pass_on_fills(home: leases.Home, socket: str) needs { std.sys.Fs, std.sy
     while is_open {
         let _ = std.sys.Poll.wait(mut poller, mut events, .None)?
         for event in events {
+            // Between fills the browser says nothing, so any news from it means that it closed.
             if event.token.raw == FROM_BROWSER { is_open = false } else if (try std.sys.Unix.accept(askers)) is .Ok(asker) {
                 defer std.sys.Net.close_quiet(move asker)
-                if is_open { is_open = pass_on_one(asker)? }
+                if is_open { is_open = pass_on_one(asker)? is .BrowserOpen }
             }
         }
     }
 }
 
-/// Whether the browser is still there. Nothing comes from it between fills, so then any news means it closed.
-priv fn pass_on_one(asker: std.os.Fd) -> bool needs { std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, leases.FrameTooLong, std.Malformed } {
+@derive(Copy, Eq)
+priv enum AfterFill { BrowserOpen, BrowserClosed }
+
+priv fn pass_on_one(asker: std.os.Fd) -> AfterFill needs { std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, leases.FrameTooLong, std.Malformed } {
     std.sys.Net.set_nonblocking(asker, false)?
-    let .Some(job) = received_frame(asker)? else { return true }
+    let .Some(job) = received_frame(asker)? else { return .BrowserOpen }
     defer std.mem.volatile_zero_slice(mut job)
     write_browser_message(std.text.from_utf8_slice(job)?)?
-    let .Some(report) = browser_message() else { return false }
+    let .Some(report) = browser_message() else { return .BrowserClosed }
     let _: Option<()> = try std.sys.Net.send(asker, leases.frame(report))
-    true
+    .BrowserOpen
 }
 
 priv fn received_frame(socket: std.os.Fd) -> Option<Vec<u8>> needs { std.sys.Net } fails { std.sys.IoError, leases.FrameTooLong } {
@@ -153,7 +156,8 @@ fn fill_in_browser(home: leases.Home, job: FillJob) -> FillResult needs { std.sy
     let outcome: FillOutcome = match report.outcome {
         "filled" => .Filled
         "no_tab" => .NoTab
-        _ => .NoForm
+        "no_form" => .NoForm
+        _ => fail leases.trouble(.Other, "Warden's extension gave an answer this program does not know. Ask the person to update both.")
     }
     FillResult { outcome, address: leases.on_one_line(report.address, 500), filled: report.filled }
 }

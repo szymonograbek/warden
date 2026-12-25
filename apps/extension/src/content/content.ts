@@ -69,9 +69,9 @@ function offerSave(ticket: string): void {
   saveOverlay = overlay;
 }
 
-function groupInUse(): Group | undefined {
+function groupInUse(among = groups): Group | undefined {
   const focused = focusedField();
-  const usable = groups.filter((group) => group.fields.some((field) => field.role !== 'new_password'));
+  const usable = among.filter((group) => group.fields.some((field) => field.role !== 'new_password'));
   return usable.find((group) => group.fields.some((field) => field.input === focused)) ?? usable.find((group) => group.fields.some((field) => field.role === 'password')) ?? usable[0];
 }
 
@@ -86,7 +86,7 @@ async function fillFromPopup(): Promise<void> {
 
 function fillLogin(values: FillValues): Role[] {
   scan();
-  const group = groupInUse();
+  const group = groupInUse(groups.filter((candidate) => candidate.fields.every((field) => field.role !== 'new_password')));
   const roles = (['username', 'password', 'code'] as const).filter((role) => values[role] !== undefined && group?.fields.some((field) => field.role === role));
   if (group && roles.length > 0) menu.fillInto(group, values);
   return roles;

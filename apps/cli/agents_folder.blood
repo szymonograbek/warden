@@ -8,18 +8,39 @@ priv struct StoredAccount {
 }
 
 pub struct AgentsFolder {
-    live: session.Session
-    open: session.OpenVault
-    transcripts_checked_at: u64
+    priv live: session.Session
+    priv open: session.OpenVault
+    priv transcripts_checked_at: u64
 }
+
+fn AgentsFolder.signed_in(move live: session.Session, now: u64) -> AgentsFolder fails { leases.Trouble } {
+    let open = live.open_vault() catch { refusal => fail server_trouble(refusal) }
+    AgentsFolder { live, open, transcripts_checked_at: now }
+}
+
+fn AgentsFolder.server(folder: AgentsFolder) -> str { folder.live.account.server.clone() }
+
+fn AgentsFolder.last_transcript_check(folder: AgentsFolder) -> u64 { folder.transcripts_checked_at }
+
+fn AgentsFolder.transcripts_were_checked(mut folder: AgentsFolder, at: u64) { folder.transcripts_checked_at = at }
+
+fn AgentsFolder.requests(folder: AgentsFolder) -> Vec<asks.StoredRequest> { asks.requests_in(folder.open.internal) }
+
+fn AgentsFolder.copy_with(folder: AgentsFolder, id: str) -> Option<asks.Allowed> {
+    for copy in asks.copies_in(folder.open.internal) { if copy.item.id == id { return .Some(copy.clone()) } }
+    .None
+}
+
+fn AgentsFolder.is_marked(folder: AgentsFolder, allowed: asks.Allowed, field: str) -> bool { asks.is_marked(asks.marks_in(folder.open.internal), allowed, field) }
+
+fn AgentsFolder.values_to_search(folder: AgentsFolder) -> Vec<asks.Searched> fails { leases.Trouble } { asks.searched_values(folder.allowed()?, folder.open.internal) }
 
 fn server_trouble(refusal: session.Refusal) -> leases.Trouble {
     match refusal {
         .SignedOut => leases.trouble(.Other, "The server ended this machine's sign-in. A person has to run `warden login --agents` again.")
         .OutOfDate => leases.trouble(.Other, "The request changed on the server meanwhile. Run the command again.")
         .Refused { message } => leases.trouble(.Other, "The server refused: ${leases.on_one_line(message, 300)}")
-        // A web server in front of Vaultwarden answers with a page of its own while Vaultwarden restarts.
-        .Unreadable => leases.trouble(.Offline, "The vault's server is not working right now. Try again in a moment.")
+        .Unreadable => leases.trouble(.Other, "The server sent a reply Warden cannot read.")
     }
 }
 

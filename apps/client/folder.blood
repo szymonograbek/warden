@@ -161,14 +161,25 @@ fn Open.settle_folder(mut open: Open, now: i64) needs { session.Server, std.sys.
     let .Some(folder) = open.agents_folder() else { return }
     let changes = asks.settle(open.vault.items, open.vault.internal, now.to_u64())
     if changes.is_empty() { return }
+    let refused: Option<Trouble> = .None
     for change in changes {
         let request = match change {
             .Update(item) => open.vault.update_item(item) catch { _ => fail .Said(NO_KEY) }
             .Delete { id } => session.delete_forever(id)
         }
-        let _ = open.ask(request)?
+        if open.ask_unless_refused(request)? is .Some(trouble) { refused = .Some(trouble) }
     }
     open.read_again()?
+    let is_settled = asks.settle(open.vault.items, open.vault.internal, now.to_u64()).is_empty()
+    if !is_settled && refused is .Some(trouble) { fail trouble }
+}
+
+/// Another device may have made the same change first, and then the server refuses it here.
+priv fn Open.ask_unless_refused(mut open: Open, request: session.Request) -> Option<Trouble> needs { session.Server, std.sys.Random } fails { Trouble } {
+    match (try open.ask(request)) {
+        .Ok(_) => .None
+        .Err(trouble) => if trouble is .Said(_) | .OutOfDate { .Some(trouble.clone()) } else { fail trouble }
+    }
 }
 
 priv fn Open.put_in_folder(mut open: Open, item: vault.Item) -> str needs { session.Server, std.sys.Random } fails { Trouble } {
@@ -198,7 +209,7 @@ priv fn Open.allow(mut open: Open, request_id: str, item_id: str, always: bool, 
 }
 
 priv fn Open.copy_for_agents(mut open: Open, item_id: str, term: asks.Term) -> str needs { session.Server, std.sys.Random } fails { Trouble } {
-    for copy in asks.copies_in(open.vault.internal) { if copy.source == item_id && copy.term is .Always { return copy.item.id.clone() } }
+    for copy in open.lasting_copies(item_id) { return copy.item.id.clone() }
     for item in open.vault.items { if item.id == item_id && item.deleted_at.is_none() { return open.put_in_folder(asks.copy_of(item, term))? } }
     fail .Said("This item isn't in your vault any more.")
 }
@@ -218,9 +229,13 @@ fn Client.deny_item(mut client: Client, request_id: str, now: i64) -> Answer nee
 }
 
 priv fn Open.take_back(mut open: Open, source: str) needs { session.Server, std.sys.Random } fails { Trouble } {
-    for copy in asks.copies_in(open.vault.internal) { if copy.source == source && copy.term is .Always { let _ = open.ask(session.delete_forever(copy.item.id))? } }
+    let refused: Option<Trouble> = .None
+    for copy in open.lasting_copies(source) { if open.ask_unless_refused(session.delete_forever(copy.item.id))? is .Some(trouble) { refused = .Some(trouble) } }
     open.read_again()?
+    if !open.lasting_copies(source).is_empty() && refused is .Some(trouble) { fail trouble }
 }
+
+priv fn Open.lasting_copies(open: Open, source: str) -> Vec<asks.Allowed> { [copy.clone() for copy in asks.copies_in(open.vault.internal) if copy.source == source && copy.term is .Always] }
 
 fn Client.take_back(mut client: Client, source: str, now: i64) -> Answer needs { session.Server, std.sys.Fs, std.sys.Random } {
     client.folder_done(try client.with_open({ mut open => try open.take_back(source) }), now)

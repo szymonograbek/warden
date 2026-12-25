@@ -22,29 +22,25 @@ pub fn ask_for_secret(home: leases.Home, options: AskOptions) -> u8 needs { std.
     if wish is .Fill { .. } { require_browser(home)? }
     let folder = AgentsFolder.stored(home)?
     let machine = std.sys.Env.hostname() ?? "a computer"
-    let granted = provide { AccountRoots(agents_certificate(home)), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(folder.live.account.server) } {
+    let outcome = provide { AccountRoots(agents_certificate(home)), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(folder.server()) } {
         folder.read()?
         mark_transcripts(mut folder, machine)?
         folder.save(home)?
         let grants = granted_by_person(mut folder, asks_for(wish, options.reason, machine))?
-        let granted = take(mut folder, wish, grants, machine)?
-        if !(wish is .Fill { .. }) { drop_used(mut folder, grants) }
+        let outcome = use_grants(mut folder, home, wish, grants, machine)?
+        if outcome.is_used() { drop_used(mut folder, grants) }
         folder.save(home)?
-        (granted, grants)
+        outcome
     }
-    match granted.0 {
-        .Text(text) => {
+    match outcome {
+        .Printed(text) => {
             print(text)?
             0
         }
-        .Launch(launch) => start(launch)?
-        .Login(job) => {
-            let filled = fill_in_browser(home, job)?
-            if filled.outcome == .Filled {
-                provide { AccountRoots(agents_certificate(home)), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(folder.live.account.server) } { drop_used(mut folder, granted.1) }
-            }
-            print(filled.advice(job))?
-            if filled.outcome == .Filled { 0 } else { 1 }
+        .Ready(launch) => start(launch)?
+        .Handled { advice, filled } => {
+            print(advice)?
+            if filled { 0 } else { 1 }
         }
     }
 }
@@ -118,7 +114,7 @@ fn granted_already(allowed: [asks.Allowed], request: asks.Request) -> Option<ask
 }
 
 priv fn ask_once(mut folder: AgentsFolder, request: asks.Request) -> str needs { session.Server, std.sys.Random, std.sys.Clock } fails { leases.Trouble } {
-    for stored in asks.requests_in(folder.open.internal) { if stored.request.is_same_wish(request) && !stored.request.is_over(unix_now()) { return stored.id() } }
+    for stored in folder.requests() { if stored.request.is_same_wish(request) && !stored.request.is_over(unix_now()) { return stored.id() } }
     folder.add(request.to_item())?
 }
 
@@ -129,22 +125,10 @@ priv const WAIT_SECONDS: i64 = 1
 priv const FAILURES_IN_A_ROW: u64 = 60
 
 priv fn await_answer(mut folder: AgentsFolder, pending: Pending, all: [Pending]) -> Grant needs { session.Server, std.sys.Random, std.sys.Clock } fails { leases.Trouble } {
+    let question = open_question(folder, pending)?
     let seen = ""
     let failures: u64 = 0
-    loop {
-        let .Some(stored) = stored_request(folder, pending.id) else { fail leases.trouble(.Other, "The question for \"${pending.wanted.query}\" was taken away. Run the command again if you still need it.") }
-        match stored.request.state {
-            .Allowed { copy } => if allowed_copy(folder, copy) is .Some(allowed) { return Grant { query: pending.wanted.query.clone(), allowed, request: .Some(pending.id.clone()) } }
-            .Denied => {
-                for one in all { folder.remove(one.id) }
-                fail leases.trouble(.LeaseRefused, SAID_NO)
-            }
-            .Waiting => {}
-        }
-        if unix_now() > stored.request.asked_at + asks.ANSWER_SECONDS {
-            for one in all { folder.remove(one.id) }
-            fail leases.trouble(.Other, NOBODY_ANSWERED)
-        }
+    while question.state is .Waiting && unix_now() <= question.asked_at + asks.ANSWER_SECONDS {
         std.sys.Clock.sleep(std.time.seconds(WAIT_SECONDS))
         match (try read_when_changed(mut folder, seen)) {
             .Ok(revision) => {
@@ -156,8 +140,23 @@ priv fn await_answer(mut folder: AgentsFolder, pending: Pending, all: [Pending])
                 if trouble.problem != .Offline || failures >= FAILURES_IN_A_ROW { fail trouble }
             }
         }
+        question = open_question(folder, pending)?
     }
+    if question.state is .Allowed { copy } {
+        let .Some(allowed) = folder.copy_with(copy) else { fail taken_away(pending) }
+        return Grant { query: pending.wanted.query.clone(), allowed, request: .Some(pending.id.clone()) }
+    }
+    for one in all { folder.remove(one.id) }
+    if question.state is .Denied { fail leases.trouble(.LeaseRefused, SAID_NO) }
+    fail leases.trouble(.Other, NOBODY_ANSWERED)
 }
+
+priv fn open_question(folder: AgentsFolder, pending: Pending) -> asks.Request fails { leases.Trouble } {
+    for stored in folder.requests() { if stored.id() == pending.id { return stored.request.clone() } }
+    fail taken_away(pending)
+}
+
+priv fn taken_away(pending: Pending) -> leases.Trouble { leases.trouble(.Other, "The question for \"${pending.wanted.query}\" was taken away. Run the command again if you still need it.") }
 
 priv fn read_when_changed(mut folder: AgentsFolder, seen: str) -> str needs { session.Server, std.sys.Random } fails { leases.Trouble } {
     let revision = folder.revision()?
@@ -165,31 +164,26 @@ priv fn read_when_changed(mut folder: AgentsFolder, seen: str) -> str needs { se
     revision
 }
 
-priv fn stored_request(folder: AgentsFolder, id: str) -> Option<asks.StoredRequest> {
-    for stored in asks.requests_in(folder.open.internal) { if stored.id() == id { return .Some(stored.clone()) } }
-    .None
+enum Outcome {
+    Printed(str)
+    Ready(Launch)
+    Handled { advice: str, filled: bool }
 }
 
-priv fn allowed_copy(folder: AgentsFolder, id: str) -> Option<asks.Allowed> {
-    for copy in asks.copies_in(folder.open.internal) { if copy.item.id == id { return .Some(copy.clone()) } }
-    .None
-}
+priv fn Outcome.is_used(outcome: Outcome) -> bool { !(outcome is .Handled { filled: false, .. }) }
 
-enum Granted {
-    Text(str)
-    Launch(Launch)
-    Login(FillJob)
-}
-
-/// Fails before anything is used up, so that the agent can correct a field name and run the command again without a new question.
-priv fn take(mut folder: AgentsFolder, wish: Wish, grants: [Grant], machine: str) -> Granted needs { session.Server, std.sys.Random, std.sys.Clock } fails { leases.Trouble } {
+priv fn use_grants(mut folder: AgentsFolder, home: leases.Home, wish: Wish, grants: [Grant], machine: str) -> Outcome needs { session.Server, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Random, std.sys.Clock } fails { leases.Trouble } {
     match wish {
-        .Fill { query } => .Login(fill_job(grants[0].allowed.item, query, unix_now(), new_lease_id() catch { _ => fail no_random() })?)
-        .Run { variables, command } => .Launch(launch_with_grants(variables, command, grants, unix_now())?)
+        .Fill { query } => {
+            let job = fill_job(grants[0].allowed.item, query, unix_now(), new_lease_id() catch { _ => fail no_random() })?
+            let result = fill_in_browser(home, job)?
+            .Handled { advice: result.advice(job), filled: result.outcome == .Filled }
+        }
+        .Run { variables, command } => .Ready(launch_with_grants(variables, command, grants, unix_now())?)
         .Print { field } => {
             let found = granted_field(grants, field, unix_now())?
             mark_exposed(mut folder, grants[0].allowed, field.field, .Read, machine)?
-            .Text(found.value)
+            .Printed(found.value)
         }
     }
 }
@@ -220,14 +214,13 @@ priv fn drop_used(mut folder: AgentsFolder, grants: [Grant]) needs { session.Ser
     }
 }
 
-/// Marks first and shows afterwards, so a value that was read is never without its mark.
 priv fn mark_exposed(mut folder: AgentsFolder, allowed: asks.Allowed, field: str, way: asks.Way, machine: str) needs { session.Server, std.sys.Random, std.sys.Clock } fails { leases.Trouble } {
-    if asks.is_marked(asks.marks_in(folder.open.internal), allowed, field) { return }
+    if folder.is_marked(allowed, field) { return }
     for secret in asks.secrets_of(allowed.item) {
         if secret.name != field { continue }
         let salt = std.enc.hex_str(std.sys.Random.bytes(16) catch { std.os.Errno { .. } => fail no_random() })
         let sighting = asks.Sighting { source: allowed.source.clone(), field: field.clone(), machine: machine.clone(), way, seen_at: unix_now() }
-        let _ = folder.add(sighting.mark(secret.value, salt).to_item())?
+        let _ = folder.add(sighting.mark(secret, salt).to_item())?
         return
     }
 }
@@ -235,7 +228,7 @@ priv fn mark_exposed(mut folder: AgentsFolder, allowed: asks.Allowed, field: str
 priv fn mark_transcripts(mut folder: AgentsFolder, machine: str) needs { session.Server, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { leases.Trouble } {
     let started_at = unix_now()
     let allowed = folder.allowed()?
-    for value in found_in_transcripts(transcript_folders(), asks.searched_values(allowed, folder.open.internal), folder.transcripts_checked_at) {
+    for value in found_in_transcripts(transcript_folders(), folder.values_to_search()?, folder.last_transcript_check()) {
         for one in allowed {
             if one.source == value.source {
                 mark_exposed(mut folder, one, value.field, .Transcript, machine)?
@@ -243,5 +236,5 @@ priv fn mark_transcripts(mut folder: AgentsFolder, machine: str) needs { session
             }
         }
     }
-    folder.transcripts_checked_at = started_at
+    folder.transcripts_were_checked(started_at)
 }

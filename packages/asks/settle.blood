@@ -6,7 +6,6 @@ pub enum Change {
     Delete { id: str }
 }
 
-/// What to change in the folder so that it follows the person's vault. Once that is done, there is nothing left to change.
 pub fn settle(items: [vault.Item], internal: [vault.Item], now: u64) -> Vec<Change> {
     let changes: Vec<Change> = []
     for copy in copies_in(internal) {

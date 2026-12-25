@@ -1,6 +1,5 @@
 namespace asks
 
-/// Items that an agent may mean by a name, a part of one or a website. An exact name leaves out the others.
 pub fn matching(items: [vault.Item], query: str, purpose: Purpose) -> Vec<vault.Item> {
     let wanted = query.trim()
     if wanted.is_empty() { return [] }

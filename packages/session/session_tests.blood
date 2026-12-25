@@ -32,6 +32,18 @@ test "an expired sign-in is renewed and the change is sent again" {
     }
 }
 
+priv layer RestartingServer: Server {
+    fn send(request: Request, platform: Platform, access_token: Option<str>) -> Response { Response { status: 502, body: "<h1>Bad Gateway</h1>" } }
+}
+
+test "a server that is restarting counts as out of reach" {
+    provide { std.sys.Random.Live, RestartingServer } {
+        let live = signed_in_session()?
+        let is_offline = try { live.perform(move_to_trash("1"))?; false } catch { Offline { .. } => true, _ => false }
+        assert is_offline
+    }
+}
+
 test "a revoked device has to sign in again" {
     provide { std.sys.Random.Live, RevokedDevice } {
         let live = signed_in_session()?

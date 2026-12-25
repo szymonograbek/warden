@@ -61,7 +61,6 @@ async function fill(job: FillJob, report: (report: FillReport) => void): Promise
   if (filled.size === 0) report({ id: job.id, outcome: address ? 'no_form' : 'no_tab', address, filled: [] });
 }
 
-/** Fills logins that the `warden` program on this computer got for an agent. */
 export class AgentFills {
   #port: chrome.runtime.Port | null = null;
 

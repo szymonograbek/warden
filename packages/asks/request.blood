@@ -50,7 +50,8 @@ pub fn StoredRequest.with_state(stored: StoredRequest, state: State) -> vault.It
 }
 
 pub fn Request.is_same_wish(request: Request, other: Request) -> bool {
-    request.query == other.query && request.purpose == other.purpose && request.machine == other.machine
+    let both_print = request.purpose is .Print { .. } && other.purpose is .Print { .. }
+    request.query == other.query && request.machine == other.machine && (both_print || request.purpose == other.purpose)
 }
 
 pub fn Request.is_waiting(request: Request, now: u64) -> bool { request.state is .Waiting && now <= request.asked_at + ANSWER_SECONDS }

@@ -10,7 +10,6 @@ fn transcript_folders() -> Vec<str> needs { std.sys.Env } {
     ]
 }
 
-/// The values that are in a transcript written to since then. A folder or file that can't be read is left out.
 fn found_in_transcripts(folders: [str], values: [asks.Searched], since: u64) -> Vec<asks.Searched> needs { std.sys.Fs } {
     let missing = values.to_vec()
     let found: Vec<asks.Searched> = []

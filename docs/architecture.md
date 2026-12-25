@@ -106,7 +106,7 @@ A lease works where the vault is open. On any machine, `warden ask` goes through
 
 For a website, `warden ask` hands the login to the extension in Chrome on the same machine, through the socket of the native messaging program that Chrome started. [How it fills](../apps/extension/README.md#filling-for-an-agent).
 
-This keeps secrets out of transcripts by accident. It is no protection from an agent that sets out to read what is in the folder.
+This prevents accidents, where a secret ends up in a transcript without anyone meaning it to. It is no protection from an agent that sets out to read what is in the folder.
 
 ## Cryptography risk
 

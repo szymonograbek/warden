@@ -104,7 +104,7 @@ fn draw_allowed(mut v: ui.View<Msg>, folder: AgentsFolder, form: Option<SetupFor
     titled_group(mut v, "allowed", "Always allowed", s) { mut v =>
         for i in 0..folder.allowed.len() {
             draw_allowed_item(mut v, folder.allowed[i], p)
-            if folder.setup != .Unknown { divider(mut v, "rule $i", s, 14.0) }
+            divider(mut v, "rule $i", s, 14.0)
         }
         draw_setup(mut v, folder, p)
     }
@@ -127,22 +127,25 @@ priv fn draw_allowed_item(mut v: ui.View<Msg>, item: AllowedItem, p: Page) {
 priv fn draw_setup(mut v: ui.View<Msg>, folder: AgentsFolder, p: Page) {
     let s = p.s
     match folder.setup {
-        .Unknown => draw_row_text(mut v, "unknown", "Asking your server…", s)
+        .Unknown => draw_command(mut v, READY, .None, p)
         .NotSetUp => v.col("step", ui.Box { gap: 10.0, pad: pad(14.0, 12.0) }) { mut v =>
             words(mut v, "text", "Agents on any machine can ask here for a login or a key. They get their own account on your server, and it sees only the Agents folder.", s.words(13.0, s.muted))
             v.row("go", ui.Box { justify: .End }) { mut v => button(mut v, "button", "Set up", .Plain, s, .Agents(.OpenSetup)) }
         }
-        .WaitingForMachine { command } => draw_command(mut v, "Run this once on the machine where the agents are. It waits for this app to let it in.", command, p)
-        .Ready { command } => draw_command(mut v, "Every agent on a signed-in machine can use what is listed here. To add a machine, run this there.", command, p)
+        .WaitingForMachine { command } => draw_command(mut v, "Run this once on the machine where the agents are. It waits for this app to let it in.", .Some(command.clone()), p)
+        .Ready { command } => draw_command(mut v, READY, .Some(command.clone()), p)
     }
 }
 
-priv fn draw_command(mut v: ui.View<Msg>, text: str, command: str, p: Page) {
+priv const READY: str = "Every agent on a signed-in machine can use what is listed here. To add a machine, run this there."
+
+/// Keeps its height while the command is not known yet.
+priv fn draw_command(mut v: ui.View<Msg>, text: str, command: Option<str>, p: Page) {
     let s = p.s
     v.col("machine", ui.Box { gap: 10.0, pad: pad(14.0, 12.0) }) { mut v =>
         words(mut v, "text", text, s.words(13.0, s.muted))
-        exact_text(mut v, "command", command, p.text_width - 30.0, 12.0, s.text, s)
-        v.row("copy", ui.Box { justify: .End }) { mut v => button(mut v, "button", "Copy command", .Plain, s, .Agents(.CopyCommand(command.clone()))) }
+        exact_text(mut v, "command", command.clone() ?? "Asking your server…", p.text_width - 30.0, 12.0, s.text, s)
+        v.row("copy", ui.Box { h: px(s.control_height()), justify: .End }) { mut v => if command is .Some(known) { button(mut v, "button", "Copy command", .Plain, s, .Agents(.CopyCommand(known.clone()))) } }
     }
 }
 

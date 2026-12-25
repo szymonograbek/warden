@@ -17,6 +17,8 @@ priv fn stored_as(move item: vault.Item, id: str) -> vault.Item {
     item
 }
 
+priv fn seen(field: str, value: str) -> lookup.ItemField { lookup.custom_field(vault.Field { name: field.clone(), value: .Hidden(value.clone()) }) }
+
 priv fn trashed(item: vault.Item) -> vault.Item { vault.Item { deleted_at: .Some("2026-03-03T00:00:00Z"), ..item.clone() } }
 
 priv fn request(query: str, asked_at: u64, state: State) -> Request { Request { query: query.clone(), purpose: .Fill, reason: "", machine: "lab", asked_at, state: state.clone() } }
@@ -98,9 +100,39 @@ test "the folder follows the vault, and once it does there is nothing left to ch
     assert settle(items, settled, NOW).is_empty()
 }
 
+test "whatever is in the folder and the vault, settling once leaves nothing to settle" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let ids: [str; 4] = ["1", "2", "3", "gone"]
+    let passwords: [str; 4] = ["", "old password", "new password", "zażółć \"🌿\""]
+    for _ in 0..50 {
+        let items: Vec<vault.Item> = []
+        for i in 0..3 {
+            let item = login(ids[i], "Item", "https://a.example", passwords[random.below(4)])
+            if random.below(4) != 0 { items.push(if random.below(4) == 0 { trashed(item) } else { item }) }
+        }
+        let internal: Vec<vault.Item> = []
+        for i in 0..random.below(10) {
+            let at = NOW - 2 * ANSWER_SECONDS - 2 + random.below(3 * ANSWER_SECONDS)
+            let source = login(ids[random.below(4)], "Item", "https://a.example", passwords[random.below(4)])
+            let kept = match random.below(6) {
+                0 => copy_of(source, .Always)
+                1 => copy_of(source, .Once { until: at })
+                2 => request("a", at, .Waiting).to_item()
+                3 => request("a", at, .Denied).to_item()
+                4 => request("a", at, .Allowed { copy: "c" }).to_item()
+                _ => Sighting { source: source.id.clone(), field: "password", machine: "lab", way: .Read, seen_at: at }.mark(seen("password", passwords[random.below(4)]), "salt").to_item()
+            }
+            internal.push(stored_as(kept, "i$i"))
+        }
+        let settled = applied(internal, settle(items, internal, NOW))
+        assert settle(items, settled, NOW).is_empty()
+        for copy in copies_in(settled) { assert copy.term != .Always || matching(items, copy.source, .Fill).len() == 1 }
+    }
+}
+
 test "a mark holds no value and goes away once the value changes or the item is gone" {
     let source = login("1", "GitHub", "https://github.com", "hunter2-hunter2")
-    let mark = Sighting { source: "1", field: "password", machine: "lab", way: .Read, seen_at: NOW }.mark("hunter2-hunter2", "salt")
+    let mark = Sighting { source: "1", field: "password", machine: "lab", way: .Read, seen_at: NOW }.mark(seen("password", "hunter2-hunter2"), "salt")
     let internal = [stored_as(mark.to_item(), "m")]
     for field in internal[0].fields { assert !(field.value is .Hidden(text) && text.contains("hunter2")) }
     assert exposed([source.clone()], internal) == [mark.sighting.clone()] && settle([source.clone()], internal, NOW).is_empty()
@@ -118,7 +150,7 @@ test "transcripts are searched for long secrets that have no mark yet, also as J
     let searched = searched_values([allowed.clone()], [])
     assert [value.field.clone() for value in searched] == ["token"]
     assert searched[0].spellings() == [std.bytes.of_str("line \"one\"\nline two"), std.bytes.of_str("line \\\"one\\\"\\nline two")]
-    let mark = Sighting { source: "1", field: "token", machine: "lab", way: .Transcript, seen_at: NOW }.mark("line \"one\"\nline two", "salt")
+    let mark = Sighting { source: "1", field: "token", machine: "lab", way: .Transcript, seen_at: NOW }.mark(seen("token", "line \"one\"\nline two"), "salt")
     assert searched_values([allowed], [stored_as(mark.to_item(), "m")]).is_empty()
 }
 
@@ -126,6 +158,8 @@ test "a question is the same however it is explained, and waits only for a while
     let first = request("github.com", NOW, .Waiting)
     assert first.is_same_wish(Request { reason: "another", asked_at: NOW + 9, ..first.clone() })
     assert !first.is_same_wish(Request { machine: "other", ..first.clone() }) && !first.is_same_wish(Request { purpose: .Print { field: "password" }, ..first.clone() })
+    let printed = Request { purpose: .Print { field: "tokn" }, ..first.clone() }
+    assert printed.is_same_wish(Request { purpose: .Print { field: "token" }, ..first.clone() })
     assert first.is_waiting(NOW + ANSWER_SECONDS) && !first.is_waiting(NOW + ANSWER_SECONDS + 1)
     let stored = requests_in([stored_as(first.to_item(), "r")])
     assert requests_in([stored[0].with_state(.Denied)])[0].request.state is .Denied && stored[0].id() == "r"

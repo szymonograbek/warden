@@ -119,6 +119,8 @@ priv fn agent_shots() -> Vec<Shot> {
         Shot { name: "62-connect-browser", msgs: [.Browse(.Show(.Agents)), .Host(.AgentsChanged(screens.AgentAccess { requests: [browser_request()] }))] }
         Shot { name: "63-folder-hard", h: 2700.0, msgs: folder_msgs(hard_folder(SAMPLE_NOW)) }
         Shot { name: "64-folder-not-set-up", msgs: folder_msgs(screens.AgentsFolder { setup: .NotSetUp }) }
+        Shot { name: "67-folder-asking", h: 1900.0, msgs: folder_msgs(screens.AgentsFolder { setup: .Unknown, ..agents_folder(SAMPLE_NOW) }) }
+        Shot { name: "68-folder-asked", h: 1900.0, msgs: folder_msgs(agents_folder(SAMPLE_NOW)) }
         Shot { name: "65-folder-email", h: 900.0, unanswered: move refused, msgs: move choosing_email }
         Shot { name: "66-exposed-item", msgs: [.Agents(.ShowItem("larch"))] }
         Shot { name: "61-approve", msgs: [.Browse(.Show(.Agents)), .Agents(.Approve("r1")), .Proof(.Password(typed("wrong"))), .Proof(.Submit)] }

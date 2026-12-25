@@ -19,7 +19,7 @@ pub fn log_agents_in(home: leases.Home, login: AgentsLogin) needs { std.sys.Fs, 
     defer std.text.zeroize(mut password)
     provide { AccountRoots(agents_certificate(home)), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(server) } {
         let live = signed_in_or_registered(server, login.email, password, device)?
-        let folder = AgentsFolder { live, open: live.open_vault() catch { refusal => fail server_trouble(refusal) }, transcripts_checked_at: unix_now() }
+        let folder = AgentsFolder.signed_in(live, unix_now())?
         folder.save(home)?
         connect_browsers(login.browser_folders)
         await_folder(mut folder)?
@@ -67,11 +67,11 @@ priv fn signed_in(server: str, email: str, password: str, device: session.Device
 
 priv fn register(email: str, password: str) needs { session.Server, std.sys.Process, std.sys.Random } fails { leases.Trouble } {
     try {
-        let token = session.read_registration_token(session.Server.send(session.registration_token_request(email), .CommandLine, .None)?)?
+        let token = session.read_registration_token(session.reach_server(session.registration_token_request(email), .CommandLine, .None)?)?
         let .Some(granted) = token else { fail leases.trouble(.Other, "The server sent a mail to $email. Open its link, make the account there, and run this command again with its password.") }
         let private_key = new_rsa_key()?
         defer std.mem.volatile_zero_slice(mut private_key)
-        let answer = session.Server.send(session.register_request(email, password, private_key, granted)?, .CommandLine, .None)?
+        let answer = session.reach_server(session.register_request(email, password, private_key, granted)?, .CommandLine, .None)?
         if answer.refusal() is .Some(refusal) { fail move refusal }
     } catch {
         session.Offline { detail } => fail leases.trouble(.Offline, detail)
