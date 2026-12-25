@@ -74,7 +74,8 @@ fn App.act_for(mut app: App, effect: screens.Effect) -> Act {
             app.ask(.Lock)
         }
         .SignIn { .. } | .Unlock { .. } | .UnlockWithBiometrics | .Sync | .Save(_) | .SetFavorite { .. } | .Archive(_) | .Unarchive(_)
-        | .Trash(_) | .Restore(_) | .DeleteForever(_) | .Generate(_) | .CheckProof(_) | .Approve { .. } | .ConnectBrowser(_) | .Deny(_) | .Revoke(_) => app.ask(effect)
+        | .Trash(_) | .Restore(_) | .DeleteForever(_) | .Generate(_) | .CheckProof(_) | .Approve { .. } | .ConnectBrowser(_) | .Deny(_) | .Revoke(_)
+        | .Allow { .. } | .DenyRemote(_) | .TakeBack(_) | .RemoveMachine(_) | .AddMachine { .. } | .SetUpRemote { .. } => app.ask(effect)
     }
 }
 

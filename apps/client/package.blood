@@ -3,6 +3,9 @@ Package {
     version: "0.1.0"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random]
     deps: [
+        Dep { name: "asks", caps: [.Random] }
+        Dep { name: "autofill", caps: [.Fs] }
+        Dep { name: "lookup" }
         Dep { name: "screens", allow_ffi: true }
         Dep { name: "session", caps: [.Random] }
         Dep { name: "bitwarden", caps: [.Random] }

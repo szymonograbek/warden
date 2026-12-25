@@ -13,6 +13,7 @@ pub struct Client {
     pub used_at: i64
     priv open_until: i64
     priv agent_until: i64
+    priv remote: Remote
 }
 
 @derive(Eq)
@@ -21,7 +22,7 @@ priv struct Edit {
     based_on: str
 }
 
-priv struct Open {
+struct Open {
     live: session.Session
     vault: session.OpenVault
 }
@@ -42,7 +43,7 @@ pub fn Client.start(folder: str, platform: session.Platform, device_name: str) -
     let saved = (try read_account(account_file)).ok()
     let id = if saved is .Some(account) { account.device_id.clone() } else { std.Uuid.v4()?.text() }
     let device = session.Device { platform, name: device_name.clone(), id }
-    Client { device, account_file, saved, open: .None, second_step: .Authenticator, refused_edit: .None, handover: .Settled, shown_overview: .None, used_at: 0, open_until: 0, agent_until: 0 }
+    Client { device, account_file, saved, open: .None, second_step: .Authenticator, refused_edit: .None, handover: .Settled, shown_overview: .None, used_at: 0, open_until: 0, agent_until: 0, remote: Remote.new() }
 }
 
 /// A missing or damaged file means the person signs in again.
@@ -144,6 +145,12 @@ priv fn Client.carry_out(mut client: Client, effect: screens.Effect, now: i64) -
         .ConnectBrowser(id) => client.connect_browser(id, now)
         .Deny(id) => client.tell_agent(.DenyLease { lease: id.clone() }, now)
         .Revoke(id) => client.tell_agent(.RevokeLease { lease: id.clone() }, now)
+        .Allow { request_id, item_id, always, proof } => client.allow(Allowed { request_id: request_id.clone(), item_id: item_id.clone(), always }, proof, now)
+        .DenyRemote(id) => client.deny_remote(id, now)
+        .TakeBack(id) => client.take_back(id, now)
+        .RemoveMachine(id) => client.remove_machine(id, now)
+        .AddMachine { code } => client.add_machine(code, now)
+        .SetUpRemote { email } => client.set_up_remote(email, now)
         .Copy { .. } | .Paste(_) | .OpenSite(_) | .Focus(_) | .ShowApp | .KeepSidebarWidth(_) => nothing()
     }
 }
@@ -154,6 +161,7 @@ pub fn Client.lock(mut client: Client) {
     client.shown_overview = .None
     client.open_until = 0
     client.agent_until = 0
+    client.remote = Remote.new()
     let .Some(open) = std.mem.replace(mut client.open, .None) else { return }
     let Open { live, vault } = move open
     session.OpenVault.lock(move vault)
@@ -250,7 +258,7 @@ priv fn Client.unlock_with_biometrics(mut client: Client) -> Answer needs { KeyS
     client.opened(move live, .None, true)
 }
 
-priv fn Client.with_open<T>(mut client: Client, work: (mut Open) -> Result<T, Trouble>) -> T needs { std.sys.Fs } fails { Trouble } {
+fn Client.with_open<T>(mut client: Client, work: (mut Open) -> Result<T, Trouble>) -> T needs { std.sys.Fs } fails { Trouble } {
     let .Some(open) = std.mem.replace(mut client.open, .None) else { fail .Said("Warden is locked.") }
     let outcome = work(mut open)
     let changed = std.mem.replace(mut open.live.unsaved, false)
@@ -265,7 +273,7 @@ priv fn Client.with_open<T>(mut client: Client, work: (mut Open) -> Result<T, Tr
     }
 }
 
-priv fn Open.ask(mut open: Open, request: session.Request) -> session.Response needs { session.Server, std.sys.Random } fails { Trouble } {
+fn Open.ask(mut open: Open, request: session.Request) -> session.Response needs { session.Server, std.sys.Random } fails { Trouble } {
     try { open.live.perform(request)? } catch {
         session.Offline { .. } => fail .Offline
         session.UnlockError.WrongPassword | session.UnlockError.Unusable => fail .SignedOut
@@ -275,24 +283,31 @@ priv fn Open.ask(mut open: Open, request: session.Request) -> session.Response n
 }
 
 priv fn Open.sync(mut open: Open, now: i64) -> screens.Contents needs { session.Server, std.sys.Random } fails { Trouble } {
+    open.read_again()?
+    contents(open.live.account, open.vault, .Some(now))
+}
+
+fn Open.read_again(mut open: Open) needs { session.Server, std.sys.Random } fails { Trouble } {
     let response = open.ask(session.sync_request())?
     open.live.account.sync = try { session.read_sync(response)? } catch { refusal => fail trouble_from(refusal) }
     open.live.unsaved = true
     let vault = try { open.live.open_vault()? } catch { refusal => fail trouble_from(refusal) }
     session.OpenVault.lock(std.mem.replace(mut open.vault, move vault))
-    contents(open.live.account, open.vault, .Some(now))
 }
 
 priv fn Client.sync(mut client: Client, now: i64) -> Answer needs { session.Server, std.sys.Fs, std.sys.Random } {
     let outcome = try client.with_open({ mut open => try open.sync(now) })
     match move outcome {
-        .Ok(shown) => answer(.Synced(shown.clone()))
+        .Ok(shown) => {
+            client.settle(now)
+            answer(.Synced(shown.clone()))
+        }
         .Err(.Offline) => answer(.SyncFailed(.Offline))
         .Err(trouble) => answer(.SyncFailed(.Failed(explain(trouble))))
     }
 }
 
-priv fn Open.save(mut open: Open, item: vault.Item) -> vault.Item needs { session.Server, std.sys.Random } fails { Trouble } {
+fn Open.save(mut open: Open, item: vault.Item) -> vault.Item needs { session.Server, std.sys.Random } fails { Trouble } {
     let request = try { if item.id.is_empty() { open.vault.create_item(item)? } else { open.vault.update_item(item)? } } catch {
         NotFound {} => fail .OutOfDate
         std.os.Errno { .. } => fail .Said(NO_RANDOM.clone())

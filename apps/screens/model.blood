@@ -82,6 +82,9 @@ pub struct Session {
     pub unreadable: u64 = 0
     pub codes: Vec<OneTimeCode> = []
     pub agents: AgentAccess = AgentAccess {}
+    pub remote: RemoteAccess = RemoteAccess {}
+    pub remote_form: Option<RemoteForm> = .None
+    pub picked_logins: Vec<PickedLogin> = []
     pub place: Place = .All
     pub query: str = ""
     pub selected: Option<str> = .None
@@ -178,6 +181,7 @@ pub struct ProofPrompt {
 pub enum Purpose {
     Reveal { item_id: str, then: Guarded }
     Approve { request_id: str, agent: str }
+    Allow { request_id: str, item_id: str, always: bool, agent: str }
 }
 
 @derive(Copy, Eq)
@@ -226,3 +230,77 @@ pub struct Activity {
 
 @derive(Copy, Eq)
 pub enum AgentEvent { Asked, Approved, Denied, Used, Refused, Revoked, Expired }
+
+@derive(Eq)
+pub struct RemoteAccess {
+    pub setup: RemoteSetup = .Unknown
+    pub requests: Vec<RemoteRequest> = []
+    pub machines: Vec<RemoteMachine> = []
+    pub allowed: Vec<AllowedRule> = []
+    pub problem: str = ""
+}
+
+@derive(Eq)
+pub enum RemoteSetup {
+    Unknown
+    NotSetUp
+    /// Another device with a newer Warden wrote the record, so this one changes nothing.
+    NeedsUpdate
+    NotReady { why: str, command: str }
+    Ready
+}
+
+@derive(Eq)
+pub struct RemoteMachine {
+    pub id: str
+    pub name: str
+}
+
+@derive(Eq)
+pub struct RemoteRequest {
+    pub id: str
+    pub machine: str
+    pub agent: str
+    pub reason: str
+    pub asked_at: Option<i64> = .None
+    pub wish: RemoteWish
+}
+
+@derive(Eq)
+pub enum RemoteWish {
+    Login { site: str, choices: Vec<LoginChoice> }
+    Keys { names: Vec<str>, program: str, command: str, can_be_always: bool }
+    Impossible { what: str, why: str }
+}
+
+@derive(Eq)
+pub struct LoginChoice {
+    pub item_id: str
+    pub name: str
+    pub username: str
+}
+
+@derive(Eq)
+pub struct PickedLogin {
+    pub request_id: str
+    pub item_id: str
+}
+
+@derive(Eq)
+pub struct AllowedRule {
+    pub id: str
+    pub agent: str
+    pub machine: str
+    pub what: str
+    pub is_missing: bool = false
+}
+
+@derive(Eq)
+pub struct RemoteForm {
+    pub kind: RemoteFormKind
+    pub text: str = ""
+    pub progress: Progress = .Idle
+}
+
+@derive(Copy, Eq)
+pub enum RemoteFormKind { AgentsEmail, MachineCode }

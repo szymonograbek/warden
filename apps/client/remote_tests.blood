@@ -1,0 +1,61 @@
+namespace client
+
+priv const NOW: i64 = 1_800_000_000
+
+priv fn login(id: str, name: str, site: str) -> vault.Item {
+    let item = screens.blank_item(.Login, .None)
+    item.id = id.clone()
+    item.name = name.clone()
+    item.content = .Login(vault.Login {
+        username: "ada", password: "made-up", password_revised_at: .None, totp: ""
+        sites: [vault.Site { uri: "https://$site/", matching: .None }], autofill_on_page_load: .None, http_authentication: .None, passkeys: []
+    })
+    item
+}
+
+priv fn ask_for(want: asks.Want) -> asks.Ask { asks.Ask { scope: asks.Scope { agent: "claude", want: want.clone() }, reason: "", command: "curl https://example.com", asked_at: NOW.to_u64() } }
+
+priv fn key_of(item: str, field: str, program: str) -> asks.Ask { ask_for(.Keys { names: [asks.KeyName { item: item.clone(), field: field.clone() }], program: program.clone() }) }
+
+priv fn is_impossible(wish: screens.RemoteWish) -> bool { wish is .Impossible { .. } }
+
+test "an ask to sign in offers the logins of that site and no other" {
+    let items = [login("a", "Mail", "mail.good.example"), login("b", "Shop", "good.example"), login("c", "Lookalike", "good.example.evil.test")]
+    let wish = shown_wish(ask_for(.Login { site: "good.example" }), items, NOW)
+    assert wish is .Login { choices, .. } && [choice.item_id.clone() for choice in choices] == ["b", "a"]
+    let trashed = items[0].clone()
+    trashed.deleted_at = .Some("2026-01-01T00:00:00Z")
+    assert shown_wish(ask_for(.Login { site: "good.example" }), [trashed], NOW) is .Login { choices, .. } && choices.is_empty()
+}
+
+test "an ask for a key can be allowed only when it names exactly one value" {
+    let items = [login("a", "GitHub", "github.example"), login("b", "Twin", "one.example"), login("c", "Twin", "two.example")]
+    assert shown_wish(key_of("GitHub", "password", "/usr/bin/curl"), items, NOW) is .Keys { can_be_always: true, .. }
+    assert shown_wish(key_of("GitHub", "password", "/usr/bin/bash"), items, NOW) is .Keys { can_be_always: false, .. }
+    assert is_impossible(shown_wish(key_of("GitHub", "nothing", "/usr/bin/curl"), items, NOW))
+    assert is_impossible(shown_wish(key_of("Missing", "password", "/usr/bin/curl"), items, NOW))
+    assert is_impossible(shown_wish(key_of("Twin", "password", "/usr/bin/curl"), items, NOW))
+}
+
+test "only asks from paired machines that open with this vault's keys are heard" {
+    provide { std.sys.Host } {
+        let user_key = bitwarden.SymmetricKey.generate_cbc_hmac()?
+        let encoded = user_key.to_encoded()
+        let paired = asks.OneUseKey.generate()?.public
+        let stranger = asks.OneUseKey.generate()?.public
+        let access = asks.Access.new("org", "collection", "agents@example.org").with_machine(asks.Machine { id: paired.machine(), name: "lab" })
+        let own = asks.OneUseKey.generate()?
+        let ask = ask_for(.Login { site: "good.example" })
+        let good = asks.MachineKey.of_vault(encoded, paired.machine()).seal_ask(own, ask)
+        let unpaired = asks.MachineKey.of_vault(encoded, stranger.machine()).seal_ask(own, ask)
+        let id = own.public.to_text()
+        let waiting = [
+            asks.WaitingAsk { machine: paired.machine().to_text(), id: id.clone(), box: good.box.clone() }
+            asks.WaitingAsk { machine: paired.machine().to_text(), id: id.clone(), box: unpaired.box.clone() }
+            asks.WaitingAsk { machine: stranger.machine().to_text(), id: id.clone(), box: unpaired.box.clone() }
+            asks.WaitingAsk { machine: "not a machine", id: id.clone(), box: good.box.clone() }
+        ]
+        let heard = heard_asks(access, user_key, waiting)
+        assert heard.len() == 1 && heard[0].ask == .Some(ask) && heard[0].machine.name == "lab"
+    }
+}

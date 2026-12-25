@@ -28,6 +28,9 @@ pub enum HostMsg {
     SaveFailed(str)
     ChangeFailed { reason: str, item: vault.Item }
     AgentsChanged(AgentAccess)
+    RemoteChanged(RemoteAccess)
+    RemoteDone
+    RemoteFailed(str)
     ProofAccepted
     ProofRefused(str)
     Pasted { slot: Slot, text: str }
@@ -142,6 +145,17 @@ pub enum AgentMsg {
     Approve(str)
     Deny(str)
     Revoke(str)
+    PickLogin { request_id: str, item_id: str }
+    AllowOnce(str)
+    AllowAlways(str)
+    DenyRemote(str)
+    TakeBack(str)
+    RemoveMachine(str)
+    OpenForm(RemoteFormKind)
+    TypeInForm(str)
+    SubmitForm
+    CloseForm
+    CopyCommand(str)
 }
 
 pub enum ProofMsg {
@@ -174,13 +188,19 @@ pub enum Effect {
     ConnectBrowser(str)
     Deny(str)
     Revoke(str)
+    Allow { request_id: str, item_id: str, always: bool, proof: Proof }
+    DenyRemote(str)
+    TakeBack(str)
+    RemoveMachine(str)
+    AddMachine { code: str }
+    SetUpRemote { email: str }
     Focus(FocusTarget)
     ShowApp
     KeepSidebarWidth(f32)
 }
 
 @derive(Copy, Eq)
-pub enum FocusTarget { Server, Password, TwoFactorCode, Search, ItemName, ProofPassword, QuickSearch }
+pub enum FocusTarget { Server, Password, TwoFactorCode, Search, ItemName, ProofPassword, QuickSearch, RemoteForm }
 
 @derive(Eq)
 pub enum Proof {

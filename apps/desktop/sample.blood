@@ -146,6 +146,42 @@ pub fn agents(now: i64) -> screens.AgentAccess {
     }
 }
 
+pub fn remote(now: i64) -> screens.RemoteAccess {
+    screens.RemoteAccess {
+        setup: .Ready
+        requests: [
+            screens.RemoteRequest { id: "m1", machine: "Studio server", agent: "claude", reason: "Read the new messages and tell you what needs an answer.", asked_at: .Some(now - 12), wish: .Login { site: "larch.example", choices: [
+                screens.LoginChoice { item_id: "larch", name: "Larch Mail", username: "nora@fernhill.example" },
+                screens.LoginChoice { item_id: "larch-shop", name: "Larch, shop account", username: "orders@fernhill.example" },
+            ] } },
+            screens.RemoteRequest { id: "m2", machine: "Garden shed", agent: "price-watch.mjs", reason: "", asked_at: .Some(now - 75), wish: .Keys { names: ["Canvas & Co (password)"], program: "/usr/bin/curl", command: "curl -H 'Authorization: Bearer $$TOKEN' https://api.canvas.example/v1/orders", can_be_always: true } },
+        ]
+        machines: [screens.RemoteMachine { id: "wall", name: "Studio server" }, screens.RemoteMachine { id: "shed", name: "Garden shed" }]
+        allowed: [
+            screens.AllowedRule { id: "a1", agent: "claude", machine: "Studio server", what: "Sign in to birchwood.example" },
+            screens.AllowedRule { id: "a2", agent: "price-watch.mjs", machine: "Garden shed", what: "Old forum (password) for /usr/bin/curl", is_missing: true },
+        ]
+    }
+}
+
+pub fn hard_remote(now: i64) -> screens.RemoteAccess {
+    let long = "Ein außergewöhnlich langer Name für eine Maschine, die ganz hinten steht"
+    let unbroken = "averyveryveryverylongsubdomainwithoutanyplacetobreaktheline.anotherveryverylongpart.example"
+    let crowd = [screens.LoginChoice { item_id: "c$n", name: if n % 2 == 0 { "ログイン 🌿 $n" } else { "Larch, an account with quite a long name $n" }, username: if n % 3 == 0 { "" } else { "someone.with.a.long.address+$n@$unbroken" } } for n in 0..6]
+    screens.RemoteAccess {
+        setup: .Ready
+        problem: "Couldn't reach the server."
+        requests: [
+            screens.RemoteRequest { id: "h1", machine: long.clone(), agent: "مساعد", reason: "Reason that goes on. Reason that goes on. Reason that goes on. Reason that goes on. Reason that goes on. Reason that goes on. Reason that goes on.", asked_at: .Some(now - 599), wish: .Login { site: unbroken.clone(), choices: move crowd } },
+            screens.RemoteRequest { id: "h2", machine: "🌿", agent: "bash", reason: "Deploy", asked_at: .Some(now - 1), wish: .Keys { names: ["One (password)", "Two (API key)", "Three (token)"], program: "/usr/bin/bash", command: "bash -c 'for i in 1 2 3; do deploy --token=\"$$TOKEN\" --to=https://$unbroken/$unbroken; done'", can_be_always: false } },
+            screens.RemoteRequest { id: "h3", machine: "Garden shed", agent: "claude", reason: "", asked_at: .Some(now - 8), wish: .Login { site: "quartz.example", choices: [] } },
+            screens.RemoteRequest { id: "h4", machine: "Garden shed", agent: "claude", reason: "Read the logs", asked_at: .Some(now - 8), wish: .Impossible { what: "Logs (token)", why: "Several items in your vault are named “Logs”. Rename one first." } },
+        ]
+        machines: [screens.RemoteMachine { id: "m", name: long.clone() }]
+        allowed: [screens.AllowedRule { id: "a", agent: "مساعد", machine: long.clone(), what: "Sign in to $unbroken" }]
+    }
+}
+
 pub fn contents(move items: Vec<vault.Item>, now: i64) -> screens.Contents {
     screens.Contents { account: account(), items: move items, folders: folders(), synced_at: .Some(now - 130) }
 }

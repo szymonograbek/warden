@@ -44,13 +44,22 @@ priv fn ProofPrompt.title(p: ProofPrompt) -> str {
     match p.purpose {
         .Reveal { .. } => "Confirm it is you"
         .Approve { agent, .. } => "Approve $agent?"
+        .Allow { agent, always, .. } => if always { "Always allow $agent?" } else { "Allow $agent once?" }
+    }
+}
+
+priv fn Purpose.answer(p: Purpose) -> str {
+    match p {
+        .Reveal { .. } => "Confirm"
+        .Approve { .. } => "Approve"
+        .Allow { always, .. } => if always { "Always allow" } else { "Allow once" }
     }
 }
 
 priv fn draw_proof(mut v: ui.View<Msg>, p: ProofPrompt, biometrics: Biometrics, s: Skin) {
     let detail = match p.purpose {
         .Reveal { .. } => "This item asks for your master password before it shows or copies anything."
-        .Approve { .. } => "Your master password proves that a person is answering, not a program."
+        .Approve { .. } | .Allow { .. } => "Your master password proves that a person is answering, not a program."
     }
     words(mut v, "detail", detail, s.words(13.0, s.muted))
     secret_well(mut v, "password", "Master password", p.password, s, .Proof(.Submit), .Proof(.ToggleReveal), { move c => .Proof(.Password(move c)) })
@@ -59,7 +68,7 @@ priv fn draw_proof(mut v: ui.View<Msg>, p: ProofPrompt, biometrics: Biometrics, 
         if biometrics != .Unavailable { button(mut v, "biometrics", biometrics.label(), .Quiet, s, .Proof(.UseBiometrics)) }
         v.space()
         button(mut v, "stay", "Cancel", .Plain, s, .Browse(.CloseOverlay))
-        button(mut v, "go", if p.progress is .Working { "Checking…" } else if p.purpose is .Approve { .. } { "Approve" } else { "Confirm" }, .Primary, s, .Proof(.Submit))
+        button(mut v, "go", if p.progress is .Working { "Checking…" } else { p.purpose.answer() }, .Primary, s, .Proof(.Submit))
     }
 }
 

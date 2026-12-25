@@ -104,7 +104,9 @@ priv fn Demo.perform(mut d: Demo, effect: screens.Effect) needs { std.sys.Random
         .OpenSite(_) => {}
         .CheckProof(proof) => d.answer_proof(proof)
         .Approve { proof, .. } => d.answer_proof(proof)
-        .ConnectBrowser(_) | .Deny(_) | .Revoke(_) => {}
+        .Allow { proof, .. } => d.answer_proof(proof)
+        .SetUpRemote { .. } | .AddMachine { .. } => d.reply(.RemoteDone)
+        .ConnectBrowser(_) | .Deny(_) | .Revoke(_) | .DenyRemote(_) | .TakeBack(_) | .RemoveMachine(_) => {}
         .Focus(target) => d.focus = .Some(target)
         .ShowApp | .KeepSidebarWidth(_) => {}
     }
@@ -114,6 +116,7 @@ priv fn Demo.open(mut d: Demo) {
     let now = d.model.now
     d.reply(.Opened(contents(d.items.clone(), now)))
     d.reply(.AgentsChanged(agents(now)))
+    d.reply(.RemoteChanged(remote(now)))
     d.reply(.Codes(codes(d.items, now)))
 }
 

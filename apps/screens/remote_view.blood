@@ -1,0 +1,201 @@
+namespace screens
+
+fn draw_remote_request(mut v: ui.View<Msg>, r: RemoteRequest, picked: Option<str>, p: Page) {
+    let s = p.s
+    question_box(mut v, r.id, r.title(), r.origin(p.now), s, { mut v =>
+        labelled(mut v, "agent", "Agent, by the name it gave", r.agent, s)
+        if !r.reason.is_empty() { labelled(mut v, "reason", "Reason it gave", r.reason, s) }
+        match r.wish {
+            .Login { site, choices } => {
+                exactly(mut v, "site", "Website", site, p)
+                draw_logins(mut v, r.id, choices, picked, s)
+            }
+            .Keys { names, program, command, can_be_always } => {
+                exactly(mut v, "keys", if names.len() == 1 { "Key" } else { "Keys" }, std.text.join(names, ", "), p)
+                exactly(mut v, "program", "Program that gets it", program, p)
+                exactly(mut v, "command", "Command it says it runs", command, p)
+                if !can_be_always { words(mut v, "once", "Can only be allowed once.", s.words(12.5, s.muted)) }
+            }
+            .Impossible { what, why } => {
+                exactly(mut v, "what", "Wants to use", what, p)
+                draw_warning(mut v, "why", why, s)
+            }
+        }
+    }, { mut v =>
+        button(mut v, "deny", "Deny", .Plain, s, .Agents(.DenyRemote(r.id.clone())))
+        if r.wish.can_be_always(picked) { button(mut v, "always", "Always allow", .Plain, s, .Agents(.AllowAlways(r.id.clone()))) }
+        if r.wish.can_be_allowed(picked) { button(mut v, "once", "Allow once", .Primary, s, .Agents(.AllowOnce(r.id.clone()))) }
+    })
+}
+
+priv fn exactly(mut v: ui.View<Msg>, key: str, label: str, text: str, p: Page) {
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        words(mut v, "label", label, p.s.words(11.5, p.s.muted))
+        exact_text(mut v, "text", text, p.text_width - 34.0, 13.0, p.s.text, p.s)
+    }
+}
+
+priv fn RemoteRequest.title(r: RemoteRequest) -> str {
+    match r.wish {
+        .Login { .. } => "Sign in to a website?"
+        .Keys { names, .. } => if names.len() == 1 { "Use a key from your vault?" } else { "Use ${names.len()} keys from your vault?" }
+        .Impossible { .. } => "This can't be allowed"
+    }
+}
+
+priv fn RemoteRequest.origin(r: RemoteRequest, now: i64) -> str {
+    if r.asked_at is .Some(at) { "On ${r.machine}, asked ${ago(at, now)}" } else { "On ${r.machine}" }
+}
+
+priv fn RemoteWish.can_be_allowed(wish: RemoteWish, picked: Option<str>) -> bool {
+    match wish {
+        .Login { .. } => picked.is_some()
+        .Keys { .. } => true
+        .Impossible { .. } => false
+    }
+}
+
+priv fn RemoteWish.can_be_always(wish: RemoteWish, picked: Option<str>) -> bool {
+    wish.can_be_allowed(picked) && !(wish is .Keys { can_be_always, .. } && !can_be_always)
+}
+
+priv fn draw_logins(mut v: ui.View<Msg>, request_id: str, choices: Vec<LoginChoice>, picked: Option<str>, s: Skin) {
+    if choices.is_empty() {
+        draw_warning(mut v, "none", "Your vault has no login for this website. Add one, or deny this.", s)
+        return
+    }
+    if choices.len() == 1 {
+        labelled(mut v, "login", "Login", choices[0].label(), s)
+        return
+    }
+    v.col("logins", ui.Box { gap: 6.0 }) { mut v =>
+        words(mut v, "label", "Pick the login it may use", s.words(11.5, s.muted))
+        group_box(mut v, "choices", s) { mut v =>
+            for i in 0..choices.len() {
+                if i > 0 { divider(mut v, "rule $i", s, 14.0) }
+                draw_login(mut v, request_id, choices[i], picked == .Some(choices[i].item_id.clone()), s)
+            }
+        }
+    }
+}
+
+priv fn draw_login(mut v: ui.View<Msg>, request_id: str, choice: LoginChoice, is_picked: bool, s: Skin) {
+    let press = Press { min_h: if s.touch { 44.0 } else { 34.0 }, gap: 10.0, pad: pad(14.0, 8.0), hover: s.hover, radius: 0.0 }
+    pressable(mut v, "login ${choice.item_id}", if is_picked { "${choice.label()}, picked" } else { choice.label() }, press, .Agents(.PickLogin { request_id: request_id.clone(), item_id: choice.item_id.clone() })) { mut v =>
+        symbol(mut v, "icon", if is_picked { "checkmark.circle.fill" } else { "circle" }, s.pt(18.0), s.pt(14.0), if is_picked { s.accent } else { s.faint })
+        words(mut v, "name", choice.label(), s.words(13.5, s.text))
+    }
+}
+
+priv fn LoginChoice.label(choice: LoginChoice) -> str {
+    if choice.username.is_empty() { choice.name.clone() } else { "${choice.name}, ${choice.username}" }
+}
+
+priv fn draw_warning(mut v: ui.View<Msg>, key: str, text: str, s: Skin) {
+    v.row(key, ui.Box { gap: 6.0, align: .Start }) { mut v =>
+        symbol(mut v, "icon", "exclamationmark.triangle.fill", s.pt(16.0), s.pt(12.0), s.warn)
+        words(mut v, "text", text, s.words(12.5, s.warn))
+    }
+}
+
+fn draw_machines(mut v: ui.View<Msg>, remote: RemoteAccess, form: Option<RemoteForm>, p: Page) {
+    let s = p.s
+    titled_group(mut v, "machines", "Other machines", s) { mut v =>
+        for i in 0..remote.machines.len() {
+            if i > 0 { divider(mut v, "rule $i", s, 14.0) }
+            draw_removable(mut v, "machine ${remote.machines[i].id}", "Remove", .Agents(.RemoveMachine(remote.machines[i].id.clone())), s) { mut v =>
+                words(mut v, "name", remote.machines[i].name, s.words(13.5, s.text, ui.FACE_MEDIUM))
+            }
+        }
+        if !remote.machines.is_empty() && remote.setup != .Unknown { divider(mut v, "rule setup", s, 14.0) }
+        draw_setup(mut v, remote, p)
+    }
+    if form is .Some(open) { draw_remote_form(mut v, open, s) }
+}
+
+priv fn draw_setup(mut v: ui.View<Msg>, remote: RemoteAccess, p: Page) {
+    let s = p.s
+    match remote.setup {
+        .Unknown => if remote.machines.is_empty() { draw_row_text(mut v, "unknown", "Asking your vault's server…", s) }
+        .NeedsUpdate => draw_row_text(mut v, "update", "A newer Warden set this up. Update Warden on this device to change it.", s)
+        .NotSetUp => draw_step(mut v, "Agents on other machines can ask here too, through your Vaultwarden server. They get their own account there, which holds only what you always allow.", "Set up", .AgentsEmail, s)
+        .Ready => draw_step(mut v, if remote.machines.is_empty() { "The server is ready. Pair each machine where agents run." } else { "Agents on these machines can ask here." }, "Pair a machine", .MachineCode, s)
+        .NotReady { why, command } => v.col("not ready", ui.Box { gap: 10.0, pad: pad(14.0, 12.0) }) { mut v =>
+            draw_warning(mut v, "why", why, s)
+            words(mut v, "what", "Run this on your vault's server and keep “warden relay serve” running there. The command holds a key, so keep it to yourself.", s.words(13.0, s.text))
+            exact_text(mut v, "command", command, p.text_width - 30.0, 12.0, s.muted, s)
+            v.row("copy", ui.Box { justify: .End }) { mut v => button(mut v, "button", "Copy command", .Plain, s, .Agents(.CopyCommand(command.clone()))) }
+        }
+    }
+}
+
+priv fn draw_step(mut v: ui.View<Msg>, text: str, label: str, opens: RemoteFormKind, s: Skin) {
+    v.col("step", ui.Box { gap: 10.0, pad: pad(14.0, 12.0) }) { mut v =>
+        words(mut v, "text", text, s.words(13.0, s.muted))
+        v.row("go", ui.Box { justify: .End }) { mut v => button(mut v, "button", label, .Plain, s, .Agents(.OpenForm(opens))) }
+    }
+}
+
+priv fn draw_remote_form(mut v: ui.View<Msg>, form: RemoteForm, s: Skin) {
+    let tall = s.control_height()
+    v.col("remote form", ui.Box { gap: 10.0 }) { mut v =>
+        words(mut v, "how", form.kind.instruction(), s.words(13.0, s.text))
+        well(mut v, "text", s, tall + 6.0) { mut v =>
+            v.field("input", form.kind.label(), form.text, input_spec(mut v, s, Blank.of(form.text.is_empty()), tall), { move t => .Agents(.TypeInForm(move t)) })
+            v.on_key(.Enter, ui.Mods {}, .Agents(.SubmitForm))
+        }
+        problem_line(mut v, "problem", form.progress, s)
+        v.row("answer", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            button(mut v, "cancel", "Cancel", .Plain, s, .Agents(.CloseForm))
+            button(mut v, "submit", if form.progress is .Working { "One moment…" } else { form.kind.submit() }, .Primary, s, .Agents(.SubmitForm))
+        }
+    }
+}
+
+priv fn RemoteFormKind.instruction(kind: RemoteFormKind) -> str {
+    match kind {
+        .AgentsEmail => "Choose an email address for the agents' own account, one that has no account on your server yet."
+        .MachineCode => "Run “warden pair” on the other machine and paste the code it shows."
+    }
+}
+
+priv fn RemoteFormKind.label(kind: RemoteFormKind) -> str {
+    match kind {
+        .AgentsEmail => "Email for the agents' account"
+        .MachineCode => "Pairing code"
+    }
+}
+
+priv fn RemoteFormKind.submit(kind: RemoteFormKind) -> str {
+    match kind {
+        .AgentsEmail => "Set up"
+        .MachineCode => "Pair"
+    }
+}
+
+fn draw_allowed(mut v: ui.View<Msg>, allowed: Vec<AllowedRule>, problem: str, p: Page) {
+    let s = p.s
+    titled_group(mut v, "allowed", "Always allowed", s) { mut v =>
+        for i in 0..allowed.len() {
+            if i > 0 { divider(mut v, "rule $i", s, 14.0) }
+            draw_allowed_rule(mut v, allowed[i], p)
+        }
+    }
+    if !problem.is_empty() { draw_warning(mut v, "copies problem", "The server may still hold an older list: $problem", s) }
+}
+
+priv fn draw_allowed_rule(mut v: ui.View<Msg>, rule: AllowedRule, p: Page) {
+    let s = p.s
+    draw_removable(mut v, "allowed ${rule.id}", "Take back", .Agents(.TakeBack(rule.id.clone())), s) { mut v =>
+        exact_text(mut v, "what", rule.what, p.text_width - 36.0 - s.pt(100.0), 13.0, s.text, s)
+        words(mut v, "who", "On ${rule.machine}, by ${rule.agent}", s.words(12.5, s.muted))
+        if rule.is_missing { words(mut v, "missing", "The item is gone from your vault, so nothing is given out.", s.words(12.0, s.warn)) }
+    }
+}
+
+priv fn draw_removable(mut v: ui.View<Msg>, key: str, label: str, move remove: Msg, s: Skin, body: (mut ui.View<Msg>) -> ()) {
+    v.row(key, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets { left: 14.0, right: 10.0, top: 9.0, bottom: 9.0 } }) { mut v =>
+        v.col("text", ui.Box { gap: 2.0 }) { mut v => body(mut v) }
+        button(mut v, "remove", label, .QuietDanger, s, move remove)
+    }
+}

@@ -4,7 +4,7 @@ const PAGE_WIDTH: f32 = 680.0
 const HIDDEN: str = "••••••••••"
 
 @derive(Copy)
-pub struct Page { pub s: Skin, pub shape: Shape, pub now: i64, pub utc_offset_seconds: i64, pub sidebar: f32 }
+pub struct Page { pub s: Skin, pub shape: Shape, pub now: i64, pub utc_offset_seconds: i64, pub sidebar: f32, pub text_width: f32 }
 
 pub fn draw_detail(mut v: ui.View<Msg>, m: Session, p: Page, b: ui.Box) {
     v.col("detail", ui.Box { style: v.style(ui.Style { bg: .Some(p.s.ground) }), ..b }) { mut v =>

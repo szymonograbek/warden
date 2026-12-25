@@ -105,10 +105,28 @@ priv fn browser_request() -> screens.AgentRequest {
     screens.AgentRequest { id: "r3", agent: "Ardia", items: ["Whole vault"], reason: "Sign in to Warden's extension", seconds: 600, access: .ConnectBrowser, asked_at: SAMPLE_NOW - 5 }
 }
 
+priv fn remote_msgs(move remote: screens.RemoteAccess) -> Vec<screens.Msg> {
+    [.Browse(.Show(.Agents)), .Host(.AgentsChanged(screens.AgentAccess {})), .Host(.RemoteChanged(move remote))]
+}
+
+priv fn not_ready() -> screens.RemoteSetup {
+    .NotReady { why: "The relay on your vault's server isn't working.", command: "warden relay setup https://vault.fernhill.example agents@fernhill.example SAMPLEsampleSAMPLEsampleSAMPLEsampleSAMPLEsam" }
+}
+
 priv fn agent_shots() -> Vec<Shot> {
+    let choosing_email = remote_msgs(screens.RemoteAccess { setup: .NotSetUp })
+    choosing_email.push(.Agents(.OpenForm(.AgentsEmail)))
+    choosing_email.push(.Agents(.TypeInForm("agents@fernhill.example")))
+    let pairing: Vec<screens.Msg> = [.Agents(.OpenForm(.MachineCode)), .Agents(.TypeInForm("warden1.sample")), .Agents(.SubmitForm), .Host(.RemoteFailed("That isn't a pairing code. Copy the whole line that starts with warden1."))]
     [
-        Shot { name: "60-agents", h: 1060.0, msgs: [.Browse(.Show(.Agents))] }
+        Shot { name: "60-agents", h: 1900.0, msgs: [.Browse(.Show(.Agents))] }
         Shot { name: "62-connect-browser", msgs: [.Browse(.Show(.Agents)), .Host(.AgentsChanged(screens.AgentAccess { requests: [browser_request()] }))] }
+        Shot { name: "63-remote-hard", h: 2100.0, msgs: remote_msgs(hard_remote(SAMPLE_NOW)) }
+        Shot { name: "64-remote-not-set-up", msgs: remote_msgs(screens.RemoteAccess { setup: .NotSetUp }) }
+        Shot { name: "65-remote-email", msgs: move choosing_email }
+        Shot { name: "66-remote-command", msgs: remote_msgs(screens.RemoteAccess { setup: not_ready() }) }
+        Shot { name: "67-remote-pair", h: 900.0, unanswered: move pairing, msgs: remote_msgs(screens.RemoteAccess { setup: .Ready }) }
+        Shot { name: "68-remote-always", msgs: [.Browse(.Show(.Agents)), .Agents(.PickLogin { request_id: "m1", item_id: "larch" }), .Agents(.AllowAlways("m1"))] }
         Shot { name: "61-approve", msgs: [.Browse(.Show(.Agents)), .Agents(.Approve("r1")), .Proof(.Password(typed("wrong"))), .Proof(.Submit)] }
     ]
 }
@@ -120,6 +138,9 @@ priv fn small_shots() -> Vec<Shot> {
         Shot { name: "72-phone-sidebar", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: [.Browse(.ShowSidebar)] }
         Shot { name: "73-phone-edit", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: editing("larch") }
         Shot { name: "74-phone-agents", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: [.Browse(.Show(.Agents))] }
+        Shot { name: "76-phone-remote", w: PHONE_W, h: 1900.0, input: .Touch, msgs: remote_msgs(remote(SAMPLE_NOW)) }
+        Shot { name: "77-phone-remote-hard", w: PHONE_W, h: 3200.0, input: .Touch, msgs: remote_msgs(hard_remote(SAMPLE_NOW)) }
+        Shot { name: "78-phone-remote-command", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: remote_msgs(screens.RemoteAccess { setup: not_ready() }) }
         Shot { name: "75-phone-locked", w: PHONE_W, h: PHONE_H, input: .Touch, locked: true }
         Shot { name: "80-popup-list", w: 380.0, h: 600.0 }
         Shot { name: "81-popup-login", w: 380.0, h: 600.0, msgs: opened("larch") }
