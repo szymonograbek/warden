@@ -9,6 +9,8 @@ pub struct UnreadableItem {
 
 pub struct OpenVault {
     pub items: Vec<vault.Item>
+    /// Items that Warden keeps for its own use.
+    pub internal: Vec<vault.Item>
     pub folders: Vec<vault.Folder>
     pub unreadable: Vec<UnreadableItem>
     priv keys: bitwarden.Keys
@@ -63,17 +65,18 @@ pub fn OpenVault.read(move user_key: bitwarden.SymmetricKey, sync: str) -> OpenV
         if (try keys.open_folder(folder)) is .Ok(opened) { folders.push(opened) }
     }
     let items: Vec<vault.Item> = []
+    let internal: Vec<vault.Item> = []
     let unreadable: Vec<UnreadableItem> = []
     let stored: Map<str, std.json.Value> = Map.new()
     for entry in list_in(json, "ciphers") {
         let .Some(id) = text_in(entry, "id") else { fail .Unreadable }
         match (try keys.open_item(entry)) {
-            .Ok(item) => items.push(item)
+            .Ok(item) => if item.internal_kind().is_some() { internal.push(item) } else { items.push(item) }
             .Err(reason) => unreadable.push(UnreadableItem { id: id.clone(), reason })
         }
         stored.insert(id, entry.clone())
     }
-    OpenVault { items, folders, unreadable, keys, stored, wrapped_private_key: wrapped_private_key(profile) }
+    OpenVault { items, internal, folders, unreadable, keys, stored, wrapped_private_key: wrapped_private_key(profile) }
 }
 
 /// Takes the server's answer to `create_item` or `update_item` into this vault and returns the item as stored.
@@ -83,8 +86,13 @@ pub fn OpenVault.accept(mut open: OpenVault, response: Response) -> vault.Item f
     let .Some(id) = text_in(entry, "id") else { fail .Unreadable }
     let item = try { open.keys.open_item(entry)? } catch { _ => fail .Unreadable }
     open.stored.insert(id.clone(), move entry)
-    open.items = [kept.clone() for kept in open.items if kept.id != id]
-    open.items.push(item.clone())
+    if item.internal_kind().is_some() {
+        open.internal = [kept.clone() for kept in open.internal if kept.id != id]
+        open.internal.push(item.clone())
+    } else {
+        open.items = [kept.clone() for kept in open.items if kept.id != id]
+        open.items.push(item.clone())
+    }
     item
 }
 
