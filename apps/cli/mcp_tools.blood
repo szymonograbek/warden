@@ -10,6 +10,14 @@ pub const MCP_TOOLS: str = r#"[
 {"name":"read_value","description":"Return one secret value into this conversation, where it stays in the history. Works only with a lease that was requested with may_read and approved. Use run_command instead whenever a command can take the value from its environment. Never repeat the value in a reply, a file or a command.","inputSchema":{"type":"object","properties":{"lease_id":{"type":"string"},"item":{"type":"string","description":"Item id or exact name."},"field":{"type":"string","description":"A field name from list_items, such as password."}},"required":["lease_id","item","field"],"additionalProperties":false},"annotations":{"readOnlyHint":true}}
 ]"#
 
+pub const PAIRED_MCP_INSTRUCTIONS: str = "Warden signs this computer's Chrome in to sites and gives keys to commands. A person answers each request on their phone or Mac, or has already allowed it for good. You never see a password or a key. When a site needs a login, call sign_in instead of filling the login form yourself. When a command needs an API key or a token, call run_with_key."
+
+pub const PAIRED_MCP_TOOLS: str = r#"[
+{"name":"sign_in","description":"Sign this computer's Chrome in to a site with the person's own login. The person is asked on all of their devices, unless they always allow it. Warden opens the login page in a new tab, fills it and sends it, and tells you how that ended and where the tab is. Returns after 45 seconds if nobody has answered yet: call it again with the same arguments to go on waiting for the same request.","inputSchema":{"type":"object","properties":{"address":{"type":"string","description":"Address of the login page itself, starting with https://."},"reason":{"type":"string","description":"What you will do on the site, in one specific sentence. The person decides by it."}},"required":["address","reason"],"additionalProperties":false}},
+{"name":"run_with_key","description":"Run one command with keys from the person's vault in its environment, and return its output and exit status. The person is asked on all of their devices, unless they always allow these keys for this program. Key values are replaced in the output with [NAME hidden by Warden], which means the command had the real value. Returns after 45 seconds if nobody has answered yet: call it again with the same arguments to go on waiting for the same request. The command is started directly, without a shell. Prefer the program that uses the key, such as curl or gh, to a shell or a script, because the person can always allow only a program that does one thing. It gets no input. Do not try to print, encode or save the keys.","inputSchema":{"type":"object","properties":{"command":{"type":"array","items":{"type":"string"},"minItems":1,"description":"The program and its arguments. Never put a key here."},"env":{"type":"object","additionalProperties":{"type":"string"},"description":"Environment variables to set. A value such as warden://GitHub/token is replaced with the field token of the item GitHub. You cannot list the items, so ask the person for the names if you do not know them. Write %2F for a slash and %20 for a space inside a name."},"reason":{"type":"string","description":"What the command does, in one specific sentence. The person decides by it."},"directory":{"type":"string","description":"Where to run. The default is the directory this server was started in."},"timeout_seconds":{"type":"integer","minimum":1,"maximum":3600,"default":300}},"required":["command","env","reason"],"additionalProperties":false}}
+]"#
+
+pub const MCP_ASK_SECONDS: u64 = 45
 pub const LONGEST_MCP_WAIT_SECONDS: u64 = 50
 pub const DEFAULT_MCP_TIMEOUT_SECONDS: u64 = 300
 pub const LONGEST_MCP_TIMEOUT_SECONDS: u64 = 3600
@@ -20,6 +28,8 @@ pub enum ToolCall {
     CheckLease { lease: str, wait_seconds: u64 }
     RunCommand { lease: str, command: Vec<str>, env: Vec<leases.NamedValue>, env_file: Option<str>, directory: str, timeout_seconds: u64 }
     ReadValue { lease: str, field: leases.FieldRef }
+    SignIn { address: str, reason: str }
+    RunWithKey { command: Vec<str>, env: Vec<leases.NamedValue>, reason: str, directory: str, timeout_seconds: u64 }
     Unknown { name: str }
 }
 
@@ -89,6 +99,14 @@ pub fn parse_tool_call(name: str, arguments: std.json.Value) -> ToolCall fails {
             timeout_seconds: number_argument(arguments, "timeout_seconds", DEFAULT_MCP_TIMEOUT_SECONDS, LONGEST_MCP_TIMEOUT_SECONDS)?
         }
         "read_value" => .ReadValue { lease: text_argument(arguments, "lease_id")?, field: leases.FieldRef { item: text_argument(arguments, "item")?, field: text_argument(arguments, "field")? } }
+        "sign_in" => .SignIn { address: text_argument(arguments, "address")?, reason: text_argument(arguments, "reason")? }
+        "run_with_key" => .RunWithKey {
+            command: list_argument(arguments, "command")?
+            env: variables_argument(arguments)?
+            reason: text_argument(arguments, "reason")?
+            directory: optional_text(arguments, "directory")? ?? ""
+            timeout_seconds: number_argument(arguments, "timeout_seconds", DEFAULT_MCP_TIMEOUT_SECONDS, LONGEST_MCP_TIMEOUT_SECONDS)?
+        }
         _ => .Unknown { name: name.clone() }
     }
 }

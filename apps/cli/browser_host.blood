@@ -1,4 +1,4 @@
-/// Chrome starts `warden` with the extension's address, writes one message and reads one reply.
+/// Chrome starts `warden` with the extension's address, writes one message and reads one reply. Only `sign_ins` stays open.
 /// Each is JSON after its length in four bytes, in the byte order of the machine.
 namespace warden
 
@@ -16,6 +16,7 @@ priv enum BrowserQuestion {
     Hello
     Key { link: str }
     Connect
+    SignIns
 }
 
 priv enum BrowserReply {
@@ -41,21 +42,21 @@ priv fn BrowserReply.to_text(reply: BrowserReply) -> str {
     std.json.Writer.finish(move writer)
 }
 
-pub fn answer_browser(home: leases.Home, origin: str) -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
+pub fn answer_browser(home: leases.Home, origin: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, SystemCalls } {
     let .Some(question) = browser_question() else { return 1 }
     if origin != leases.EXTENSION_ORIGIN { return 1 }
     let reply = match question {
         .Hello => BrowserReply.Nothing
         .Key { link } => key_for(home, link)
         .Connect => connection_for(home)
+        .SignIns => {
+            serve_sign_ins(home)
+            return 0
+        }
     }
     let text = reply.to_text()
     defer std.text.zeroize(mut text)
-    let message = std.bytes.Bytes.new()
-    defer message.zeroize()
-    message.push_u32_le(text.len().to_u32())
-    message.push_str(text)
-    if (try std.sys.Stdio.write_out(message)).is_ok() { 0 } else { 1 }
+    if (try write_browser_message(text)).is_ok() { 0 } else { 1 }
 }
 
 priv fn key_for(home: leases.Home, link: str) -> BrowserReply needs { std.sys.Unix, std.sys.Net } {
@@ -87,17 +88,31 @@ priv fn show_app() needs { std.sys.Process } fails { std.sys.IoError, NotFound }
 }
 
 priv fn browser_question() -> Option<BrowserQuestion> needs { std.sys.Stdio } {
-    try {
-        let received = std.bytes.Bytes.new()
-        while received.len() < 4 || received.len() < 4 + std.bytes.load_u32_le(received, 0).to_u64() {
-            if received.len() > LONGEST_BROWSER_MESSAGE || std.sys.Stdio.read_in(mut received)? == 0 { return .None }
-        }
-        let message = std.json.decode<BrowserMessage>(std.text.from_utf8_slice(received.view_of()[4..])?)?
-        match message.ask {
-            "hello" => .Some(.Hello)
-            "key" => .Some(.Key { link: message.link? })
-            "connect" => .Some(.Connect)
-            _ => .None
-        }
-    } catch { _ => .None }
+    let received = browser_message()?
+    let decoded: Option<BrowserMessage> = try std.json.decode<BrowserMessage>(received)
+    let message = decoded?
+    match message.ask {
+        "hello" => .Some(.Hello)
+        "key" => .Some(.Key { link: message.link? })
+        "connect" => .Some(.Connect)
+        "sign_ins" => .Some(.SignIns)
+        _ => .None
+    }
+}
+
+fn browser_message() -> Option<str> needs { std.sys.Stdio } {
+    let received = std.bytes.Bytes.new()
+    while received.len() < 4 || received.len() < 4 + std.bytes.load_u32_le(received, 0).to_u64() {
+        if received.len() > LONGEST_BROWSER_MESSAGE || (std.sys.Stdio.read_in(mut received) ?? 0) == 0 { return .None }
+    }
+    let text: Option<str> = try std.text.from_utf8_slice(received.view_of()[4..])
+    text
+}
+
+fn write_browser_message(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let message = std.bytes.Bytes.new()
+    defer message.zeroize()
+    message.push_u32_le(text.len().to_u32())
+    message.push_str(text)
+    std.sys.Stdio.write_out(message)?
 }

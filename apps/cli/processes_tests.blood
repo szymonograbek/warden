@@ -10,3 +10,8 @@ test "the agent behind a request is named, not the shells it went through" {
     assert requester.chain == "warden (9) < -zsh (8) < claude (7) < zsh (6)" && requester.name == "claude"
     assert requester_from([("warden", 9), ("zsh", 8)]).name == "warden"
 }
+
+test "a program on Node.js is named after its script" {
+    let cases = [("/usr/bin/node\0/opt/tools/codex\0--quiet", "codex"), ("node\0--inspect\0a.js", "node"), ("/opt/pi/bin/pi", "pi"), ("", "node")]
+    for (command, name) in cases { assert name_in_command(command.split("\0")) == name }
+}

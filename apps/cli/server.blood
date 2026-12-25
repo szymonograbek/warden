@@ -43,7 +43,7 @@ pub fn serve(home: leases.Home) needs { std.sys.Fs, std.sys.Process, std.sys.Std
     try { run_loop(home, Agent.new(account, recent_activity(home)))? } catch { _ => fail leases.trouble(.Other, "The agent could not use its sockets in ${home.directory}.") }
 }
 
-priv fn listen_at(path: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix, std.sys.Net, SystemCalls } fails { std.sys.IoError } {
+fn listen_at(path: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix, std.sys.Net, SystemCalls } fails { std.sys.IoError } {
     remove_if_present(path)
     hide_new_files_from_others(true)
     let listener = std.sys.Unix.listen(path, 64)?
@@ -220,7 +220,7 @@ priv fn answer_next(mut agent: Agent, mut wire: Wire, now: u64) needs { std.sys.
     }
 }
 
-priv fn new_lease_id() -> str needs { std.sys.Random } fails { std.os.Errno } { std.enc.hex_str(std.sys.Random.bytes(8)?) }
+fn new_lease_id() -> str needs { std.sys.Random } fails { std.os.Errno } { std.enc.hex_str(std.sys.Random.bytes(8)?) }
 
 priv fn ask_from_client(mut agent: Agent, mut wire: Wire, now: u64) -> bool needs { std.sys.Random, std.sys.Fs, std.sys.Process, DarwinProcesses } {
     let message = leases.framed_message(wire.received, leases.MAX_REQUEST_BYTES) catch { leases.FrameTooLong {} => {
