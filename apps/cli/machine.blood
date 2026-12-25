@@ -50,7 +50,7 @@ pub fn pair(home: leases.Home, options: PairOptions) needs { std.sys.Fs, std.sys
     let started = started_pairing(home, server, options.name)?
     let own = asks.OneUseKey.parse(started.key) catch { _ => fail leases.trouble(.Other, "${home.pairing_file()} is damaged. Delete it and try again.") }
     let code = asks.PairingCode.new(own.public, started.name)
-    say("In the Warden app, open Agent access, choose Add a machine, and enter this code. It is not secret, but check that it arrives unchanged.")
+    say("In the Warden app, open Agent access, press Pair a machine, and enter this code. It is not secret, but check that it arrives unchanged.")
     print("\n${code.to_text()}\n")?
     say("Waiting for up to 10 minutes. You can stop this and run it again.")
     let sealed = await_welcome(home, server, own.public.machine())?
@@ -92,6 +92,8 @@ priv fn await_welcome(home: leases.Home, server: str, machine: asks.MachineId) -
     fail leases.trouble(.Other, "Nobody entered the code within 10 minutes. Run `warden pair` again. It shows the same code.")
 }
 
+pub const NOT_PAIRED_ANY_MORE: str = "This machine is not paired any more. A person has to run `warden pair` again."
+
 pub fn send_to_relay<T: std.Json>(home: leases.Home, server: str, token: Option<str>, request: session.Request) -> T needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } fails { leases.Trouble } {
     let certificate = trusted_certificate(home)?
     let response = provide { AccountRoots(certificate), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(server) } {
@@ -99,7 +101,7 @@ pub fn send_to_relay<T: std.Json>(home: leases.Home, server: str, token: Option<
     }
     asks.read_reply<T>(response) catch { problem => fail leases.trouble(if problem is .Broken { .Offline } else { .Other }, match problem {
         .NoRelay => "No Warden relay answers at $server. The person has to set up Agent access in the Warden app first."
-        .NotLetIn => "This machine is not paired any more. A person has to run `warden pair` again."
+        .NotLetIn => NOT_PAIRED_ANY_MORE.clone()
         .TooManyAsks => "Too many asks from this machine are waiting. Wait for the person to answer."
         .TooLate => "This ask was already answered."
         .Broken => "The Warden relay at $server is not working."

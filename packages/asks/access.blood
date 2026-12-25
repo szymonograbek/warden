@@ -1,9 +1,7 @@
-/// What the person allows, kept in their own vault. The copies that the relay reads are made from it and never read back.
 namespace asks
 
 @derive(Eq, std.Json)
 pub struct Access {
-    /// Shared with the account of the relay, which can only read it.
     pub organization: str
     pub collection: str
     pub relay_email: str
@@ -24,7 +22,6 @@ pub struct Rule {
     pub source: Source
 }
 
-/// Which of the person's items an answer comes from. Items are named by their ids.
 @derive(Eq, std.Json)
 pub enum Source {
     Login { item: str }
@@ -79,7 +76,6 @@ priv fn internal_item(name: str, move organization_id: Option<str>, move fields:
     }
 }
 
-/// The item that holds this record, in the place of `stored` when there is one.
 pub fn Access.to_item(access: Access, stored: Option<vault.Item>) -> vault.Item {
     let fields = [hidden(vault.INTERNAL_FIELD, ACCESS_KIND), hidden(VALUE_FIELD, std.json.encode(StoredAccess { version: STORED_VERSION, access: access.clone() }))].to_vec()
     if stored is .Some(item) { return vault.Item { fields, ..item.clone() } }
@@ -98,7 +94,6 @@ pub fn Access.with_machine(access: Access, machine: Machine) -> Access {
     changed
 }
 
-/// What was always allowed on the machine goes with it.
 pub fn Access.without_machine(access: Access, id: MachineId) -> Access {
     Access { machines: [kept.clone() for kept in access.machines if kept.id != id], rules: [kept.clone() for kept in access.rules if kept.machine != id], ..access.clone() }
 }
@@ -115,7 +110,6 @@ pub fn Access.without_rule(access: Access, rule: Rule) -> Access {
     Access { rules: [kept.clone() for kept in access.rules if !kept.covers_same(rule)], ..access.clone() }
 }
 
-/// The current values of the items behind an answer, or nothing when one of them is gone.
 pub fn Source.answer(source: Source, items: [vault.Item], now: u64) -> Option<Answer> {
     match source {
         .Login { item } => {
@@ -160,7 +154,6 @@ pub fn Want.summary(want: Want) -> str {
     }
 }
 
-/// What makes the copies in the shared collection equal to what the person allows. Nothing, when they already are.
 pub fn Access.changes_to_copies(access: Access, user_key: [u8], items: [vault.Item], internal: [vault.Item], now: u64) -> Vec<CopyChange> {
     let changes: Vec<CopyChange> = []
     let kept: Vec<str> = []
@@ -181,7 +174,6 @@ pub fn Access.changes_to_copies(access: Access, user_key: [u8], items: [vault.It
     changes
 }
 
-/// A rule as the relay's account sees it.
 pub struct KeptRule {
     pub name: str
     pub key: RuleKey

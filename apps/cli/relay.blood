@@ -76,19 +76,19 @@ priv fn signed_in(config: RelayConfig, device: session.Device) -> Option<session
     if signed is .Some(.Done(live)) { .Some(live) } else { .None }
 }
 
-priv fn rules_now(config: RelayConfig, device: session.Device, mut live: Option<session.Session>) -> Vec<asks.KeptRule> needs { session.Server, std.sys.Random } {
+priv fn rules_now(config: RelayConfig, device: session.Device, mut live: Option<session.Session>) -> Option<Vec<asks.KeptRule>> needs { session.Server, std.sys.Random } {
     if live is .Some(open) {
         let is_read = try {
             open.sync()?
             true
         } catch {
-            session.Offline { .. } => return []
+            session.Offline { .. } => return .None
             _ => false
         }
-        if is_read { return rules_in(open) }
+        if is_read { return .Some(rules_in(open)) }
     }
     live = signed_in(config, device)
-    if live is .Some(open) { rules_in(open) } else { [] }
+    if live is .Some(open) { .Some(rules_in(open)) } else { .None }
 }
 
 priv fn rules_in(live: session.Session) -> Vec<asks.KeptRule> {
@@ -111,6 +111,19 @@ priv fn kept_answer(rules: [asks.KeptRule], machine: asks.MachineId, id: asks.Pu
         }
     }
     .None
+}
+
+priv fn check_rules(rules: Option<Vec<asks.KeptRule>>, machine: asks.MachineId, id: asks.PublicKey, shown: str, now: u64) -> asks.RuleCheck needs { std.sys.Random, std.sys.Stdio } {
+    let .Some(readable) = rules else {
+        say("${time_text(now)} the vault's server can't be read: an ask from machine ${machine.to_text()} waits for it or for the person")
+        return .Unreadable
+    }
+    let .Some(found) = kept_answer(readable, machine, id, shown) else {
+        say("${time_text(now)} waiting for the person: an ask from machine ${machine.to_text()}")
+        return .NoRule
+    }
+    say("${time_text(now)} always allowed: ${leases.on_one_line(found.rule, 300)}")
+    .Allowed(found.answer.clone())
 }
 
 priv layer Relay(config: RelayConfig, key: asks.RelayKey, device: session.Device): http.App needs { session.Server, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
@@ -151,15 +164,10 @@ priv fn answer_call(req: http.Request, config: RelayConfig, key: asks.RelayKey, 
                 .TooMany => http.Response.status(429)
                 .Waiting => http.Response.json(200, asks.AskState { answer: .None })
                 .Answered(answer) => http.Response.json(200, asks.AskState { answer: .Some(answer) })
-                .New => {
-                    let kept = kept_answer(rules_now(config, device, mut held.live), machine, id, ask.rule)
-                    let answer: Option<asks.SealedAnswer> = .None
-                    if kept is .Some(found) {
-                        answer = .Some(found.answer.clone())
-                        say("${time_text(now)} always allowed: ${leases.on_one_line(found.rule, 300)}")
-                    } else { say("${time_text(now)} waiting for the person: an ask from machine ${machine.to_text()}") }
-                    held.book.add(machine, id, ask.box, answer.clone(), now)
-                    http.Response.json(200, asks.AskState { answer })
+                .CheckRules => {
+                    let check = check_rules(rules_now(config, device, mut held.live), machine, id, ask.rule, now)
+                    held.book.checked(machine, id, ask.box, check, now)
+                    http.Response.json(200, asks.AskState { answer: if check is .Allowed(answer) { .Some(answer.clone()) } else { .None } })
                 }
             }
         }

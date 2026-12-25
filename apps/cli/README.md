@@ -39,7 +39,7 @@ An agent on any Linux or Mac computer can ask for a login or a key. The request 
 It takes a small relay beside your Vaultwarden, and an account for the agents that can read only what you always allow.
 
 1. In Warden, open **Agent access**, press **Set up** and choose an email for the agents' account. It must not have an account yet.
-2. Warden shows a `warden relay setup` command. Run it on the server. It needs `openssl`. If your server sends mail, it sends an invitation first: open that link, make the account with a long password, and add `--registered` to the command.
+2. Warden shows a `warden relay setup` command. Run it on the server. It needs `openssl`. If your server sends mail, the agents' account first gets an invitation. Open its link, make the account with a long password, and add `--registered` to the command.
 3. Keep `warden relay serve` running there, as the user that ran the setup. It listens on `127.0.0.1:8087`. A systemd unit can be as short as this:
 
    ```ini
@@ -99,7 +99,8 @@ warden run -- npm start     # reads .env and asks for the master password
 - Wrong passwords and wrong keys share one limit, so another process that guesses can delay your approval by up to 5 minutes.
 - Whoever can read `machine.json` gets everything that is always allowed on that machine, and can open an answer meant for it. Every program of that user can, also an agent that sets out to.
 - Any program of that user can ask. The agent's name and reason are what it says about itself. Only the machine is certain.
-- Always allowing a key for a program such as `curl` lets any command with that program have it, and so send it anywhere. Shells and interpreters can only be allowed once.
+- Always allowing a key for a program such as `curl` lets any command with that program have it, and so send it anywhere. Warden offers it for no shell, interpreter or other launcher it knows, but that list can't be complete.
+- A login with a one-time code gets the code only with **Allow once**. When it is always allowed, a site that asks for the code still needs you.
 - Whoever controls the server of the relay can read every login and key that is always allowed. What you allow once passes through it sealed.
 - After a change of the vault's own encryption key, set up the relay and pair the machines again. A new master password changes nothing.
 - For SSH, the purpose is what ssh says. Warden does not verify the host key's signature.

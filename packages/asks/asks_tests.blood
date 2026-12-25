@@ -98,7 +98,7 @@ test "an answer of another kind than was asked is refused" {
         let key = MachineKey.of_vault(VAULT, machine_named("vm"))
         let own = OneUseKey.generate()?
         let wants_two = Scope { agent: "claude", want: .Keys { names: [KeyName { item: "A", field: "key" }, KeyName { item: "B", field: "key" }], program: "/usr/bin/curl" } }
-        let answers: Vec<(Answer, bool)> = [(.Keys { values: ["one", "two"] }, true), (.Keys { values: ["one"] }, false), (reddit(), false), (.Denied, true)]
+        let answers: Vec<(Answer, bool)> = [(.Keys { values: ["one", "two"] }, true), (.Keys { values: ["one"] }, false), (reddit(), false), (.Denied, true), (.NotPaired, true)]
         for (given, fits) in answers {
             assert (try key.open_answer(own, wants_two, key.seal_answer(OneUseKey.generate()?, own.public, given)?)).is_ok() == fits
         }
@@ -118,7 +118,7 @@ test "the relay lets in the devices and the machines it was set up for" {
 }
 
 test "always is offered only for programs that do one thing" {
-    let cases = [("/usr/bin/curl", true), ("/usr/bin/gh", true), ("/bin/bash", false), ("/usr/bin/python3.12", false), ("/opt/node/bin/node", false), ("curl", false)]
+    let cases = [("/usr/bin/curl", true), ("/usr/bin/gh", true), ("/bin/bash", false), ("/usr/bin/python3.12", false), ("/opt/node/bin/node", false), ("curl", false), ("/usr/bin/gawk", false), ("/usr/lib/node_modules/npm/bin/npx-cli.js", false), ("/bin/busybox", false), ("/usr/bin/timeout", false), ("/usr/bin/perl5.38", false)]
     for (program, expected) in cases { assert Want.Keys { names: [], program: program.clone() }.can_be_always() == expected }
     assert !Want.Keys { names: [KeyName { item: "GitHub", field: "code" }], program: "/usr/bin/gh" }.can_be_always()
 }

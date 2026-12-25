@@ -30,4 +30,5 @@ let answer = machine_key.open_answer(own, ask.scope, answered)?   // machine
 
 - Whoever runs the relay's server can read every login that is always allowed.
 - Whoever holds a machine's key gets what is always allowed there.
+- An always-allowed login has no one-time codes in it, so the relay's account never holds their secret.
 - The machine names the agent and the reason. The person can trust only which machine asks.

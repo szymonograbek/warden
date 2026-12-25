@@ -1,9 +1,7 @@
-/// The relay's calls, as requests to send. `packages/session` sends them, because they go to the vault's own server.
 namespace asks
 
 pub const RELAY_PATH: str = "/warden/v1"
 
-/// `answer` is missing while nobody has answered.
 @derive(Eq, std.Json)
 pub struct AskState {
     pub answer: Option<SealedAnswer>
@@ -16,12 +14,9 @@ pub struct WaitingAsks {
 
 @derive(Eq, Show)
 pub enum RelayProblem {
-    /// Nothing at the server knows these calls.
     NoRelay
-    /// The relay runs with another code than this token was made from.
     NotLetIn
     TooManyAsks
-    /// The machine stopped waiting, or another answer came first.
     TooLate
     Broken
 }

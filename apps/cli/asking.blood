@@ -46,6 +46,7 @@ pub fn Asking.wait(asking: Asking, home: leases.Home, seconds: u64) -> Option<as
 priv fn Asking.opened(asking: Asking, sealed: asks.SealedAnswer) -> asks.Answer fails { leases.Trouble } {
     let answer = asking.machine.key.open_answer(asking.own, asking.ask.scope, sealed) catch { asks.Unopened {} => fail leases.trouble(.Other, "The answer cannot be opened. If this keeps happening, pair this machine again.") }
     if answer is .Denied { fail leases.trouble(.LeaseRefused, "The person said no. Do not ask again unless they tell you to.") }
+    if answer is .NotPaired { fail leases.trouble(.Other, NOT_PAIRED_ANY_MORE) }
     answer
 }
 

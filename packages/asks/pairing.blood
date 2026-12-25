@@ -1,6 +1,5 @@
 namespace asks
 
-/// What a machine shows the person once. It holds a public key, so whoever reads it later learns nothing from it.
 @derive(Eq)
 pub struct PairingCode {
     pub key: PublicKey
@@ -35,7 +34,6 @@ priv struct Welcome {
     token: str
 }
 
-/// What a machine needs to ask from now on.
 pub struct Paired {
     pub key: MachineKey
     pub token: str

@@ -1,17 +1,14 @@
 namespace asks
 
-/// What the person's devices and the relay share. It lets in, and opens nothing.
 pub struct RelayKey {
     priv secret: [u8; 32]
 }
 
-/// What the person's devices and one machine share.
 pub struct MachineKey {
     pub machine: MachineId
     priv secret: [u8; 32]
 }
 
-/// What a machine, the devices and, once the person always allows it, the relay share for one scope.
 pub struct RuleKey {
     priv secret: [u8; 32]
 }

@@ -17,7 +17,7 @@ priv fn asked_once() -> Tried needs { std.sys.Random } fails { std.os.Errno } {
 }
 
 priv fn assert_new(mut book: RelayBook, machine: MachineId, id: PublicKey) {
-    if book.ask(machine, id, 100) == .New { book.add(machine, id, "box", .None, 100) }
+    if book.ask(machine, id, 100) == .CheckRules { book.checked(machine, id, "box", .NoRule, 100) }
 }
 
 test "the first answer stays, and every device learns whether it was theirs" {
@@ -43,7 +43,7 @@ test "an ask leaves once its machine stops repeating it, and comes back when it 
         book.forget_old(199 + ASK_LIVES_SECONDS + 1)
         assert book.waiting().is_empty()
         assert !book.answer(machine, id, answer_saying("late"))
-        assert book.ask(machine, id, 300) == .New
+        assert book.ask(machine, id, 300) == .CheckRules
     }
 }
 
@@ -53,7 +53,7 @@ test "one machine can't crowd out another, nor take its answers" {
         let greedy = OneUseKey.generate()?.public.machine()
         for _ in 0..MOST_ASKS_PER_MACHINE { assert_new(mut book, greedy, OneUseKey.generate()?.public) }
         assert book.ask(greedy, OneUseKey.generate()?.public, 100) == .TooMany
-        assert book.ask(machine, OneUseKey.generate()?.public, 100) == .New
+        assert book.ask(machine, OneUseKey.generate()?.public, 100) == .CheckRules
         assert book.answer(machine, id, answer_saying("yes"))
         assert !(book.ask(greedy, id, 100) is .Answered(_))
     }
@@ -68,5 +68,18 @@ test "a pairing answer waits ten minutes and only for its machine" {
         assert book.welcome_for(OneUseKey.generate()?.public.machine()) is .None
         book.forget_old(110 + PAIRING_LIVES_SECONDS + 1)
         assert book.welcome_for(machine) is .None
+    }
+}
+
+test "rules that couldn't be read are checked again, and the ask can be answered meanwhile" {
+    provide { std.sys.Random.Live } {
+        let Tried { book, machine, id } = asked_once()?
+        book.checked(machine, id, "box", .Unreadable, 100)
+        assert book.waiting().len() == 1
+        assert book.ask(machine, id, 102) == .Waiting
+        assert book.ask(machine, id, 100 + CHECK_RULES_AGAIN_SECONDS) == .CheckRules
+        book.checked(machine, id, "box", .Allowed(answer_saying("kept")), 110)
+        assert book.ask(machine, id, 112) == .Answered(answer_saying("kept"))
+        assert book.waiting().is_empty()
     }
 }

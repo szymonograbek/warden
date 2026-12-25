@@ -1,13 +1,12 @@
-/// What the relay remembers, in memory only. It decides, and sends and reads nothing itself.
 namespace asks
 
 /// A machine repeats its ask every two seconds, so one that fell silent for this long has given up.
 priv const ASK_LIVES_SECONDS: u64 = 30
+priv const CHECK_RULES_AGAIN_SECONDS: u64 = 10
 priv const PAIRING_LIVES_SECONDS: u64 = 600
 priv const MOST_ASKS_PER_MACHINE: u64 = 20
 priv const MOST_PAIRINGS: u64 = 20
 
-/// `box` opens only for the person's devices.
 @derive(Eq, Show, std.Json)
 pub struct WaitingAsk {
     pub machine: str
@@ -21,6 +20,7 @@ priv struct HeldAsk {
     box: str
     answer: Option<SealedAnswer>
     heard_at: u64
+    check_rules_at: Option<u64>
 }
 
 priv struct HeldPairing {
@@ -36,11 +36,16 @@ pub struct RelayBook {
 
 @derive(Eq)
 pub enum Asked {
-    /// The relay hasn't seen this ask, or forgot it. Look for a rule, then `add` it.
-    New
+    CheckRules
     Waiting
     Answered(SealedAnswer)
     TooMany
+}
+
+pub enum RuleCheck {
+    Allowed(SealedAnswer)
+    NoRule
+    Unreadable
 }
 
 pub fn RelayBook.new() -> RelayBook { RelayBook { asks: [], pairings: [] } }
@@ -57,23 +62,25 @@ pub fn RelayBook.ask(mut book: RelayBook, machine: MachineId, id: PublicKey, now
             from_machine += 1
             if held.id == id {
                 held.heard_at = now
-                return if held.answer is .Some(answer) { .Answered(answer.clone()) } else { .Waiting }
+                if held.answer is .Some(answer) { return .Answered(answer.clone()) }
+                return if held.check_rules_at is .Some(at) && now >= at { .CheckRules } else { .Waiting }
             }
         }
     }
-    if from_machine >= MOST_ASKS_PER_MACHINE { .TooMany } else { .New }
+    if from_machine >= MOST_ASKS_PER_MACHINE { .TooMany } else { .CheckRules }
 }
 
-/// `answer` is what a rule gave. Without one the ask waits for the person.
-pub fn RelayBook.add(mut book: RelayBook, machine: MachineId, id: PublicKey, box: str, answer: Option<SealedAnswer>, now: u64) {
-    book.asks.push(HeldAsk { machine: machine.clone(), id, box: box.clone(), answer: answer.clone(), heard_at: now })
+pub fn RelayBook.checked(mut book: RelayBook, machine: MachineId, id: PublicKey, box: str, check: RuleCheck, now: u64) {
+    let answer: Option<SealedAnswer> = if check is .Allowed(given) { .Some(given.clone()) } else { .None }
+    let check_rules_at: Option<u64> = if check is .Unreadable { .Some(now + CHECK_RULES_AGAIN_SECONDS) } else { .None }
+    book.asks = [ask.clone() for ask in book.asks if ask.machine != machine || ask.id != id]
+    book.asks.push(HeldAsk { machine: machine.clone(), id, box: box.clone(), answer, heard_at: now, check_rules_at })
 }
 
 pub fn RelayBook.waiting(book: RelayBook) -> Vec<WaitingAsk> {
     [WaitingAsk { machine: ask.machine.to_text(), id: ask.id.to_text(), box: ask.box.clone() } for ask in book.asks if ask.answer.is_none()]
 }
 
-/// Whether `answer` is the one the machine gets. The first answer stays, and sending it again changes nothing.
 pub fn RelayBook.answer(mut book: RelayBook, machine: MachineId, id: PublicKey, answer: SealedAnswer) -> bool {
     for held in mut book.asks {
         if held.machine == machine && held.id == id {
