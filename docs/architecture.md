@@ -22,11 +22,11 @@ Generic packages know nothing about Warden, so other projects can use them.
 | `packages/connection` | sends `session` requests over HTTPS | yes, for any Bitwarden server |
 | `packages/leases` | the protocol, types and socket client for the `warden` agent | no |
 | `packages/lookup` | finds an item by name and one of its fields | no |
-| `packages/asks` | what agents on other machines ask, the sealed answers, and the record of what is always allowed | no |
+| `packages/asks` | what is in the Agents folder: requests, answers, copies and marks of exposed values | no |
 | `apps/bridge` | the vault behind JSON commands, for the Chrome extension and the Apple AutoFill extensions | no |
 | `apps/extension` | the Chrome extension, thin TypeScript around `apps/bridge` | no |
 | `apps/client` | carries out what the screens ask for, on the account kept on this device | no |
-| `apps/cli` | `warden`: vault commands, background agent, MCP server, and the relay for agents on other machines | no |
+| `apps/cli` | `warden`: vault commands, background agent, MCP server, and `warden ask` for agents on any machine | no |
 | `apps/screens` | the UI shared by Mac and iPhone | no |
 | `apps/apple` | the Mac app, the iPhone app and their AutoFill extensions | no |
 | `apps/desktop` | the screens with sample data and no vault, to look at a design or take pictures | no |
@@ -92,20 +92,21 @@ The Mac app and the agent work as one:
 
 A process that runs as the same user and can debug other processes is outside this protection.
 
-## Agents on other machines
+## Agents on any machine
 
-A lease works where the vault is open. On any other machine, the agent asks through a relay at the vault's own address, under `/warden/v1`.
+A lease works where the vault is open. On any machine, `warden ask` goes through a folder that the person shares with the agents' own account. The vault's server carries everything, and nothing else runs.
 
-- `warden relay serve` keeps waiting asks in memory: 30 seconds after the machine last polled, and 20 for each machine. Losing them in a restart costs nothing, because the machine sends its ask again.
-- The devices read the waiting asks every two seconds while Warden is open. The first answer ends the ask, so it leaves the other devices too.
-- An ask and its answer are sealed for the machine and the person's devices. `packages/asks` says which key opens what.
-- The relay has its own Vaultwarden account, a member of the organization "Warden agents" that Warden makes. It reads one collection, which holds one copy for each login or key that is always allowed. For each ask the relay syncs that account again, so what was taken back stops at once, and without Vaultwarden nothing is given out.
-- The record of machines and rules is the item "Warden agent access" in the person's own vault, hidden from every list. The collection is only made from it: after each sync a device writes what is missing, removes what is extra and updates changed passwords.
-- For an always-allowed ask, the relay recognizes a code in it, opens the copy and seals the answer for the machine. An allowed-once secret never opens there.
+- The folder is the organization "Agents" with one collection. The app makes it, invites the account and gives it the organization's key once it has registered. The account can read and write there and sees nothing else.
+- `packages/asks` says [what is in it](../packages/asks/README.md#what-is-in-the-folder). Nothing is kept beside the folder: no list of machines, agents or programs.
+- An open app asks the server every 3 seconds for the account's revision date, and syncs only when it changed. So does a waiting `warden ask`, every second.
+- After each sync the app settles the folder: copies follow the person's items, and requests, copies and marks that are over go away. Any device can do it, any number of times.
+- The server refuses a change to an item that another device changed more than about a second before. Two answers within that second can both count, which is accepted for one person.
+- Copies are used instead of moving the original, so taking one back leaves the person's item as it was.
+- An exposed value is a mark with a salted HMAC of the value. The person's devices compare it with the item, so a changed value ends the mark by itself.
 
-To sign in, `warden sign-in` hands the login to the extension in Chrome on the same machine, through the socket of the native messaging program that Chrome started. [What the extension does with it](../apps/extension/README.md#signing-in-for-an-agent).
+For a website, `warden ask` hands the login to the extension in Chrome on the same machine, through the socket of the native messaging program that Chrome started. [How it fills](../apps/extension/README.md#filling-for-an-agent).
 
-The separate account limits what a broken-into server gives away to what is always allowed. It is not end-to-end for those: whoever controls the relay's server reads them.
+This keeps secrets out of transcripts by accident. It is no protection from an agent that sets out to read what is in the folder.
 
 ## Cryptography risk
 

@@ -46,7 +46,7 @@ Unlock with Face ID. Your vault stays open while you use it and locks after two 
 
 An agent asks for the items it needs, says why and for how long. You approve or deny it, and you can take access back at any time. By default the agent can use a password in a command without seeing it.
 
-Agents on another machine can ask too, for a sign-in in their browser or a key for one command. You answer on your Mac or iPhone, once or for always. [Set it up](apps/cli/README.md#agents-on-other-machines).
+Agents on any machine can ask too, for a login in their browser or a key for a command. You answer on your Mac or iPhone, once or for always. If a password or key ends up in an agent's transcript, Warden marks it so that you can change it. [Set it up](apps/cli/README.md#agents-on-any-machine).
 
 The `warden` command also keeps secrets out of `.env` files and signs with the SSH keys in your vault. [See what it can do](apps/cli/README.md).
 

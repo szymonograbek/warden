@@ -1,34 +1,25 @@
 # asks
 
-How an agent on another machine asks the person for a login or a key, and how the answer gets back. It decides and seals. Sending, storing and showing belong to its callers.
+What agents and the person write to each other in the shared "Agents" folder. It decides what an item in the folder means and what has to change there. Sending, storing and showing belong to its callers.
 
 ```blood
-let own = asks.OneUseKey.generate()?
-let sealed = machine_key.seal_ask(own, ask)                       // machine: PUT with asks.put_ask(own.public, sealed)
-let ask = machine_key.open_ask(id, waiting.box)?                  // device: what the person sees
-let answer = machine_key.seal_answer(one_use, id, answer)?        // device: only this ask can open it
-let answer = machine_key.open_answer(own, ask.scope, answered)?   // machine
+let request = asks.Request { query, purpose, reason, machine, asked_at: now, state: .Waiting }.to_item()   // agent: a question
+let answered = stored.with_state(.Allowed { copy: copy_id })                                              // device: the answer
+let allowed = asks.always_allowed(open.items, open.internal, organization)                                // agent: what needs no question
+for change in asks.settle(open.items, open.internal, now) { ... }                                         // device: tidy up after a sync
 ```
 
-## Who knows what
+## What is in the folder
 
-| Key | Made from | Held by |
+Vaultwarden calls the folder an organization with one collection. Each item below is an ordinary encrypted note or login with the hidden field "Warden internal", so Warden leaves it out of lists, searches and AutoFill.
+
+| Item | Written by | Gone when |
 | --- | --- | --- |
-| Relay key | the vault's user key | the person's devices and the relay |
-| Machine key | the vault's user key and the machine's id | the person's devices and that machine |
-| Rule key | the machine key, the agent and what it wants | the same two, and the relay once that is always allowed |
+| Request: what is asked, why, on which machine, and the answer | the agent, then the device that answers | it was used, or 10 minutes after the time to answer or to pick up the answer ends |
+| Copy, always | the device that answers | the person takes it back or deletes the original |
+| Copy, once | the device that answers | it was used, or 20 minutes later |
+| Mark: which field was exposed, where and when, with a salted digest of the value | the agent's machine | the value in the person's vault is another one |
 
-- An ask is sealed under the machine key, so the relay sees only which machine asks.
-- An answer is sealed under a key that also takes the asker's one-use key, so it opens for the process that asked and never again.
-- The relay recognizes an always-allowed ask by a code only its rule key can make.
+An item that the person put in the folder without Warden counts as always allowed, and Warden never deletes it.
 
-## Where the rules live
-
-`Access` is one item in the person's own vault, with every paired machine and every rule. The relay's account can read a shared collection with one copy per rule. `Access.changes_to_copies` makes that collection equal to the record, so a copy that someone put back is removed and never gets a new password.
-
-## What this can't protect
-
-- Whoever runs the relay's server can read every login that is always allowed.
-- Whoever holds a machine's key gets what is always allowed there.
-- An always-allowed login has no one-time codes in it, so the relay's account never holds their secret.
-- The machine names the agent and the reason. The person can trust only which machine asks.
+`settle` compares the folder with the person's vault. It updates copies whose original changed and deletes what is over. A second run finds nothing to do.

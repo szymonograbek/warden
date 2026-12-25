@@ -32,48 +32,46 @@ For an MCP client:
 { "mcpServers": { "warden": { "command": "warden", "args": ["mcp"] } } }
 ```
 
-## Agents on other machines
+## Agents on any machine
 
-An agent on any Linux or Mac computer can ask for a login or a key. The request shows in Warden on every device of yours that is open, and an answer on one settles it on the others. **Allow once** gives the secret to that one request. **Always allow** also works later, when none of your devices is on. The agent gets a signed-in browser tab, or a command that ran with the key, and not the secret.
+An agent on any Linux or Mac computer can ask for a login or a key. The request shows in Warden on every device of yours that is open, and an answer on one settles it on the others.
 
-It takes a small relay beside your Vaultwarden, and an account for the agents that can read only what you always allow.
+You share one "Agents" folder with an account made for the agents. **Always allow** puts a copy of the login or key in that folder, and it then works on every agent machine, also when none of your devices is on. **Take back** removes it. Requests and what you allow once go through the same folder, so nothing else has to run on your server.
 
 1. In Warden, open **Agent access**, press **Set up** and choose an email for the agents' account. It must not have an account yet.
-2. Warden shows a `warden relay setup` command. Run it on the server. It needs `openssl`. If your server sends mail, the agents' account first gets an invitation. Open its link, make the account with a long password, and add `--registered` to the command.
-3. Keep `warden relay serve` running there, as the user that ran the setup. It listens on `127.0.0.1:8087`. A systemd unit can be as short as this:
+2. Warden shows a `warden login SERVER EMAIL --agents` command. Run it once on each agent machine, with Warden open on a device. It needs `openssl` the first time, when it makes the account. If your server sends mail, the account first gets an invitation. Open its link, make the account there, and then run the command.
 
-   ```ini
-   [Service]
-   User=warden-relay
-   ExecStart=/usr/local/bin/warden relay serve
-   Restart=always
-
-   [Install]
-   WantedBy=multi-user.target
-   ```
-
-4. Send `/warden/` of the vault's address to it, and leave the rest as it is. In Caddy:
-
-   ```
-   handle /warden/* {
-       reverse_proxy 127.0.0.1:8087
-   }
-   ```
-
-   In nginx: `location /warden/ { proxy_pass http://127.0.0.1:8087; }`
-
-5. On the agent's machine, run `warden pair https://vault.example.com`. In Warden, press **Pair a machine** and paste the code it shows. The code holds no secret.
-
-Then the agent uses either of these, or `warden mcp`, which offers the same two as tools:
+Then an agent needs one command. It asks, waits up to 10 minutes and goes on by itself:
 
 ```sh
-warden sign-in https://github.com/login --reason "read the new issues"
-warden run --reason "open a pull request" --env GH_TOKEN=warden://GitHub/token -- gh pr create
+warden ask reddit.com --reason "read the new messages"
+warden ask --env GH_TOKEN=warden://GitHub/token --reason "open a pull request" -- gh pr create
+warden ask --print GitHub/token --reason "why the agent has to see it"
 ```
 
-`sign-in` needs Chrome on that machine with [Warden's extension](../extension/README.md#signing-in-for-an-agent), which doesn't have to be signed in. Restart Chrome after pairing. If Chrome uses a profile folder of its own, name it with `warden pair --chrome-folder`.
+- With a website, Warden fills the login form that is open in Chrome on that machine. The agent opens the page first and presses the site's button itself. This needs [Warden's extension](../extension/README.md#filling-for-an-agent), which doesn't have to be signed in. If Chrome uses a profile folder of its own, add `--chrome-folder PATH` to the login command.
+- With `--env`, the command runs with the key, and Warden hides the key in the output.
+- `--print` shows the value to the agent. Warden marks it as exposed.
 
-Under Agent access, **Take back** ends an always-allowed login or key, and **Remove** ends a machine with everything it was allowed. The next request asks you again. A secret that was already given out stays known to whoever got it, so change it if you no longer trust the machine.
+When a command is cut off, the agent runs it again and gets the same answer. The person isn't asked twice.
+
+To tell an agent about it, put this in its instructions: "For a login or an API key, use `warden ask --help`. Never ask for a password in the chat."
+
+### Exposed values
+
+Warden marks a password or key that ended up in an agent's transcript. You see it under Agent access and on the item, and the mark goes away once you change the value. Warden stores where and when, never the value.
+
+- `--print` marks the value before it shows it.
+- Each `warden ask` also searches the transcripts of Claude Code and Codex on that machine that changed since the last time, for the values that are always allowed.
+
+It can't catch:
+
+- a value allowed once that slipped in another way than `--print`
+- a value shorter than 8 characters, or one that was encoded, split or shown in a screenshot
+- transcripts of other agents, and of agents that run elsewhere, such as on the web
+- a transcript that didn't change since the last check, and one from before the machine signed in
+- anything after the last `warden ask`, until the next one
+- a value read through a lease on your own machine, as under [Lend items to an agent](#lend-items-to-an-agent)
 
 ## Keep secrets out of .env
 
@@ -88,7 +86,7 @@ warden run -- npm start     # reads .env and asks for the master password
 
 ## Files
 
-`~/.config/warden`, or `$WARDEN_HOME`, holds the saved account (encrypted vault data), the device id, both sockets and `audit.log`. A paired machine also keeps its key there in `machine.json`, and a relay its account in `relay.json`. Only the user can open the folder. The protocol for `agent.sock` is in `packages/leases`.
+`~/.config/warden`, or `$WARDEN_HOME`, holds the saved account (encrypted vault data), the device id, both sockets and `audit.log`. A machine that is signed in for agents keeps that account in `agents-account.json`. Only the user can open the folder. The protocol for `agent.sock` is in `packages/leases`.
 
 ## Limits
 
@@ -97,10 +95,10 @@ warden run -- npm start     # reads .env and asks for the master password
 - The requester's name on an approval comes from the operating system and shows who asks. It proves nothing.
 - After an update of the app, unlocking it replaces the running agent, but not while a lease waits or is active. Without the app, the old agent stays until `warden stop`.
 - Wrong passwords and wrong keys share one limit, so another process that guesses can delay your approval by up to 5 minutes.
-- Whoever can read `machine.json` gets everything that is always allowed on that machine, and can open an answer meant for it. Every program of that user can, also an agent that sets out to.
-- Any program of that user can ask. The agent's name and reason are what it says about itself. Only the machine is certain.
-- Always allowing a key for a program such as `curl` lets any command with that program have it, and so send it anywhere. Warden offers it for no shell, interpreter or other launcher it knows, but that list can't be complete.
-- A login with a one-time code gets the code only with **Allow once**. When it is always allowed, a site that asks for the code still needs you.
-- Whoever controls the server of the relay can read every login and key that is always allowed. What you allow once passes through it sealed.
-- After a change of the vault's own encryption key, set up the relay and pair the machines again. A new master password changes nothing.
+- `warden ask` keeps secrets out of a transcript by accident. It doesn't stop an agent that sets out to get them: it can read a filled field in the page, or use `--print`.
+- Every agent machine reads everything in the Agents folder, and so does whoever can read `agents-account.json`. Put nothing there that no agent should have.
+- One tap allows a request, without Touch ID, also for an item that asks for the master password.
+- If you answer on two devices within about a second, both answers may count.
+- A secret that was given out stays known to whoever got it, also after **Take back**. Change it if you no longer trust the machine.
+- Other Bitwarden apps show the copies in the Agents folder as second items.
 - For SSH, the purpose is what ssh says. Warden does not verify the host key's signature.
