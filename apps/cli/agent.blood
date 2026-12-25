@@ -312,13 +312,13 @@ priv fn Agent.items(agent: Agent) -> [vault.Item] from { agent } fails { leases.
 
 priv fn Agent.item(agent: Agent, wanted: str) -> vault.Item fails { leases.Trouble } {
     let items = agent.items()?
-    find_item(items_in(items, false), wanted) catch { problem => fail leases.trouble(.Other, problem.explain()) }
+    lookup.find_item(items_in(items, false), wanted) catch { problem => fail leases.trouble(.Other, problem.explain()) }
 }
 
 priv fn Agent.item_or_trashed(agent: Agent, wanted: str) -> vault.Item fails { leases.Trouble } {
     match (try agent.item(wanted)) {
         .Ok(item) => item
-        .Err(problem) => find_item(items_in(agent.items()?, true), wanted) catch { _ => fail problem.clone() }
+        .Err(problem) => lookup.find_item(items_in(agent.items()?, true), wanted) catch { _ => fail problem.clone() }
     }
 }
 
@@ -344,7 +344,7 @@ priv fn Agent.leased_item(agent: Agent, lease_id: str, wanted: str) -> vault.Ite
     for item in items_in(agent.items()?, false) {
         for covered in lease.items { if covered.id == item.id { leased.push(item.clone()) } }
     }
-    match (try find_item(leased, wanted)) {
+    match (try lookup.find_item(leased, wanted)) {
         .Ok(item) => item
         .Err(_) => agent.item(wanted)?
     }
@@ -357,7 +357,7 @@ priv fn Agent.read_fields(mut agent: Agent, requester: Requester, lease: str, fi
     for wanted in fields {
         let item = agent.leased_item(lease, wanted.item)?
         agent.leases.check_use(lease, leases.ItemRef { id: item.id.clone(), name: item.name.clone() }, purpose) catch { refusal => fail refused_lease(refusal) }
-        let field = field_named(item, wanted.field, now) catch { problem => fail leases.trouble(.Other, problem.explain()) }
+        let field = lookup.field_named(item, wanted.field, now) catch { problem => fail leases.trouble(.Other, problem.explain()) }
         values.push(leases.FieldValue { value: field.value, is_hidden: field.is_hidden })
         let label = "${item.name}/${wanted.field}"
         if !used.contains(label) { used.push(label) }
@@ -410,7 +410,7 @@ priv fn Agent.prepared_job(mut agent: Agent, question: Question, now: u64, today
         .AddItem { draft } => .Create(drafted_item(draft))
         .EditItem { item, edit, .. } => .Update(agent.edited(item, edit, today)?)
         .TrashItem { item, .. } => .Trash(agent.item(item)?.id)
-        .RestoreItem { item, .. } => .Restore((find_item(items_in(held.open.items, true), item) catch { problem => fail leases.trouble(.Other, problem.explain()) }).id)
+        .RestoreItem { item, .. } => .Restore((lookup.find_item(items_in(held.open.items, true), item) catch { problem => fail leases.trouble(.Other, problem.explain()) }).id)
         .DeleteForever { item, .. } => .DeleteForever(agent.item_or_trashed(item)?.id)
         .StoreValues { item, values, password } => {
             let .Some(change) = agent.stored_change(question.connection, item, values, password.is_some())? else { return .None }
@@ -463,8 +463,8 @@ priv fn Agent.edited(agent: Agent, wanted: str, edit: leases.ItemEdit, today: st
 
 priv fn Agent.stored_change(mut agent: Agent, connection: u64, item_name: str, values: [leases.NamedValue], has_password: bool) -> Option<Change> fails { leases.Trouble } {
     let items = items_in(agent.items()?, false)
-    let existing = try { find_item(items, item_name)? } catch {
-        LookupProblem.NoItem { .. } => {
+    let existing = try { lookup.find_item(items, item_name)? } catch {
+        lookup.LookupProblem.NoItem { .. } => {
             let empty = drafted_item(leases.ItemDraft { name: item_name.clone(), notes: "", content: .Note, fields: [] })
             return .Some(.Create(with_stored_values(empty, values).item))
         }
@@ -532,7 +532,7 @@ priv fn Agent.after_proof(mut agent: Agent, question: Question, now: u64) -> lea
         }
         .OneTimeCode { item, .. } => {
             let found = agent.item(item)?
-            let code = one_time_code(found, now) catch { problem => fail leases.trouble(.Other, problem.explain()) }
+            let code = lookup.one_time_code(found, now) catch { problem => fail leases.trouble(.Other, problem.explain()) }
             agent.audit.push(AuditEntry { event: .Revealed, requester: question.requester.chain.clone(), items: [found.name.clone()], detail: "one-time code" })
             .Code { text: code.text, seconds_left: code.seconds_left }
         }
@@ -580,7 +580,7 @@ priv fn Agent.opened(mut agent: Agent, question: Question, move live: session.Se
         .AddItem { .. } | .EditItem { .. } | .TrashItem { .. } | .RestoreItem { .. } => {
             let saved = agent.saved_item(item_id)?
             agent.audit.push(AuditEntry { event: .Changed, requester: question.requester.chain.clone(), items: [saved.name.clone()], detail: question.request.change_name() })
-            .Stored { item: leases.ItemRef { id: saved.id.clone(), name: saved.name.clone() }, field_names: field_names(saved) }
+            .Stored { item: leases.ItemRef { id: saved.id.clone(), name: saved.name.clone() }, field_names: lookup.field_names(saved) }
         }
         .DeleteForever { .. } => {
             if (try agent.saved_item(item_id)).is_ok() { fail leases.trouble(.Other, "The server did not delete the item.") }

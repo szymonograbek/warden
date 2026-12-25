@@ -11,6 +11,7 @@ Package {
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "generator", caps: [.Random] }
         Dep { name: "leases", caps: [.Clock, .Env, .Fs, .Net, .Process] }
+        Dep { name: "lookup" }
         Dep { name: "otp" }
         Dep { name: "pty", source: .Blood, allow_ffi: true }
         Dep { name: "session", caps: [.Random] }

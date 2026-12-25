@@ -1,4 +1,4 @@
-namespace warden
+namespace lookup
 
 priv fn item_named(id: str, name: str, move content: vault.Content) -> vault.Item {
     vault.Item {

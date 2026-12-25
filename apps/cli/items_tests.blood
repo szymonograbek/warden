@@ -26,5 +26,5 @@ test "storing the same values again changes nothing, and a new value never repla
     assert !again.is_changed && again.field_names == ["KEY"].to_vec()
     let other = with_stored_values(first.item, [leases.NamedValue { name: "KEY", value: "two" }])
     assert other.field_names == ["KEY_2"].to_vec()
-    assert field_named(other.item, "KEY", 0)?.value == "one" && field_named(other.item, "KEY_2", 0)?.value == "two"
+    assert lookup.field_named(other.item, "KEY", 0)?.value == "one" && lookup.field_named(other.item, "KEY_2", 0)?.value == "two"
 }
