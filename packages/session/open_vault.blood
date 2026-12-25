@@ -7,14 +7,17 @@ pub struct UnreadableItem {
     pub reason: bitwarden.Error
 }
 
+/// An organization's first collection, which is where its shared items go.
 @derive(Eq)
-pub struct Organization {
-    pub id: str
+pub struct SharedFolder {
+    pub organization: str
+    pub collection: str
     pub name: str
+    pub is_owned: bool
 }
 
 pub struct OpenVault {
-    pub owned_organizations: Vec<Organization>
+    pub shared_folders: Vec<SharedFolder>
     pub items: Vec<vault.Item>
     /// Items that Warden keeps for its own use.
     pub internal: Vec<vault.Item>
@@ -50,12 +53,19 @@ priv fn wrapped_private_key(profile: std.json.Value) -> Option<str> {
 
 priv const OWNER: u64 = 0
 
-priv fn owned_organizations(profile: std.json.Value) -> Vec<Organization> {
-    let owned: Vec<Organization> = []
+priv fn shared_folders(profile: std.json.Value, collections: [std.json.Value]) -> Vec<SharedFolder> {
+    let folders: Vec<SharedFolder> = []
     for entry in list_in(profile, "organizations") {
-        if number_in(entry, "type") == Option<u64>.Some(OWNER) && text_in(entry, "id") is .Some(id) && text_in(entry, "name") is .Some(name) { owned.push(Organization { id, name }) }
+        let (.Some(organization), .Some(name)) = (text_in(entry, "id"), text_in(entry, "name")) else { continue }
+        let .Some(collection) = first_collection(collections, organization) else { continue }
+        folders.push(SharedFolder { organization, collection, name, is_owned: number_in(entry, "type") == Option<u64>.Some(OWNER) })
     }
-    owned
+    folders
+}
+
+priv fn first_collection(collections: [std.json.Value], organization: str) -> Option<str> {
+    for collection in collections { if text_in(collection, "organizationId") == Option<str>.Some(organization.clone()) { return text_in(collection, "id") } }
+    .None
 }
 
 /// Items of an organization whose key cannot be opened are reported as unreadable one by one.
@@ -93,7 +103,7 @@ pub fn OpenVault.read(move user_key: bitwarden.SymmetricKey, sync: str) -> OpenV
         }
         stored.insert(id, entry.clone())
     }
-    OpenVault { owned_organizations: owned_organizations(profile), items, internal, folders, unreadable, keys, stored, wrapped_private_key: wrapped_private_key(profile) }
+    OpenVault { shared_folders: shared_folders(profile, list_in(json, "collections")), items, internal, folders, unreadable, keys, stored, wrapped_private_key: wrapped_private_key(profile) }
 }
 
 /// Takes the server's answer to `create_item` or `update_item` into this vault and returns the item as stored.

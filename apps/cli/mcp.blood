@@ -7,18 +7,11 @@ priv const INVALID_REQUEST: i64 = -32600
 priv const METHOD_NOT_FOUND: i64 = -32601
 priv const INVALID_PARAMS: i64 = -32602
 
-pub struct OpenAsks {
-    priv waiting: Vec<Asking>
-}
-
-pub fn OpenAsks.new() -> OpenAsks { OpenAsks { waiting: [] } }
-
-pub fn serve_mcp(home: leases.Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, DarwinProcesses } fails { leases.Trouble } {
+pub fn serve_mcp(home: leases.Home) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
     let received = std.bytes.Bytes.new()
-    let open = OpenAsks.new()
     loop {
         while next_line(mut received) is .Some(line) {
-            if !line.trim().is_empty() && answer_line(home, line, mut open) is .Some(answer) { print(answer)? }
+            if !line.trim().is_empty() && answer_line(home, line) is .Some(answer) { print(answer)? }
         }
         if received.len() > leases.MAX_REQUEST_BYTES { fail leases.trouble(.Other, "A message was longer than 1 MiB.") }
         if (std.sys.Stdio.read_in(mut received) ?? 0) == 0 { return }
@@ -47,7 +40,7 @@ priv fn tool_result(text: str, is_error: bool) -> str {
     "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text.clone())}}],\"isError\":$is_error}"
 }
 
-pub fn answer_line(home: leases.Home, line: str, mut open: OpenAsks) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, DarwinProcesses } {
+pub fn answer_line(home: leases.Home, line: str) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
     let no_id = std.json.Value.Null
     let .Ok(message) = (try std.json.decode<std.json.Value>(line)) else { return .Some(error_message(no_id, PARSE_ERROR, "This is not JSON.")) }
     let method = if message.get_view("method") is .Some(value) && value.as_str() is .Some(text) { text.clone() } else { "" }
@@ -55,29 +48,29 @@ pub fn answer_line(home: leases.Home, line: str, mut open: OpenAsks) -> Option<s
     if method.is_empty() { return if message.get_view("result").is_some() || message.get_view("error").is_some() { .None } else { .Some(error_message(id, INVALID_REQUEST, "A request needs a method.")) } }
     let parameters = if message.get_view("params") is .Some(given) { given.to_owned() } else { std.json.Value.Null }
     .Some(match method {
-        "initialize" => result_message(id, welcome(parameters, if is_paired(home) { PAIRED_MCP_INSTRUCTIONS } else { MCP_INSTRUCTIONS }))
+        "initialize" => result_message(id, welcome(parameters))
         "ping" => result_message(id, "{}")
-        "tools/list" => result_message(id, "{\"tools\":${(if is_paired(home) { PAIRED_MCP_TOOLS } else { MCP_TOOLS }).replace("\n", "")}}")
-        "tools/call" => call_tool(home, id, parameters, mut open)
+        "tools/list" => result_message(id, "{\"tools\":${MCP_TOOLS.replace("\n", "")}}")
+        "tools/call" => call_tool(home, id, parameters)
         _ => error_message(id, METHOD_NOT_FOUND, "Warden has no method \"$method\".")
     })
 }
 
-priv fn welcome(parameters: std.json.Value, instructions: str) -> str {
+priv fn welcome(parameters: std.json.Value) -> str {
     let version = PROTOCOL_VERSIONS[0].clone()
     if parameters.get_view("protocolVersion") is .Some(value) && value.as_str() is .Some(asked) {
         for known in PROTOCOL_VERSIONS { if known == asked { version = asked.clone() } }
     }
-    "{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"warden\",\"version\":\"$VERSION\"},\"instructions\":${std.json.encode(instructions.clone())}}"
+    "{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"warden\",\"version\":\"$VERSION\"},\"instructions\":${std.json.encode(MCP_INSTRUCTIONS.clone())}}"
 }
 
-priv fn call_tool(home: leases.Home, id: std.json.Value, parameters: std.json.Value, mut open: OpenAsks) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, DarwinProcesses } {
+priv fn call_tool(home: leases.Home, id: std.json.Value, parameters: std.json.Value) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
     let name = if parameters.get_view("name") is .Some(value) && value.as_str() is .Some(text) { text.clone() } else { "" }
     let arguments = if parameters.get_view("arguments") is .Some(given) { given.to_owned() } else { std.json.Value.Null }
     try {
         let call = parse_tool_call(name, arguments)?
         if call is .Unknown { name } { return error_message(id, INVALID_PARAMS, "Warden has no tool \"$name\".") }
-        result_message(id, tool_result(perform_tool(home, call, mut open)?, false))
+        result_message(id, tool_result(perform_tool(home, call)?, false))
     } catch { problem => result_message(id, tool_result(problem.message, true)) }
 }
 
@@ -86,7 +79,7 @@ pub fn file_in(directory: str, file: Option<str>) -> Option<str> {
     if directory.is_empty() || path.starts_with("/") { .Some(path) } else { .Some(std.path.join(directory, path)) }
 }
 
-priv fn perform_tool(home: leases.Home, call: ToolCall, mut open: OpenAsks) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, DarwinProcesses } fails { leases.Trouble } {
+priv fn perform_tool(home: leases.Home, call: ToolCall) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
     let nothing = leases.trouble(.Other, "The Warden agent sent an unexpected reply.")
     match call {
         .ListItems { query } => {
@@ -110,30 +103,6 @@ priv fn perform_tool(home: leases.Home, call: ToolCall, mut open: OpenAsks) -> s
             let .Values { values } = leases.ask(home, .ReadFields { lease: lease.clone(), fields: [field.clone()], purpose: .Read, program: "" })? else { fail nothing }
             values[0].value.clone()
         }
-        .SignIn { address, reason } => {
-            require_browser(home)?
-            let .Some(answer) = open.answer(home, login_ask(address, reason)?)? else { return STILL_WAITING.clone() }
-            sign_in_browser(home, address, move answer)?.advice()
-        }
-        .RunWithKey { command, env, reason, directory, timeout_seconds } => {
-            let wanted = [wanted_variable(variable.name, variable.value)? for variable in env]
-            if referenced_items(wanted).is_empty() { fail leases.trouble(.Other, "Set at least one variable to a reference such as warden://GitHub/token.") }
-            let .Some(answer) = open.answer(home, keys_ask(wanted, command, directory, reason)?)? else { return STILL_WAITING.clone() }
-            captured_text(run_captured(launch_with_answer(wanted, command, move answer)?, directory, LONGEST_MCP_OUTPUT, std.num.max(timeout_seconds, 1))?)
-        }
         .Unknown { .. } => fail nothing
     }
-}
-
-priv const STILL_WAITING: str = "Nobody has answered yet. Call this tool again now with the same arguments to go on waiting. After several tries, tell the person that a request is waiting in their Warden app."
-
-priv fn OpenAsks.answer(mut open: OpenAsks, home: leases.Home, wanted: asks.Ask) -> Option<asks.Answer> needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } fails { leases.Trouble } {
-    let machine = require_paired(home)?
-    let asking: Option<Asking> = .None
-    for earlier in open.waiting { if earlier.is_same(wanted) { asking = .Some(earlier.clone()) } }
-    open.waiting = [earlier.clone() for earlier in open.waiting if !earlier.is_same(wanted) && !earlier.is_old(wanted.asked_at)]
-    let current = asking ?? Asking.begin(machine, wanted)?
-    let answer = current.wait(home, MCP_ASK_SECONDS)?
-    if answer.is_none() { open.waiting.push(current) }
-    answer
 }

@@ -1,0 +1,132 @@
+namespace asks
+
+priv const NOW: u64 = 1_800_000_000
+
+priv fn login(id: str, name: str, uri: str, password: str) -> vault.Item {
+    vault.Item {
+        id: id.clone(), folder_id: .Some("f"), organization_id: .None, name: name.clone(), notes: "", favorite: true, reprompt: false
+        content: .Login(vault.Login { username: "ada", password: password.clone(), password_revised_at: .None, totp: "", sites: [vault.Site { uri: uri.clone(), matching: .None }], autofill_on_page_load: .None, http_authentication: .None, passkeys: [] })
+        fields: [], password_history: [], created_at: "2026-01-01T00:00:00Z", revised_at: "2026-01-01T00:00:00Z", archived_at: .None, deleted_at: .None
+    }
+}
+
+priv fn stored_as(move item: vault.Item, id: str) -> vault.Item {
+    item.id = id.clone()
+    item.organization_id = .Some("org")
+    item.revised_at = "2026-02-02T00:00:00Z"
+    item
+}
+
+priv fn trashed(item: vault.Item) -> vault.Item { vault.Item { deleted_at: .Some("2026-03-03T00:00:00Z"), ..item.clone() } }
+
+priv fn request(query: str, asked_at: u64, state: State) -> Request { Request { query: query.clone(), purpose: .Fill, reason: "", machine: "lab", asked_at, state: state.clone() } }
+
+priv fn names(items: [vault.Item]) -> Vec<str> { [item.name.clone() for item in items] }
+
+priv fn deleted(changes: [Change]) -> Vec<str> {
+    let ids: Vec<str> = []
+    for change in changes { if change is .Delete { id } { ids.push(id.clone()) } }
+    ids
+}
+
+priv fn applied(internal: [vault.Item], changes: [Change]) -> Vec<vault.Item> {
+    let left: Vec<vault.Item> = []
+    for item in internal {
+        let next: Option<vault.Item> = .Some(item.clone())
+        for change in changes {
+            match change {
+                .Update(changed) => if changed.id == item.id { next = .Some(changed.clone()) }
+                .Delete { id } => if id == item.id { next = .None }
+            }
+        }
+        if next is .Some(kept) { left.push(kept.clone()) }
+    }
+    left
+}
+
+test "a site finds its logins, a name finds what holds it, and an exact name leaves out the rest" {
+    let items = [login("1", "GitHub", "https://github.com", "a"), login("2", "GitHub work", "https://git.example.org", "b"), login("3", "Shop", "https://shop.github.com", "c"), login("4", "Lookalike", "https://github.com.evil.test", "d")]
+    assert names(matching(items, "github.com", .Fill)) == ["GitHub", "Shop"]
+    assert names(matching(items, "https://github.com/login", .Fill)) == ["GitHub", "Shop"]
+    assert names(matching(items, " github ", .Fill)) == ["GitHub"]
+    assert names(matching(items, "work", .Fill)) == ["GitHub work"]
+    assert matching(items, "  ", .Fill).is_empty()
+    assert matching([trashed(items[0])], "github.com", .Fill).is_empty()
+    let note = vault.Item { content: .Note, ..items[0].clone() }
+    assert matching([note.clone()], "GitHub", .Fill).is_empty()
+    assert names(matching([note], "GitHub", .Run { command: "gh" })) == ["GitHub"]
+}
+
+test "a copy keeps what an agent uses and names the item it came from" {
+    let source = login("1", "GitHub", "https://github.com", "secret")
+    source.fields = [vault.Field { name: "token", value: .Hidden("t-1") }]
+    let copies = copies_in([stored_as(copy_of(source, .Always), "c1"), source.clone()])
+    assert copies.len() == 1 && copies[0].source == "1" && copies[0].is_copy
+    assert copies[0].item.fields == source.fields && !copies[0].item.favorite && copies[0].item.folder_id.is_none()
+    assert copies[0].item.content == source.content
+}
+
+test "agents may use lasting copies and what the person put in the folder, but not copies meant for one question" {
+    let source = login("1", "GitHub", "https://github.com", "a")
+    let own = login("2", "Shared", "https://shared.example", "b")
+    own.organization_id = .Some("org")
+    let internal = [stored_as(copy_of(source, .Always), "c1"), stored_as(copy_of(source, Term.once(NOW)), "c2")]
+    assert [one.item.id.clone() for one in always_allowed([own, source], internal, "org")] == ["c1", "2"]
+}
+
+test "the folder follows the vault, and once it does there is nothing left to change" {
+    let changed = login("1", "GitHub", "https://github.com", "new")
+    let same = login("2", "Shop", "https://shop.example", "x")
+    let gone = login("3", "Gone", "https://gone.example", "x")
+    let internal = [
+        stored_as(copy_of(login("1", "GitHub", "https://github.com", "old"), .Always), "c1")
+        stored_as(copy_of(same, .Always), "c2")
+        stored_as(copy_of(gone, .Always), "c3")
+        stored_as(copy_of(same, .Once { until: NOW + 5 }), "c4")
+        stored_as(copy_of(same, .Once { until: NOW - 5 }), "c5")
+        stored_as(request("new", NOW - 60, .Waiting).to_item(), "r1")
+        stored_as(request("late", NOW - ANSWER_SECONDS - 1, .Waiting).to_item(), "r2")
+        stored_as(request("answered", NOW - ANSWER_SECONDS - 1, .Denied).to_item(), "r3")
+        stored_as(request("forgotten", NOW - 3 * ANSWER_SECONDS, .Allowed { copy: "c4" }).to_item(), "r4")
+    ]
+    let items = [changed.clone(), same, trashed(gone)]
+    let changes = settle(items, internal, NOW)
+    assert deleted(changes) == ["c3", "c5", "r2", "r4"]
+    let settled = applied(internal, changes)
+    assert copies_in(settled)[0].item.content == changed.content
+    assert settled[0].organization_id == Option<str>.Some("org") && settled[0].revised_at == "2026-02-02T00:00:00Z"
+    assert settle(items, settled, NOW).is_empty()
+}
+
+test "a mark holds no value and goes away once the value changes or the item is gone" {
+    let source = login("1", "GitHub", "https://github.com", "hunter2-hunter2")
+    let mark = Sighting { source: "1", field: "password", machine: "lab", way: .Read, seen_at: NOW }.mark("hunter2-hunter2", "salt")
+    let internal = [stored_as(mark.to_item(), "m")]
+    for field in internal[0].fields { assert !(field.value is .Hidden(text) && text.contains("hunter2")) }
+    assert exposed([source.clone()], internal) == [mark.sighting.clone()] && settle([source.clone()], internal, NOW).is_empty()
+    assert exposed([trashed(source)], internal).len() == 1
+    for changed in [[login("1", "GitHub", "https://github.com", "another")].to_vec(), []] {
+        assert exposed(changed, internal).is_empty()
+        assert deleted(settle(changed, internal, NOW)) == ["m"]
+    }
+}
+
+test "transcripts are searched for long secrets that have no mark yet, also as JSON writes them" {
+    let item = login("1", "GitHub", "https://github.com", "short")
+    item.fields = [vault.Field { name: "token", value: .Hidden("line \"one\"\nline two") }, vault.Field { name: "region", value: .Text("eu-central-1") }]
+    let allowed = Allowed { item, source: "1", term: .Always, is_copy: true }
+    let searched = searched_values([allowed.clone()], [])
+    assert [value.field.clone() for value in searched] == ["token"]
+    assert searched[0].spellings() == [std.bytes.of_str("line \"one\"\nline two"), std.bytes.of_str("line \\\"one\\\"\\nline two")]
+    let mark = Sighting { source: "1", field: "token", machine: "lab", way: .Transcript, seen_at: NOW }.mark("line \"one\"\nline two", "salt")
+    assert searched_values([allowed], [stored_as(mark.to_item(), "m")]).is_empty()
+}
+
+test "a question is the same however it is explained, and waits only for a while" {
+    let first = request("github.com", NOW, .Waiting)
+    assert first.is_same_wish(Request { reason: "another", asked_at: NOW + 9, ..first.clone() })
+    assert !first.is_same_wish(Request { machine: "other", ..first.clone() }) && !first.is_same_wish(Request { purpose: .Print { field: "password" }, ..first.clone() })
+    assert first.is_waiting(NOW + ANSWER_SECONDS) && !first.is_waiting(NOW + ANSWER_SECONDS + 1)
+    let stored = requests_in([stored_as(first.to_item(), "r")])
+    assert requests_in([stored[0].with_state(.Denied)])[0].request.state is .Denied && stored[0].id() == "r"
+}

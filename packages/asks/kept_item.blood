@@ -1,0 +1,27 @@
+namespace asks
+
+/// The organization that a person shares with the agents' own account, and its one collection.
+pub const FOLDER: str = "Agents"
+
+priv const DATA_FIELD: str = "Warden data"
+
+fn hidden(name: str, value: str) -> vault.Field { vault.Field { name: name.clone(), value: .Hidden(value.clone()) } }
+
+fn data_fields<T: std.Json>(kind: str, data: T) -> Vec<vault.Field> { [hidden(vault.INTERNAL_FIELD, kind), hidden(DATA_FIELD, std.json.encode<T>(data))] }
+
+fn without_data_fields(fields: [vault.Field]) -> Vec<vault.Field> { [field.clone() for field in fields if field.name != vault.INTERNAL_FIELD && field.name != DATA_FIELD] }
+
+fn note_with<T: std.Json>(name: str, kind: str, data: T) -> vault.Item {
+    vault.Item {
+        id: "", folder_id: .None, organization_id: .None, name: name.clone(), notes: "Warden keeps this for agents. See Agent access in Warden."
+        favorite: false, reprompt: false, content: .Note, fields: data_fields<T>(kind, data), password_history: []
+        created_at: "", revised_at: "", archived_at: .None, deleted_at: .None
+    }
+}
+
+fn data_in<T: std.Json>(item: vault.Item, kind: str) -> Option<T> {
+    if item.deleted_at.is_some() || item.internal_kind() != Option<str>.Some(kind.clone()) { return .None }
+    let text = item.hidden_field(DATA_FIELD)?
+    let data: Option<T> = try std.json.decode<T>(text)
+    data
+}

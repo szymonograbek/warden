@@ -1,0 +1,167 @@
+/// Passes logins from this machine to Warden's extension. Chrome keeps one `warden` running for the extension,
+/// and that one listens on a socket for the `warden` that got the login.
+namespace warden
+
+@derive(Copy, Eq, Show)
+enum FillOutcome { Filled, NoTab, NoForm }
+
+struct FillResult {
+    outcome: FillOutcome
+    address: str
+    filled: Vec<str>
+}
+
+@derive(std.Json)
+struct ShownCode {
+    code: str
+    /// In Unix milliseconds, as JavaScript counts.
+    until: u64
+}
+
+@derive(std.Json)
+struct FillJob {
+    id: str
+    sites: Vec<str>
+    username: str
+    password: str
+    codes: Vec<ShownCode>
+}
+
+@derive(std.Json)
+priv struct FillReport {
+    id: str
+    outcome: str
+    address: str
+    filled: Vec<str>
+}
+
+priv const LONGEST_JOB: u64 = 64 * 1024
+priv const FROM_BROWSER: u64 = 1
+priv const FROM_ASKER: u64 = 2
+/// The extension keeps filling a login's next steps for five minutes, so it needs codes for that long.
+priv const CODES: u64 = 11
+priv const CODE_SECONDS: u64 = 30
+
+fn fill_job(item: vault.Item, query: str, now: u64, id: str) -> FillJob fails { leases.Trouble } {
+    let .Login(login) = item.content else { fail leases.trouble(.Other, "\"${item.name}\" is not a login.") }
+    let codes: Vec<ShownCode> = []
+    for turn in 0..CODES {
+        let at = now + turn * CODE_SECONDS
+        if (try lookup.one_time_code(item, at)) is .Ok(code) { codes.push(ShownCode { code: code.text, until: (at + code.seconds_left) * 1000 }) }
+    }
+    FillJob { id: id.clone(), sites: sites_of(login, query)?, username: login.username.clone(), password: login.password.clone(), codes }
+}
+
+priv fn sites_of(login: vault.Login, query: str) -> Vec<str> fails { leases.Trouble } {
+    let sites: Vec<str> = []
+    for saved in login.sites { if saved.matching != Option<vault.SiteMatch>.Some(.Never) && site_at(saved.uri) is .Some(found) && !sites.contains(found) { sites.push(found) } }
+    if sites.is_empty() && query.contains(".") && site_at(query) is .Some(asked) { sites.push(asked) }
+    if sites.is_empty() { fail leases.trouble(.Other, "This login has no website saved, so Warden doesn't know where it may be filled. Ask with the website's address instead.") }
+    sites
+}
+
+priv fn site_at(address: str) -> Option<str> {
+    let parsed: Option<std.url.Url> = try std.url.parse(if address.contains("://") { address.clone() } else { "https://$address" })
+    let url = parsed?
+    if url.host.is_empty() || (url.scheme != "https" && url.scheme != "http") { return .None }
+    .Some("${url.scheme}://${site.registrable_domain(url.host) ?? url.host}")
+}
+
+pub fn serve_fills(home: leases.Home) needs { std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, SystemCalls } {
+    if !(std.sys.Fs.exists(home.agents_account_file()) ?? false) { return }
+    let socket = std.path.join(home.browsers_folder(), "${std.sys.Process.pid()}.sock")
+    defer remove_if_present(socket)
+    let _: Option<()> = try pass_on_fills(home, socket)
+}
+
+priv fn pass_on_fills(home: leases.Home, socket: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, SystemCalls } fails { std.sys.IoError, leases.FrameTooLong, std.Malformed } {
+    std.sys.Fs.make_dir_all(home.browsers_folder())?
+    let askers = listen_at(socket)?
+    defer std.sys.Net.close_quiet(move askers)
+    let browser: std.os.Fd = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move browser) }
+    let poller = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    std.sys.Poll.register_fd(mut poller, browser.borrow(), std.sys.Token { raw: FROM_BROWSER }, std.sys.Interest.of(.Readable))?
+    std.sys.Poll.register_fd(mut poller, askers.borrow(), std.sys.Token { raw: FROM_ASKER }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    let is_open = true
+    while is_open {
+        let _ = std.sys.Poll.wait(mut poller, mut events, .None)?
+        for event in events {
+            if event.token.raw == FROM_BROWSER { is_open = false } else if (try std.sys.Unix.accept(askers)) is .Ok(asker) {
+                defer std.sys.Net.close_quiet(move asker)
+                if is_open { is_open = pass_on_one(asker)? }
+            }
+        }
+    }
+}
+
+/// Whether the browser is still there. Nothing comes from it between fills, so then any news means it closed.
+priv fn pass_on_one(asker: std.os.Fd) -> bool needs { std.sys.Stdio, std.sys.Net } fails { std.sys.IoError, leases.FrameTooLong, std.Malformed } {
+    std.sys.Net.set_nonblocking(asker, false)?
+    let .Some(job) = received_frame(asker)? else { return true }
+    defer std.mem.volatile_zero_slice(mut job)
+    write_browser_message(std.text.from_utf8_slice(job)?)?
+    let .Some(report) = browser_message() else { return false }
+    let _: Option<()> = try std.sys.Net.send(asker, leases.frame(report))
+    true
+}
+
+priv fn received_frame(socket: std.os.Fd) -> Option<Vec<u8>> needs { std.sys.Net } fails { std.sys.IoError, leases.FrameTooLong } {
+    let received = std.bytes.Bytes.new()
+    defer received.zeroize()
+    loop {
+        if leases.framed_message(received, LONGEST_JOB)? is .Some(message) { return .Some(message) }
+        if std.sys.Net.recv_upto(socket, mut received, LONGEST_JOB)? == 0 { return .None }
+    }
+}
+
+priv fn open_browser(home: leases.Home) -> Option<std.os.Fd> needs { std.sys.Fs, std.sys.Unix, std.sys.Net } {
+    let sockets: Vec<(i64, str)> = []
+    for entry in std.sys.Fs.list(home.browsers_folder()) ?? [] {
+        let path = std.path.join(home.browsers_folder(), entry.name)
+        if (try std.sys.Fs.stat(path)) is .Ok(found) { sockets.push((found.modified.ns, path)) }
+    }
+    sockets.sort_by { a, b => b.0.cmp(a.0) }
+    for (_, path) in sockets {
+        if (try std.sys.Unix.connect(path)) is .Ok(socket) { return .Some(move socket) }
+        remove_if_present(path)
+    }
+    .None
+}
+
+pub fn require_browser(home: leases.Home) needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { leases.Trouble } {
+    let .Some(socket) = open_browser(home) else { fail no_browser() }
+    std.sys.Net.close_quiet(move socket)
+}
+
+priv fn no_browser() -> leases.Trouble { leases.trouble(.Other, "No Chrome with Warden's extension is open on this machine. Open it, or ask the person to install the extension and, if Chrome uses another profile folder, run `warden login --agents` again with --chrome-folder.") }
+
+fn fill_in_browser(home: leases.Home, job: FillJob) -> FillResult needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { leases.Trouble } {
+    let .Some(socket) = open_browser(home) else { fail no_browser() }
+    defer std.sys.Net.close_quiet(move socket)
+    let text = std.json.encode(job)
+    defer std.text.zeroize(mut text)
+    let report = try {
+        let frame = leases.frame(text)
+        defer frame.zeroize()
+        std.sys.Net.send(socket, frame)?
+        let .Some(answered) = received_frame(socket)? else { fail NotFound {} }
+        std.json.decode<FillReport>(std.text.from_utf8_slice(answered)?)?
+    } catch { _ => fail leases.trouble(.Other, "Chrome closed before the login was filled. Open it and run the command again.") }
+    let outcome: FillOutcome = match report.outcome {
+        "filled" => .Filled
+        "no_tab" => .NoTab
+        _ => .NoForm
+    }
+    FillResult { outcome, address: leases.on_one_line(report.address, 500), filled: report.filled }
+}
+
+fn FillResult.advice(result: FillResult, job: FillJob) -> str {
+    match result.outcome {
+        .Filled => "Filled the ${std.text.join(result.filled, " and ")} at ${result.address}. Press the site's sign-in button yourself. For the next 5 minutes Warden also fills a password or code field that appears after it. Do not read the filled fields."
+        .NoTab => "No open tab is at ${std.text.join(job.sites, " or ")}. Open the login page in Chrome and run the same command again. The person is not asked again."
+        .NoForm => "The page at ${result.address} shows no login form. Open the login page itself and run the same command again. The person is not asked again."
+    }
+}

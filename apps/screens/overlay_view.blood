@@ -46,7 +46,6 @@ priv fn ProofPrompt.title(p: ProofPrompt) -> str {
     match p.purpose {
         .Reveal { .. } => "Confirm it is you"
         .Approve { agent, .. } => "Approve $agent?"
-        .Allow { always, .. } => if always { "Always allow this?" } else { "Allow this once?" }
     }
 }
 
@@ -54,16 +53,14 @@ priv fn Purpose.answer(p: Purpose) -> str {
     match p {
         .Reveal { .. } => "Confirm"
         .Approve { .. } => "Approve"
-        .Allow { always, .. } => if always { "Always allow" } else { "Allow once" }
     }
 }
 
 priv fn draw_proof(mut v: ui.View<Msg>, p: ProofPrompt, biometrics: Biometrics, s: Skin) {
     let detail = match p.purpose {
         .Reveal { .. } => "This item asks for your master password before it shows or copies anything."
-        .Approve { .. } | .Allow { .. } => "Your master password proves that a person is answering, not a program."
+        .Approve { .. } => "Your master password proves that a person is answering, not a program."
     }
-    if p.purpose is .Allow { agent, .. } { claimed(mut v, "agent", "Agent, by the name it gave", agent, std.num.min(v.width() - 72.0, PROOF_WIDTH - 40.0), s) }
     words(mut v, "detail", detail, s.words(13.0, s.muted))
     secret_well(mut v, "password", "Master password", p.password, s, .Proof(.Submit), .Proof(.ToggleReveal), { move c => .Proof(.Password(move c)) })
     problem_line(mut v, "problem", p.progress, s)

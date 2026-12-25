@@ -25,11 +25,9 @@ pub fn Home.new_certificate_file(home: Home) -> str { std.path.join(home.directo
 
 pub fn Home.audit_file(home: Home) -> str { std.path.join(home.directory, "audit.log") }
 
-pub fn Home.relay_file(home: Home) -> str { std.path.join(home.directory, "relay.json") }
+pub fn Home.agents_account_file(home: Home) -> str { std.path.join(home.directory, "agents-account.json") }
 
-pub fn Home.machine_file(home: Home) -> str { std.path.join(home.directory, "machine.json") }
-
-pub fn Home.pairing_file(home: Home) -> str { std.path.join(home.directory, "pairing.json") }
+pub fn Home.agents_certificate_file(home: Home) -> str { std.path.join(home.directory, "agents-ca.pem") }
 
 pub fn Home.browsers_folder(home: Home) -> str { std.path.join(home.directory, "browsers") }
 

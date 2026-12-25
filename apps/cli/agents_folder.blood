@@ -1,0 +1,92 @@
+namespace warden
+
+@derive(std.Json)
+priv struct StoredAccount {
+    account: str
+    user_key: str
+    transcripts_checked_at: u64
+}
+
+pub struct AgentsFolder {
+    live: session.Session
+    open: session.OpenVault
+    transcripts_checked_at: u64
+}
+
+fn server_trouble(refusal: session.Refusal) -> leases.Trouble {
+    match refusal {
+        .SignedOut => leases.trouble(.Other, "The server ended this machine's sign-in. A person has to run `warden login --agents` again.")
+        .OutOfDate => leases.trouble(.Other, "The request changed on the server meanwhile. Run the command again.")
+        .Refused { message } => leases.trouble(.Other, "The server refused: ${leases.on_one_line(message, 300)}")
+        // A web server in front of Vaultwarden answers with a page of its own while Vaultwarden restarts.
+        .Unreadable => leases.trouble(.Offline, "The vault's server is not working right now. Try again in a moment.")
+    }
+}
+
+/// The account file holds the key to the folder, so that agents still work after a restart with nobody there.
+fn AgentsFolder.stored(home: leases.Home) -> AgentsFolder needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { leases.Trouble } {
+    if !(std.sys.Fs.exists(home.agents_account_file()) ?? false) { fail leases.trouble(.NotSignedIn, "This machine is not signed in for agents. In the Warden app, the person opens Agent access and runs the command it shows on this machine.") }
+    try {
+        let stored = std.json.decode<StoredAccount>(std.sys.Fs.read_text(home.agents_account_file())?)?
+        let key = std.enc.base64_decode_vec(std.bytes.of_str(stored.user_key), .Standard)?
+        defer std.mem.volatile_zero_slice(mut key)
+        let live = session.Session.unlock_with_key(session.SavedAccount.from_text(stored.account)?, agents_device(home)?, key)?
+        AgentsFolder { live, open: live.open_vault()?, transcripts_checked_at: stored.transcripts_checked_at }
+    } catch { _ => fail leases.trouble(.Other, "${home.agents_account_file()} cannot be read. A person has to run `warden login --agents` again.") }
+}
+
+fn agents_device(home: leases.Home) -> session.Device needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { leases.Trouble } {
+    session.Device { platform: .CommandLine, name: "Warden for agents", id: device_id(home) catch { _ => fail leases.trouble(.Other, "Warden could not use its files in ${home.directory}.") } }
+}
+
+fn AgentsFolder.save(folder: AgentsFolder, home: leases.Home) needs { std.os.Libc } fails { leases.Trouble } {
+    let key = folder.live.user_key.to_encoded()
+    defer std.mem.volatile_zero_slice(mut key)
+    let text = std.json.encode(StoredAccount { account: folder.live.account.without_items().to_text(), user_key: std.enc.base64_str(key, .Standard), transcripts_checked_at: folder.transcripts_checked_at })
+    defer std.text.zeroize(mut text)
+    write_private(home.agents_account_file(), text)?
+}
+
+fn write_private(path: str, text: str) needs { std.os.Libc } fails { leases.Trouble } {
+    std.os.save_atomic(path, text) catch { std.os.Errno { .. } => fail leases.trouble(.Other, "Warden could not write $path.") }
+}
+
+fn AgentsFolder.send(mut folder: AgentsFolder, request: session.Request) -> session.Response needs { session.Server, std.sys.Random } fails { leases.Trouble } {
+    try { folder.live.perform(request)? } catch {
+        session.Offline { detail } => fail leases.trouble(.Offline, detail)
+        session.UnlockError.WrongPassword | session.UnlockError.Unusable => fail server_trouble(.SignedOut)
+        std.os.Errno { .. } => fail no_random()
+        refusal => fail server_trouble(refusal)
+    }
+}
+
+fn no_random() -> leases.Trouble { leases.trouble(.Other, "This computer gave no random numbers.") }
+
+fn AgentsFolder.read(mut folder: AgentsFolder) needs { session.Server, std.sys.Random } fails { leases.Trouble } {
+    let response = folder.send(session.sync_request())?
+    folder.live.account.sync = session.read_sync(response) catch { refusal => fail server_trouble(refusal) }
+    let open = folder.live.open_vault() catch { refusal => fail server_trouble(refusal) }
+    session.OpenVault.lock(std.mem.replace(mut folder.open, move open))
+}
+
+fn AgentsFolder.revision(mut folder: AgentsFolder) -> str needs { session.Server, std.sys.Random } fails { leases.Trouble } {
+    let response = folder.send(session.revision_request())?
+    session.read_revision(response) catch { refusal => fail server_trouble(refusal) }
+}
+
+fn AgentsFolder.place(folder: AgentsFolder) -> session.SharedFolder fails { leases.Trouble } {
+    for shared in folder.open.shared_folders { if shared.name == asks.FOLDER { return shared.clone() } }
+    fail leases.trouble(.Other, "The Agents folder is not open to this machine yet. The person has to open the Warden app once, and then you can try again.")
+}
+
+fn AgentsFolder.allowed(folder: AgentsFolder) -> Vec<asks.Allowed> fails { leases.Trouble } { asks.always_allowed(folder.open.items, folder.open.internal, folder.place()?.organization) }
+
+fn AgentsFolder.add(mut folder: AgentsFolder, item: vault.Item) -> str needs { session.Server, std.sys.Random } fails { leases.Trouble } {
+    let request = folder.open.create_item_in(folder.place()?, item) catch { _ => fail leases.trouble(.Other, "Warden cannot open the key of the Agents folder.") }
+    let response = folder.send(request)?
+    let stored = folder.open.accept(response) catch { refusal => fail server_trouble(refusal) }
+    stored.id
+}
+
+/// Whatever is left behind, the person's app removes after a while.
+fn AgentsFolder.remove(mut folder: AgentsFolder, id: str) needs { session.Server, std.sys.Random } { let _ = try folder.send(session.delete_forever(id)) }

@@ -6,7 +6,6 @@ pub struct RunOptions {
     pub lease: Option<str>
     pub env_file: Option<str>
     pub variables: Vec<str>
-    pub reason: str
     pub command: Vec<str>
 }
 
@@ -39,19 +38,13 @@ pub fn launch_with(home: leases.Home, lease: str, wanted: [WantedVariable], comm
     launch
 }
 
-pub fn run(home: leases.Home, options: RunOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, pty.PtySys, std.os.Libc, DarwinProcesses } fails { leases.Trouble } {
+pub fn run(home: leases.Home, options: RunOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, pty.PtySys, std.os.Libc } fails { leases.Trouble } {
     if options.command.is_empty() { fail leases.trouble(.Other, "Name the command after --, for example `warden run --env-file .env -- npm start`.") }
     let env_file = options.env_file.clone()
     if env_file.is_none() && options.variables.is_empty() && (std.sys.Fs.exists(".env") ?? false) { env_file = .Some(".env") }
     let wanted = variables_for(env_file, options.variables)?
     let items = referenced_items(wanted)
     let lease = options.lease.clone() ?? std.sys.Env.var(LEASE_VARIABLE) ?? ""
-    if lease.is_empty() && !items.is_empty() && paired_machine(home)? is .Some(machine) {
-        let asking = Asking.begin(machine, keys_ask(wanted, options.command, "", options.reason)?)?
-        say(ASKED)
-        let .Some(answer) = asking.wait(home, LONGEST_ASK_SECONDS)? else { fail leases.trouble(.Other, NOBODY_ANSWERED) }
-        return start(launch_with_answer(wanted, options.command, move answer)?)?
-    }
     let is_own_lease = lease.is_empty() && !items.is_empty()
     if is_own_lease { lease = approve_own_run(home, items, options.command[0])? }
     let launched = try launch_with(home, lease, wanted, options.command)
@@ -62,7 +55,7 @@ pub fn run(home: leases.Home, options: RunOptions) -> u8 needs { std.sys.Fs, std
     }
 }
 
-priv fn start(launch: Launch) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, pty.PtySys, std.os.Libc } fails { leases.Trouble } {
+fn start(launch: Launch) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, pty.PtySys, std.os.Libc } fails { leases.Trouble } {
     let is_at_terminal = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) && std.sys.Stdio.is_tty(2)
     if is_at_terminal { run_in_terminal(launch)? } else { run_piped(launch, std.sys.Stdio.is_tty(0))? }
 }

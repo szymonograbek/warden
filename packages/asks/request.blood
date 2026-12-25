@@ -1,0 +1,60 @@
+namespace asks
+
+priv const REQUEST_KIND: str = "agent request"
+
+pub const ANSWER_SECONDS: u64 = 10 * 60
+/// An agent whose command was cut off finds the answer when it runs the command again.
+priv const PICK_UP_SECONDS: u64 = 10 * 60
+
+@derive(Eq, std.Json)
+pub enum Purpose {
+    Fill
+    Run { command: str }
+    Print { field: str }
+}
+
+@derive(Eq, std.Json)
+pub enum State {
+    Waiting
+    Denied
+    Allowed { copy: str }
+}
+
+@derive(Eq, std.Json)
+pub struct Request {
+    pub query: str
+    pub purpose: Purpose
+    pub reason: str
+    pub machine: str
+    pub asked_at: u64
+    pub state: State
+}
+
+pub struct StoredRequest {
+    pub request: Request
+    priv item: vault.Item
+}
+
+pub fn Request.to_item(request: Request) -> vault.Item { note_with<Request>("Agent request: ${request.query}", REQUEST_KIND, request) }
+
+pub fn requests_in(internal: [vault.Item]) -> Vec<StoredRequest> {
+    let found: Vec<StoredRequest> = []
+    for item in internal { if data_in<Request>(item, REQUEST_KIND) is .Some(request) { found.push(StoredRequest { request, item: item.clone() }) } }
+    found
+}
+
+pub fn StoredRequest.id(stored: StoredRequest) -> str { stored.item.id.clone() }
+
+pub fn StoredRequest.with_state(stored: StoredRequest, state: State) -> vault.Item {
+    vault.Item { fields: data_fields<Request>(REQUEST_KIND, Request { state: state.clone(), ..stored.request.clone() }), ..stored.item.clone() }
+}
+
+pub fn Request.is_same_wish(request: Request, other: Request) -> bool {
+    request.query == other.query && request.purpose == other.purpose && request.machine == other.machine
+}
+
+pub fn Request.is_waiting(request: Request, now: u64) -> bool { request.state is .Waiting && now <= request.asked_at + ANSWER_SECONDS }
+
+pub fn Request.is_over(request: Request, now: u64) -> bool {
+    now > request.asked_at + ANSWER_SECONDS + if request.state is .Waiting { 0 } else { PICK_UP_SECONDS }
+}

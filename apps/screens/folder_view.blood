@@ -1,0 +1,170 @@
+namespace screens
+
+fn draw_item_request(mut v: ui.View<Msg>, r: ItemRequest, picked: Option<str>, p: Page) {
+    let s = p.s
+    question_box(mut v, r.id, r.title(), "On ${r.machine}, asked ${ago(r.asked_at, p.now)}", s, { mut v =>
+        exactly(mut v, "query", "It asks for", r.query, p)
+        if !r.reason.is_empty() { exactly(mut v, "reason", "Reason it gave", r.reason, p) }
+        match r.purpose {
+            .Fill => {}
+            .Run { command } => exactly(mut v, "command", "Command", command, p)
+            .Print { field } => {
+                exactly(mut v, "field", "Field", field, p)
+                draw_warning(mut v, "print", "The agent will see the value itself. Warden then marks it as exposed, so that you can change it.", s)
+            }
+        }
+        draw_item_choices(mut v, r.id, r.choices, picked, p)
+    }, { mut v =>
+        button(mut v, "deny", "Deny", .Plain, s, .Agents(.DenyItem(r.id.clone())))
+        if picked.is_some() {
+            button(mut v, "always", "Always allow", .Plain, s, .Agents(.Allow { request_id: r.id.clone(), always: true }))
+            button(mut v, "once", "Allow once", .Primary, s, .Agents(.Allow { request_id: r.id.clone(), always: false }))
+        }
+    })
+}
+
+priv fn ItemRequest.title(r: ItemRequest) -> str {
+    match r.purpose {
+        .Fill => "An agent wants to sign in"
+        .Run { .. } => "An agent wants to use a key"
+        .Print { .. } => "An agent wants to read a value"
+    }
+}
+
+priv fn exactly(mut v: ui.View<Msg>, key: str, label: str, text: str, p: Page) {
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        words(mut v, "label", label, p.s.words(11.5, p.s.muted))
+        exact_text(mut v, "text", text, p.text_width - 34.0, 13.0, p.s.text, p.s)
+    }
+}
+
+priv fn draw_item_choices(mut v: ui.View<Msg>, request_id: str, choices: Vec<ItemChoice>, picked: Option<str>, p: Page) {
+    let s = p.s
+    if choices.is_empty() {
+        draw_warning(mut v, "none", "Nothing in your vault matches this. Add the item, or deny this.", s)
+        return
+    }
+    if choices.len() == 1 {
+        exactly(mut v, "item", "Item it gets", choices[0].label(), p)
+        return
+    }
+    v.col("items", ui.Box { gap: 6.0 }) { mut v =>
+        words(mut v, "label", "Pick the item it gets", s.words(11.5, s.muted))
+        group_box(mut v, "choices", s) { mut v =>
+            for i in 0..choices.len() {
+                if i > 0 { divider(mut v, "rule $i", s, 14.0) }
+                draw_item_choice(mut v, request_id, choices[i], picked == .Some(choices[i].item_id.clone()), p)
+            }
+        }
+    }
+}
+
+priv fn draw_item_choice(mut v: ui.View<Msg>, request_id: str, choice: ItemChoice, is_picked: bool, p: Page) {
+    let s = p.s
+    let press = Press { min_h: if s.touch { 44.0 } else { 34.0 }, gap: 10.0, pad: pad(14.0, 8.0), hover: s.hover, radius: 0.0 }
+    pressable(mut v, "item ${choice.item_id}", if is_picked { "${choice.label()}, picked" } else { choice.label() }, press, .Agents(.PickItem { request_id: request_id.clone(), item_id: choice.item_id.clone() })) { mut v =>
+        symbol(mut v, "icon", if is_picked { "checkmark.circle.fill" } else { "circle" }, s.pt(18.0), s.pt(14.0), if is_picked { s.accent } else { s.faint })
+        exact_text(mut v, "name", choice.label(), p.text_width - 74.0 - s.pt(18.0), 13.0, s.text, s)
+    }
+}
+
+priv fn ItemChoice.label(choice: ItemChoice) -> str {
+    if choice.username.is_empty() { choice.name.clone() } else { "${choice.name}, ${choice.username}" }
+}
+
+fn draw_warning(mut v: ui.View<Msg>, key: str, text: str, s: Skin) {
+    v.row(key, ui.Box { gap: 6.0, align: .Start }) { mut v =>
+        symbol(mut v, "icon", "exclamationmark.triangle.fill", s.pt(16.0), s.pt(12.0), s.warn)
+        words(mut v, "text", text, s.words(12.5, s.warn))
+    }
+}
+
+fn draw_exposed(mut v: ui.View<Msg>, exposed: Vec<ExposedValue>, p: Page) {
+    let s = p.s
+    titled_group(mut v, "exposed", "Exposed, change these", s) { mut v =>
+        for i in 0..exposed.len() {
+            if i > 0 { divider(mut v, "rule $i", s, 14.0) }
+            draw_entry(mut v, "value $i", "Open", .Quiet, .Agents(.ShowItem(exposed[i].item_id.clone())), s) { mut v =>
+                exact_text(mut v, "name", exposed[i].item_name, p.text_width - 36.0 - s.pt(80.0), 13.0, s.text, s)
+                words(mut v, "how", "${exposed[i].warning()} Seen ${ago(exposed[i].seen_at, p.now)}.", s.words(12.5, s.warn))
+            }
+        }
+    }
+}
+
+fn ExposedValue.warning(value: ExposedValue) -> str {
+    match value.way {
+        .Read => "An agent on ${value.machine} read the ${value.field}. Change it, and this goes away."
+        .Transcript => "The ${value.field} is in an agent's transcript on ${value.machine}. Change it, and this goes away."
+    }
+}
+
+fn draw_allowed(mut v: ui.View<Msg>, folder: AgentsFolder, form: Option<SetupForm>, p: Page) {
+    let s = p.s
+    titled_group(mut v, "allowed", "Always allowed", s) { mut v =>
+        for i in 0..folder.allowed.len() {
+            draw_allowed_item(mut v, folder.allowed[i], p)
+            if folder.setup != .Unknown { divider(mut v, "rule $i", s, 14.0) }
+        }
+        draw_setup(mut v, folder, p)
+    }
+    if form is .Some(open) { draw_setup_form(mut v, open, s) }
+}
+
+priv fn draw_allowed_item(mut v: ui.View<Msg>, item: AllowedItem, p: Page) {
+    let s = p.s
+    let label = ItemChoice { item_id: "", name: item.name.clone(), username: item.username.clone() }.label()
+    if item.can_take_back {
+        draw_entry(mut v, "item ${item.id}", "Take back", .QuietDanger, .Agents(.TakeBack(item.id.clone())), s) { mut v => exact_text(mut v, "name", label, p.text_width - 36.0 - s.pt(100.0), 13.0, s.text, s) }
+        return
+    }
+    v.col("item ${item.id}", ui.Box { gap: 2.0, pad: pad(14.0, 9.0) }) { mut v =>
+        exact_text(mut v, "name", label, p.text_width - 30.0, 13.0, s.text, s)
+        words(mut v, "own", "You put this in the Agents folder yourself.", s.words(12.0, s.muted))
+    }
+}
+
+priv fn draw_setup(mut v: ui.View<Msg>, folder: AgentsFolder, p: Page) {
+    let s = p.s
+    match folder.setup {
+        .Unknown => draw_row_text(mut v, "unknown", "Asking your server…", s)
+        .NotSetUp => v.col("step", ui.Box { gap: 10.0, pad: pad(14.0, 12.0) }) { mut v =>
+            words(mut v, "text", "Agents on any machine can ask here for a login or a key. They get their own account on your server, and it sees only the Agents folder.", s.words(13.0, s.muted))
+            v.row("go", ui.Box { justify: .End }) { mut v => button(mut v, "button", "Set up", .Plain, s, .Agents(.OpenSetup)) }
+        }
+        .WaitingForMachine { command } => draw_command(mut v, "Run this once on the machine where the agents are. It waits for this app to let it in.", command, p)
+        .Ready { command } => draw_command(mut v, "Every agent on a signed-in machine can use what is listed here. To add a machine, run this there.", command, p)
+    }
+}
+
+priv fn draw_command(mut v: ui.View<Msg>, text: str, command: str, p: Page) {
+    let s = p.s
+    v.col("machine", ui.Box { gap: 10.0, pad: pad(14.0, 12.0) }) { mut v =>
+        words(mut v, "text", text, s.words(13.0, s.muted))
+        exact_text(mut v, "command", command, p.text_width - 30.0, 12.0, s.text, s)
+        v.row("copy", ui.Box { justify: .End }) { mut v => button(mut v, "button", "Copy command", .Plain, s, .Agents(.CopyCommand(command.clone()))) }
+    }
+}
+
+priv fn draw_setup_form(mut v: ui.View<Msg>, form: SetupForm, s: Skin) {
+    let tall = s.control_height()
+    v.col("setup form", ui.Box { gap: 10.0 }) { mut v =>
+        words(mut v, "how", "Choose an email address for the agents' own account, one that has no account on your server yet.", s.words(13.0, s.text))
+        well(mut v, "email", s, tall + 6.0) { mut v =>
+            v.field("input", "Email for the agents' account", form.email, input_spec(mut v, s, Blank.of(form.email.is_empty()), tall), { move t => .Agents(.TypeEmail(move t)) })
+            v.on_key(.Enter, ui.Mods {}, .Agents(.SubmitSetup))
+        }
+        problem_line(mut v, "problem", form.progress, s)
+        v.row("answer", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            button(mut v, "cancel", "Cancel", .Plain, s, .Agents(.CloseSetup))
+            button(mut v, "submit", if form.progress is .Working { "One moment…" } else { "Set up" }, .Primary, s, .Agents(.SubmitSetup))
+        }
+    }
+}
+
+priv fn draw_entry(mut v: ui.View<Msg>, key: str, label: str, tone: ButtonTone, move press: Msg, s: Skin, body: (mut ui.View<Msg>) -> ()) {
+    v.row(key, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets { left: 14.0, right: 10.0, top: 9.0, bottom: 9.0 } }) { mut v =>
+        v.col("text", ui.Box { gap: 2.0 }) { mut v => body(mut v) }
+        button(mut v, "act", label, tone, s, move press)
+    }
+}

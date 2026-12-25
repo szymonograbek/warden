@@ -1,0 +1,247 @@
+namespace warden
+
+pub struct AskOptions {
+    pub reason: str
+    pub variables: Vec<str>
+    pub env_file: Option<str>
+    pub printed: Option<str>
+    pub words: Vec<str>
+}
+
+enum Wish {
+    Fill { query: str }
+    Run { variables: Vec<WantedVariable>, command: Vec<str> }
+    Print { field: leases.FieldRef }
+}
+
+priv const LONGEST_SHOWN_COMMAND: u64 = 1000
+priv const HOW_TO_ASK: str = "Name one website, such as `warden ask reddit.com --reason TEXT`, or a command, such as `warden ask --env TOKEN=warden://GitHub/token --reason TEXT -- gh api user`."
+
+pub fn ask_for_secret(home: leases.Home, options: AskOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, pty.PtySys, std.os.Libc } fails { leases.Trouble } {
+    let wish = wish_in(options)?
+    if wish is .Fill { .. } { require_browser(home)? }
+    let folder = AgentsFolder.stored(home)?
+    let machine = std.sys.Env.hostname() ?? "a computer"
+    let granted = provide { AccountRoots(agents_certificate(home)), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(folder.live.account.server) } {
+        folder.read()?
+        mark_transcripts(mut folder, machine)?
+        folder.save(home)?
+        let grants = granted_by_person(mut folder, asks_for(wish, options.reason, machine))?
+        let granted = take(mut folder, wish, grants, machine)?
+        if !(wish is .Fill { .. }) { drop_used(mut folder, grants) }
+        folder.save(home)?
+        (granted, grants)
+    }
+    match granted.0 {
+        .Text(text) => {
+            print(text)?
+            0
+        }
+        .Launch(launch) => start(launch)?
+        .Login(job) => {
+            let filled = fill_in_browser(home, job)?
+            if filled.outcome == .Filled {
+                provide { AccountRoots(agents_certificate(home)), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(folder.live.account.server) } { drop_used(mut folder, granted.1) }
+            }
+            print(filled.advice(job))?
+            if filled.outcome == .Filled { 0 } else { 1 }
+        }
+    }
+}
+
+fn wish_in(options: AskOptions) -> Wish needs { std.sys.Fs } fails { leases.Trouble } {
+    let has_variables = !options.variables.is_empty() || options.env_file.is_some()
+    if options.printed is .Some(named) {
+        if has_variables || !options.words.is_empty() { fail leases.trouble(.Other, "Use --print alone. $HOW_TO_ASK") }
+        return .Print { field: field_from_argument(named)? }
+    }
+    if has_variables {
+        if options.words.is_empty() { fail leases.trouble(.Other, "Name the command after --. $HOW_TO_ASK") }
+        let variables = variables_for(options.env_file, options.variables)?
+        if referenced_items(variables).is_empty() { fail leases.trouble(.Other, "No variable holds a reference such as warden://GitHub/token, so there is nothing to ask for.") }
+        return .Run { variables, command: options.words.clone() }
+    }
+    if options.words.len() != 1 { fail leases.trouble(.Other, HOW_TO_ASK) }
+    .Fill { query: options.words[0].clone() }
+}
+
+fn asks_for(wish: Wish, reason: str, machine: str) -> Vec<asks.Request> needs { std.sys.Clock } {
+    let queries = match wish {
+        .Fill { query } => [query.clone()].to_vec()
+        .Run { variables, .. } => referenced_items(variables)
+        .Print { field } => [field.item.clone()].to_vec()
+    }
+    let purpose: asks.Purpose = match wish {
+        .Fill { .. } => .Fill
+        .Run { command, .. } => .Run { command: leases.on_one_line(std.text.join(command, " "), LONGEST_SHOWN_COMMAND) }
+        .Print { field } => .Print { field: field.field.clone() }
+    }
+    [asks.Request { query: query.clone(), purpose: purpose.clone(), reason: reason.clone(), machine: machine.clone(), asked_at: unix_now(), state: .Waiting } for query in queries]
+}
+
+struct Grant {
+    query: str
+    allowed: asks.Allowed
+    request: Option<str>
+}
+
+struct Pending {
+    wanted: asks.Request
+    id: str
+}
+
+priv fn granted_by_person(mut folder: AgentsFolder, wanted: [asks.Request]) -> Vec<Grant> needs { session.Server, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { leases.Trouble } {
+    let grants: Vec<Grant> = []
+    let pending: Vec<Pending> = []
+    for request in wanted {
+        match granted_already(folder.allowed()?, request)? {
+            .Some(allowed) => {
+                say("warden: \"${leases.on_one_line(allowed.item.name, 200)}\" is always allowed.")
+                grants.push(Grant { query: request.query.clone(), allowed, request: .None })
+            }
+            .None => pending.push(Pending { wanted: request.clone(), id: ask_once(mut folder, request)? })
+        }
+    }
+    if pending.is_empty() { return grants }
+    say("warden: asked the person on all their devices. Waiting for up to 10 minutes. If this is cut off, run the same command again, and it goes on waiting for the same answer.")
+    for one in pending { grants.push(await_answer(mut folder, one, pending)?) }
+    grants
+}
+
+fn granted_already(allowed: [asks.Allowed], request: asks.Request) -> Option<asks.Allowed> fails { leases.Trouble } {
+    let items: Vec<vault.Item> = [one.item.clone() for one in allowed]
+    let matching = asks.matching(items, request.query, request.purpose)
+    if matching.is_empty() { return .None }
+    if matching.len() > 1 { fail leases.trouble(.Other, "Several allowed items match \"${request.query}\". Use the whole name of one: ${std.text.join([leases.on_one_line(item.name, 200) for item in matching], ", ")}.") }
+    for one in allowed { if one.item.id == matching[0].id { return .Some(one.clone()) } }
+    .None
+}
+
+priv fn ask_once(mut folder: AgentsFolder, request: asks.Request) -> str needs { session.Server, std.sys.Random, std.sys.Clock } fails { leases.Trouble } {
+    for stored in asks.requests_in(folder.open.internal) { if stored.request.is_same_wish(request) && !stored.request.is_over(unix_now()) { return stored.id() } }
+    folder.add(request.to_item())?
+}
+
+priv const SAID_NO: str = "The person said no. Do not ask again unless they tell you to."
+priv const NOBODY_ANSWERED: str = "Nobody answered within 10 minutes. Tell the person before you ask again."
+priv const WAIT_SECONDS: i64 = 1
+/// A minute, because the network may change or the server may restart while the person looks for their phone.
+priv const FAILURES_IN_A_ROW: u64 = 60
+
+priv fn await_answer(mut folder: AgentsFolder, pending: Pending, all: [Pending]) -> Grant needs { session.Server, std.sys.Random, std.sys.Clock } fails { leases.Trouble } {
+    let seen = ""
+    let failures: u64 = 0
+    loop {
+        let .Some(stored) = stored_request(folder, pending.id) else { fail leases.trouble(.Other, "The question for \"${pending.wanted.query}\" was taken away. Run the command again if you still need it.") }
+        match stored.request.state {
+            .Allowed { copy } => if allowed_copy(folder, copy) is .Some(allowed) { return Grant { query: pending.wanted.query.clone(), allowed, request: .Some(pending.id.clone()) } }
+            .Denied => {
+                for one in all { folder.remove(one.id) }
+                fail leases.trouble(.LeaseRefused, SAID_NO)
+            }
+            .Waiting => {}
+        }
+        if unix_now() > stored.request.asked_at + asks.ANSWER_SECONDS {
+            for one in all { folder.remove(one.id) }
+            fail leases.trouble(.Other, NOBODY_ANSWERED)
+        }
+        std.sys.Clock.sleep(std.time.seconds(WAIT_SECONDS))
+        match (try read_when_changed(mut folder, seen)) {
+            .Ok(revision) => {
+                seen = revision
+                failures = 0
+            }
+            .Err(trouble) => {
+                failures += 1
+                if trouble.problem != .Offline || failures >= FAILURES_IN_A_ROW { fail trouble }
+            }
+        }
+    }
+}
+
+priv fn read_when_changed(mut folder: AgentsFolder, seen: str) -> str needs { session.Server, std.sys.Random } fails { leases.Trouble } {
+    let revision = folder.revision()?
+    if revision != seen { folder.read()? }
+    revision
+}
+
+priv fn stored_request(folder: AgentsFolder, id: str) -> Option<asks.StoredRequest> {
+    for stored in asks.requests_in(folder.open.internal) { if stored.id() == id { return .Some(stored.clone()) } }
+    .None
+}
+
+priv fn allowed_copy(folder: AgentsFolder, id: str) -> Option<asks.Allowed> {
+    for copy in asks.copies_in(folder.open.internal) { if copy.item.id == id { return .Some(copy.clone()) } }
+    .None
+}
+
+enum Granted {
+    Text(str)
+    Launch(Launch)
+    Login(FillJob)
+}
+
+/// Fails before anything is used up, so that the agent can correct a field name and run the command again without a new question.
+priv fn take(mut folder: AgentsFolder, wish: Wish, grants: [Grant], machine: str) -> Granted needs { session.Server, std.sys.Random, std.sys.Clock } fails { leases.Trouble } {
+    match wish {
+        .Fill { query } => .Login(fill_job(grants[0].allowed.item, query, unix_now(), new_lease_id() catch { _ => fail no_random() })?)
+        .Run { variables, command } => .Launch(launch_with_grants(variables, command, grants, unix_now())?)
+        .Print { field } => {
+            let found = granted_field(grants, field, unix_now())?
+            mark_exposed(mut folder, grants[0].allowed, field.field, .Read, machine)?
+            .Text(found.value)
+        }
+    }
+}
+
+fn granted_field(grants: [Grant], field: leases.FieldRef, now: u64) -> lookup.ItemField fails { leases.Trouble } {
+    for grant in grants { if grant.query == field.item { return lookup.field_named(grant.allowed.item, field.field, now) catch { problem => fail leases.trouble(.Other, problem.explain()) } } }
+    fail leases.trouble(.Other, "Nothing was allowed for \"${field.item}\".")
+}
+
+fn launch_with_grants(variables: [WantedVariable], command: [str], grants: [Grant], now: u64) -> Launch fails { leases.Trouble } {
+    let launch = Launch { program: command[0].clone(), arguments: command[1..].to_vec(), variables: [], hidden: [] }
+    for variable in variables {
+        let value = variable.value.clone()
+        if variable.reference is .Some(reference) {
+            let found = granted_field(grants, reference, now)?
+            value = found.value.clone()
+            if found.is_hidden { launch.hidden.push(HiddenValue { label: variable.name.clone(), value: value.clone() }) }
+        }
+        launch.variables.push(leases.NamedValue { name: variable.name.clone(), value })
+    }
+    launch
+}
+
+priv fn drop_used(mut folder: AgentsFolder, grants: [Grant]) needs { session.Server, std.sys.Random } {
+    for grant in grants {
+        if grant.request is .Some(id) { folder.remove(id) }
+        if grant.allowed.term is .Once { .. } { folder.remove(grant.allowed.item.id) }
+    }
+}
+
+/// Marks first and shows afterwards, so a value that was read is never without its mark.
+priv fn mark_exposed(mut folder: AgentsFolder, allowed: asks.Allowed, field: str, way: asks.Way, machine: str) needs { session.Server, std.sys.Random, std.sys.Clock } fails { leases.Trouble } {
+    if asks.is_marked(asks.marks_in(folder.open.internal), allowed, field) { return }
+    for secret in asks.secrets_of(allowed.item) {
+        if secret.name != field { continue }
+        let salt = std.enc.hex_str(std.sys.Random.bytes(16) catch { std.os.Errno { .. } => fail no_random() })
+        let sighting = asks.Sighting { source: allowed.source.clone(), field: field.clone(), machine: machine.clone(), way, seen_at: unix_now() }
+        let _ = folder.add(sighting.mark(secret.value, salt).to_item())?
+        return
+    }
+}
+
+priv fn mark_transcripts(mut folder: AgentsFolder, machine: str) needs { session.Server, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { leases.Trouble } {
+    let started_at = unix_now()
+    let allowed = folder.allowed()?
+    for value in found_in_transcripts(transcript_folders(), asks.searched_values(allowed, folder.open.internal), folder.transcripts_checked_at) {
+        for one in allowed {
+            if one.source == value.source {
+                mark_exposed(mut folder, one, value.field, .Transcript, machine)?
+                say("warden: the ${leases.on_one_line(value.field, 100)} of \"${leases.on_one_line(one.item.name, 200)}\" is in a transcript on this machine. The person sees this in Warden and can change it.")
+            }
+        }
+    }
+    folder.transcripts_checked_at = started_at
+}

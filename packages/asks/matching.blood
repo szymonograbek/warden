@@ -1,0 +1,19 @@
+namespace asks
+
+/// Items that an agent may mean by a name, a part of one or a website. An exact name leaves out the others.
+pub fn matching(items: [vault.Item], query: str, purpose: Purpose) -> Vec<vault.Item> {
+    let wanted = query.trim()
+    if wanted.is_empty() { return [] }
+    let usable = [item.clone() for item in items if item.deleted_at.is_none() && (!(purpose is .Fill) || item.content is .Login(_))]
+    let named = [item.clone() for item in usable if item.id == wanted || std.text.eq_ignore_ascii_case(item.name.trim(), wanted)]
+    if !named.is_empty() { return named }
+    let found = autofill.logins_for(usable, if wanted.contains("://") { wanted.clone() } else { "https://$wanted/" })
+    let part = std.text.ascii_lower_str(wanted)
+    for item in usable { if std.text.ascii_lower_str(item.name).contains(part) && !has_item(found, item.id) { found.push(item.clone()) } }
+    found
+}
+
+priv fn has_item(items: [vault.Item], id: str) -> bool {
+    for item in items { if item.id == id { return true } }
+    false
+}

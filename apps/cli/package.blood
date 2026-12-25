@@ -4,7 +4,7 @@ Package {
     entry: "warden.main"
     ffi: Ffi { symbols: ["getsockopt", "proc_pidinfo", "setrlimit", "umask"] }
     deps: [
-        Dep { name: "asks", caps: [.Random] }
+        Dep { name: "asks", caps: [.Fs] }
         Dep { name: "bitwarden", caps: [.Random] }
         Dep { name: "cipher" }
         Dep { name: "connection", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

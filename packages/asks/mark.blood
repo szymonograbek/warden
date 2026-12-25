@@ -1,0 +1,92 @@
+namespace asks
+
+priv const MARK_KIND: str = "exposed value"
+/// Shorter values also turn up in a transcript by chance.
+priv const SHORTEST_SEARCHED: u64 = 8
+
+@derive(Copy, Eq, std.Json)
+pub enum Way { Read, Transcript }
+
+@derive(Eq, std.Json)
+pub struct Sighting {
+    pub source: str
+    pub field: str
+    pub machine: str
+    pub way: Way
+    pub seen_at: u64
+}
+
+/// Says that a value was seen, without the value. The digest tells whether it is still the one in use.
+@derive(Eq, std.Json)
+pub struct Mark {
+    pub sighting: Sighting
+    priv salt: str
+    priv digest: str
+}
+
+pub struct StoredMark {
+    pub id: str
+    pub mark: Mark
+}
+
+pub fn Sighting.mark(sighting: Sighting, value: str, salt: str) -> Mark { Mark { sighting: sighting.clone(), salt: salt.clone(), digest: digest_of(value, salt) } }
+
+priv fn digest_of(value: str, salt: str) -> str { std.enc.base64_str(std.crypto.hmac_sha256(std.bytes.of_str(salt), std.bytes.of_str(value)), .Standard) }
+
+pub fn Mark.to_item(mark: Mark) -> vault.Item { note_with<Mark>("Exposed to an agent", MARK_KIND, mark) }
+
+pub fn marks_in(internal: [vault.Item]) -> Vec<StoredMark> {
+    let found: Vec<StoredMark> = []
+    for item in internal { if data_in<Mark>(item, MARK_KIND) is .Some(mark) { found.push(StoredMark { id: item.id.clone(), mark }) } }
+    found
+}
+
+pub fn Mark.is_current(mark: Mark, source: vault.Item) -> bool {
+    for secret in secrets_of(source) { if secret.name == mark.sighting.field && digest_of(secret.value, mark.salt) == mark.digest { return true } }
+    false
+}
+
+pub fn secrets_of(item: vault.Item) -> Vec<lookup.ItemField> {
+    let names: Vec<str> = match item.content {
+        .Login(_) => ["password", "totp"]
+        .Note => [lookup.NOTES_FIELD.clone()]
+        .Card(_) => ["number", "security_code"]
+        .SshKey(_) => [lookup.PRIVATE_KEY_FIELD.clone()]
+        .BankAccount(_) => ["account_number", "pin", "iban"]
+        .Identity(_) | .Passport(_) | .DriversLicense(_) => []
+    }
+    let built_in = vault.Item { fields: [], ..item.clone() }
+    let secrets = [field.clone() for field in lookup.fields_of(built_in) if names.contains(field.name)]
+    for field in item.fields { if field.value is .Hidden(text) && !text.is_empty() { secrets.push(lookup.custom_field(field)) } }
+    secrets
+}
+
+pub struct Searched {
+    pub source: str
+    pub field: str
+    pub value: str
+}
+
+pub fn searched_values(allowed: [Allowed], internal: [vault.Item]) -> Vec<Searched> {
+    let marks = marks_in(internal)
+    let searched: Vec<Searched> = []
+    for one in allowed {
+        for secret in secrets_of(one.item) {
+            if secret.value.len() >= SHORTEST_SEARCHED && !is_marked(marks, one, secret.name) { searched.push(Searched { source: one.source.clone(), field: secret.name.clone(), value: secret.value.clone() }) }
+        }
+    }
+    searched
+}
+
+pub fn is_marked(marks: [StoredMark], allowed: Allowed, field: str) -> bool {
+    for stored in marks { if stored.mark.sighting.source == allowed.source && stored.mark.sighting.field == field && stored.mark.is_current(allowed.item) { return true } }
+    false
+}
+
+pub fn Searched.spellings(searched: Searched) -> Vec<Vec<u8>> {
+    let quoted = std.json.encode<str>(searched.value)
+    defer std.text.zeroize(mut quoted)
+    let plain = std.bytes.of_str(searched.value)
+    let escaped = std.bytes.of_str(quoted[1..quoted.len() - 1])
+    if escaped == plain { [plain] } else { [plain, escaped] }
+}

@@ -73,11 +73,10 @@ pub fn keep_vault(jobs: std.sync.Channel<Job>, done: std.sync.Sink<Done>, folder
             .Err(.Timeout) => {}
             .Err(.Closed) => break
         }
-        let news: Vec<screens.HostMsg> = []
-        if vault.agents_changed(seconds_now()) is .Some(changed) { news.push(changed) }
-        if (provide { At(vault.address_for(.Sync)) } { vault.remote_changed(seconds_now()) }) is .Some(changed) { news.push(changed) }
-        if !news.is_empty() {
-            let _ = done.send(Done { lock_count, answer: client.Answer { replies: news, sync_next: false }, biometrics: usable_biometrics(), was_asked: false, used_at: vault.used_at })
+        let news = provide { At(vault.address_for(.Sync)) } { vault.folder_changed(seconds_now()) }
+        if vault.agents_changed(seconds_now()) is .Some(changed) { news.replies.push(changed) }
+        if !news.replies.is_empty() || news.sync_next {
+            let _ = done.send(Done { lock_count, answer: move news, biometrics: usable_biometrics(), was_asked: false, used_at: vault.used_at })
             NativeSys.wake()
         }
     }

@@ -1,0 +1,85 @@
+namespace warden
+
+priv fn login_item(id: str, name: str, uri: str) -> vault.Item {
+    vault.Item {
+        id: id.clone(), folder_id: .None, organization_id: .Some("org"), name: name.clone(), notes: "", favorite: false, reprompt: false
+        content: .Login(vault.Login { username: "ada", password: "made-up-password", password_revised_at: .None, totp: "", sites: if uri.is_empty() { [] } else { [vault.Site { uri: uri.clone(), matching: .None }] }, autofill_on_page_load: .None, http_authentication: .None, passkeys: [] })
+        fields: [vault.Field { name: "token", value: .Hidden("made-up-token") }], password_history: [], created_at: "", revised_at: "", archived_at: .None, deleted_at: .None
+    }
+}
+
+priv fn allowed(id: str, name: str) -> asks.Allowed { asks.Allowed { item: login_item(id, name, "https://good.example"), source: id.clone(), term: .Always, is_copy: true } }
+
+priv fn options(move words: Vec<str>) -> AskOptions { AskOptions { reason: "", variables: [], env_file: .None, printed: .None, words } }
+
+priv fn is_refused(options: AskOptions) -> bool needs { std.sys.Fs } { (try wish_in(options)).is_err() }
+
+test "the words after ask are a website, or a command when there are variables" {
+    provide { std.sys.MemFs } {
+        assert wish_in(options(["reddit.com"]))? is .Fill { query } && query == "reddit.com"
+        assert is_refused(options([])) && is_refused(options(["gh", "api"]))
+        let command = AskOptions { variables: ["TOKEN=warden://GitHub/token"], ..options(["gh", "api"]) }
+        assert wish_in(command)? is .Run { command, .. } && command == ["gh", "api"]
+        assert is_refused(AskOptions { words: [], ..command.clone() })
+        assert is_refused(AskOptions { variables: ["PLAIN=1"], ..command.clone() })
+        assert wish_in(AskOptions { printed: .Some("GitHub/token"), ..options([]) })? is .Print { field } && field.item == "GitHub" && field.field == "token"
+        assert is_refused(AskOptions { printed: .Some("GitHub/token"), ..options(["gh"]) })
+    }
+}
+
+test "options may follow the website, and everything after -- belongs to the command" {
+    let Words.Ask { reason, words, .. } = cli.parse<Words>(["ask", "reddit.com", "--reason", "read"])? else { assert false }
+    assert reason == "read" && words == ["reddit.com"]
+    let Words.Ask { env, words: command, .. } = cli.parse<Words>(["ask", "--env", "T=warden://A/b", "--", "gh", "--reason", "-x"])? else { assert false }
+    assert env == ["T=warden://A/b"] && command == ["gh", "--reason", "-x"]
+}
+
+test "each item is asked for once, however many of its fields a command needs" {
+    provide { std.sys.Host } {
+        let wish = provide { std.sys.MemFs } { wish_in(AskOptions { variables: ["A=warden://GitHub/token", "B=warden://GitHub/password", "C=warden://Shop/password"], ..options(["run"]) })? }
+        let wanted = asks_for(wish, "why", "lab")
+        assert [request.query.clone() for request in wanted] == ["GitHub", "Shop"]
+        assert wanted[0].purpose is .Run { command } && command == "run"
+    }
+}
+
+test "an allowed item needs no question, and several that match are named" {
+    let request = asks.Request { query: "git", purpose: .Print { field: "token" }, reason: "", machine: "lab", asked_at: NOW, state: .Waiting }
+    assert granted_already([allowed("1", "GitHub"), allowed("2", "Shop")], request)? is .Some(found) && found.item.id == "1"
+    assert granted_already([allowed("2", "Shop")], request)?.is_none()
+    assert (try granted_already([allowed("1", "GitHub"), allowed("2", "GitLab")], request)) is .Err(trouble) && trouble.message.contains("GitHub, GitLab")
+}
+
+test "a command gets its values and hides the secret ones, and a wrong field names the right ones" {
+    let grants = [Grant { query: "GitHub", allowed: allowed("1", "GitHub"), request: .None }]
+    let variables = [variable_from_option("TOKEN=warden://GitHub/token")?, variable_from_option("NAME=warden://GitHub/username")?, variable_from_option("PLAIN=1")?]
+    let launch = launch_with_grants(variables, ["gh", "api"], grants, NOW)?
+    assert launch.program == "gh" && launch.arguments == ["api"]
+    assert [variable.value.clone() for variable in launch.variables] == ["made-up-token", "ada", "1"]
+    assert [hidden.label.clone() for hidden in launch.hidden] == ["TOKEN"]
+    let wrong = [variable_from_option("TOKEN=warden://GitHub/tokn")?]
+    assert (try launch_with_grants(wrong, ["gh"], grants, NOW)) is .Err(trouble) && trouble.message.contains("token") && !trouble.message.contains("made-up")
+}
+
+test "a login is filled only at its own sites, and one without a site where it was asked for" {
+    assert fill_job(login_item("1", "Shop", "https://login.good.example/a"), "evil.example", NOW, "id")?.sites == ["https://good.example"]
+    assert fill_job(login_item("1", "Shop", "http://localhost:3000"), "Shop", NOW, "id")?.sites == ["http://localhost"]
+    assert fill_job(login_item("1", "Shop", ""), "good.example", NOW, "id")?.sites == ["https://good.example"]
+    assert (try fill_job(login_item("1", "Shop", ""), "Shop", NOW, "id")).is_err()
+}
+
+priv fn searched(value: str) -> asks.Searched { asks.Searched { source: value.clone(), field: "token", value: value.clone() } }
+
+test "values are found in transcripts at any depth and across pieces, and other files are left alone" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/t/project/agents")?
+        let filler = std.text.repeat("x", 4 * 1024 * 1024 - 6)
+        std.sys.write_text("/t/project/a.jsonl", "${filler}secret-across\n")?
+        std.sys.write_text("/t/project/agents/b.jsonl", "{\"text\":\"say \\\"secret-quoted\\\" \"}")?
+        std.sys.write_text("/t/project/notes.txt", "secret-elsewhere")?
+        let values = [searched("secret-across"), searched("\"secret-quoted\""), searched("secret-elsewhere"), searched("secret-nowhere")]
+        let found = [value.value.clone() for value in found_in_transcripts(["/t", "/missing"], values, 0)]
+        assert found.len() == 2 && found.contains("secret-across") && found.contains("\"secret-quoted\"")
+        assert found_in_transcripts(["/t"], values, 9_000_000_000).is_empty()
+    }
+}

@@ -30,6 +30,7 @@ priv fn draw_item_page(mut v: ui.View<Msg>, item: vault.Item, m: Session, p: Pag
     v.scroll("page ${item.id}", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, right: 24.0, top: 4.0, bottom: 32.0 + p.s.foot } }) { mut v =>
         v.col("content", ui.Box { max_w: PAGE_WIDTH, gap: 16.0 }) { mut v =>
             draw_header(mut v, item, m, p.s)
+            for i in 0..m.shared.exposed.len() { if m.shared.exposed[i].item_id == item.id { draw_warning(mut v, "exposed $i", m.shared.exposed[i].warning(), p.s) } }
             draw_main_groups(mut v, item, m, p)
             if item.content is .Login(l) {
                 draw_sites(mut v, l, p.s)

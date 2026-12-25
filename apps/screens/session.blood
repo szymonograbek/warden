@@ -30,7 +30,7 @@ fn Session.update(mut s: Session, move msg: Msg, now: i64, input: InputStyle) ->
         .Host(h) => s.hear(move h, now)
         .Browse(b) => s.browse(move b, now, input)
         .Edit(e) => s.edit(move e, now)
-        .Agents(a) => s.answer_agent(move a)
+        .Agents(a) => s.answer_agent(move a, now)
         .Proof(p) => s.prove(move p)
         .Gate(_) | .Quick(_) | .DragSidebar(_) | .DropSidebar(_) => []
     }
@@ -62,12 +62,12 @@ fn Session.hear(mut s: Session, move msg: HostMsg, now: i64) -> Vec<Effect> {
             s.say(reason, "", .Problem, now)
         }
         .AgentsChanged(agents) => s.agents = move agents
-        .RemoteChanged(remote) => {
-            s.picked_logins = [picked.clone() for picked in s.picked_logins if remote.has_request(picked.request_id)]
-            s.remote = move remote
+        .FolderChanged(folder) => {
+            s.picked_items = [picked.clone() for picked in s.picked_items if folder.request(picked.request_id).is_some()]
+            s.shared = move folder
         }
-        .RemoteDone => s.remote_form = .None
-        .RemoteFailed(reason) => if s.remote_form is .Some(form) && form.progress is .Working { s.remote_form = .Some(RemoteForm { progress: .Refused(reason), ..form.clone() }) } else { s.say(reason, "", .Problem, now) }
+        .FolderSetUp => s.setup_form = .None
+        .FolderFailed(reason) => if s.setup_form is .Some(form) && form.progress is .Working { s.setup_form = .Some(SetupForm { progress: .Refused(reason), ..form.clone() }) } else { s.say(reason, "", .Problem, now) }
         .ProofAccepted => return s.proof_accepted(now)
         .ProofRefused(reason) => {
             s.with_prompt { mut p => p.progress = .Refused(reason.clone()) }
@@ -408,7 +408,7 @@ fn Session.copy_part(mut s: Session, item: vault.Item, part: Part, now: i64) -> 
     [.Copy { text: move text, clear_after_seconds: if secret { .Some(CLIPBOARD_SECONDS) } else { .None } }]
 }
 
-fn Session.answer_agent(mut s: Session, move msg: AgentMsg) -> Vec<Effect> {
+fn Session.answer_agent(mut s: Session, move msg: AgentMsg, now: i64) -> Vec<Effect> {
     match move msg {
         .Approve(id) => {
             for request in s.agents.requests {
@@ -431,78 +431,77 @@ fn Session.answer_agent(mut s: Session, move msg: AgentMsg) -> Vec<Effect> {
             s.agents.leases = [l.clone() for l in s.agents.leases if l.id != id]
             [.Revoke(move id)]
         }
-        .PickLogin { request_id, item_id } => {
-            s.picked_logins = [picked.clone() for picked in s.picked_logins if picked.request_id != request_id]
-            s.picked_logins.push(PickedLogin { request_id, item_id })
+        .PickItem { request_id, item_id } => {
+            s.picked_items = [picked.clone() for picked in s.picked_items if picked.request_id != request_id]
+            s.picked_items.push(PickedItem { request_id, item_id })
             []
         }
-        .AllowOnce(id) => s.allow(id, false)
-        .AllowAlways(id) => s.allow(id, true)
-        .DenyRemote(id) => {
-            s.remote.requests = [r.clone() for r in s.remote.requests if r.id != id]
-            [.DenyRemote(move id)]
+        .Allow { request_id, always } => s.allow(request_id, always, now)
+        .DenyItem(id) => {
+            s.drop_request(id)
+            [.DenyItem(move id)]
         }
         .TakeBack(id) => {
-            s.remote.allowed = [rule.clone() for rule in s.remote.allowed if rule.id != id]
+            s.shared.allowed = [allowed.clone() for allowed in s.shared.allowed if allowed.id != id]
             [.TakeBack(move id)]
         }
-        .RemoveMachine(id) => {
-            s.remote.machines = [machine.clone() for machine in s.remote.machines if machine.id != id]
-            [.RemoveMachine(move id)]
+        .ShowItem(id) => {
+            s.place = if s.catalog.find(id) is .Some(ix) { place_of(s.catalog.items[ix]) } else { return [] }
+            s.query = ""
+            s.list_offset = 0.0
+            s.leave(.Select(move id))
         }
-        .OpenForm(kind) => {
-            s.remote_form = .Some(RemoteForm { kind })
-            [.Focus(.RemoteForm)]
+        .OpenSetup => {
+            s.setup_form = .Some(SetupForm {})
+            [.Focus(.AgentsEmail)]
         }
-        .CloseForm => {
-            s.remote_form = .None
+        .CloseSetup => {
+            s.setup_form = .None
             []
         }
-        .TypeInForm(text) => {
-            if s.remote_form is .Some(form) && !(form.progress is .Working) { s.remote_form = .Some(RemoteForm { kind: form.kind, text }) }
+        .TypeEmail(email) => {
+            if s.setup_form is .Some(form) && !(form.progress is .Working) { s.setup_form = .Some(SetupForm { email }) }
             []
         }
-        .SubmitForm => s.submit_remote_form()
-        .CopyCommand(text) => [.Copy { text, clear_after_seconds: .None }]
-    }
-}
-
-priv fn Session.submit_remote_form(mut s: Session) -> Vec<Effect> {
-    let .Some(form) = s.remote_form.clone() else { return [] }
-    if form.progress is .Working || form.text.trim().is_empty() { return [] }
-    s.remote_form = .Some(RemoteForm { progress: .Working, ..form.clone() })
-    match form.kind {
-        .AgentsEmail => [.SetUpRemote { email: form.text.clone() }]
-        .MachineCode => [.AddMachine { code: form.text.clone() }]
-    }
-}
-
-priv fn Session.allow(mut s: Session, id: str, always: bool) -> Vec<Effect> {
-    for request in s.remote.requests {
-        if request.id != id { continue }
-        let given: Given = match request.wish {
-            .Login { .. } => .Login { item_id: s.picked_login(request) ?? return [] }
-            .Keys { can_be_always, .. } => if always && !can_be_always { return [] } else { .Keys }
-            .Impossible { .. } => return []
+        .SubmitSetup => {
+            let .Some(form) = s.setup_form.clone() else { return [] }
+            if form.progress is .Working || form.email.trim().is_empty() { return [] }
+            s.setup_form = .Some(SetupForm { progress: .Working, ..form.clone() })
+            [.SetUpFolder { email: form.email.trim().clone() }]
         }
-        s.overlay = .Proof(ProofPrompt { purpose: .Allow { request_id: id.clone(), given, always, agent: request.agent.clone() } })
-        return [.Focus(.ProofPassword)]
+        .CopyCommand(text) => {
+            s.say("Command copied", "", .Done, now)
+            [.Copy { text, clear_after_seconds: .None }]
+        }
     }
-    []
 }
 
-pub fn Session.picked_login(s: Session, request: RemoteRequest) -> Option<str> {
-    let .Login { choices, .. } = request.wish else { return .None }
-    for picked in s.picked_logins {
+priv fn place_of(item: vault.Item) -> Place {
+    if item.deleted_at.is_some() { return .Trash }
+    if item.archived_at.is_some() { .Archive } else { .All }
+}
+
+priv fn Session.drop_request(mut s: Session, id: str) { s.shared.requests = [request.clone() for request in s.shared.requests if request.id != id] }
+
+priv fn Session.allow(mut s: Session, request_id: str, always: bool, now: i64) -> Vec<Effect> {
+    let request = s.shared.request(request_id) ?? return []
+    let item_id = s.picked_item(request) ?? return []
+    s.drop_request(request_id)
+    s.say(if always { "Always allowed" } else { "Allowed once" }, "", .Done, now)
+    [.Allow { request_id: request_id.clone(), item_id, always }]
+}
+
+pub fn Session.picked_item(s: Session, request: ItemRequest) -> Option<str> {
+    for picked in s.picked_items {
         if picked.request_id != request.id { continue }
-        for choice in choices { if choice.item_id == picked.item_id { return .Some(choice.item_id.clone()) } }
+        for choice in request.choices { if choice.item_id == picked.item_id { return .Some(choice.item_id.clone()) } }
     }
-    if choices.len() == 1 { .Some(choices[0].item_id.clone()) } else { .None }
+    if request.choices.len() == 1 { .Some(request.choices[0].item_id.clone()) } else { .None }
 }
 
-pub fn RemoteAccess.has_request(remote: RemoteAccess, id: str) -> bool {
-    for request in remote.requests { if request.id == id { return true } }
-    false
+pub fn AgentsFolder.request(folder: AgentsFolder, id: str) -> Option<ItemRequest> {
+    for request in folder.requests { if request.id == id { return .Some(request.clone()) } }
+    .None
 }
 
 fn Session.prove(mut s: Session, move msg: ProofMsg) -> Vec<Effect> {
@@ -526,7 +525,6 @@ priv fn ProofPrompt.send(mut p: ProofPrompt, move proof: Proof) -> Effect {
     match p.purpose {
         .Reveal { .. } => .CheckProof(move proof)
         .Approve { request_id, .. } => .Approve { request_id: request_id.clone(), proof: move proof }
-        .Allow { request_id, given, always, .. } => .Allow { request_id: request_id.clone(), given: given.clone(), always, proof: move proof }
     }
 }
 
@@ -548,10 +546,6 @@ priv fn Session.proof_accepted(mut s: Session, now: i64) -> Vec<Effect> {
                 .Approve { request_id, agent } => {
                     s.agents.requests = [r.clone() for r in s.agents.requests if r.id != request_id]
                     s.say("Approved for $agent", "", .Done, now)
-                }
-                .Allow { request_id, always, .. } => {
-                    s.remote.requests = [r.clone() for r in s.remote.requests if r.id != request_id]
-                    s.say(if always { "Always allowed" } else { "Allowed once" }, "", .Done, now)
                 }
             }
         }

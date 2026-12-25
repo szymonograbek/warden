@@ -15,16 +15,18 @@ pub fn draw_agents(mut v: ui.View<Msg>, m: Session, p: Page, b: ui.Box) {
                 }
                 if m.waiting_requests() == 0 { draw_quiet(mut v, "none", "No agent is waiting for an answer.", s) }
                 for request in a.requests { if request.access == .ConnectBrowser { draw_connection(mut v, request, p) } else { draw_request(mut v, request, p) } }
-                for request in m.remote.requests { draw_remote_request(mut v, request, m.picked_login(request), p) }
-                titled_group(mut v, "leases", "Can use items now", s) { mut v =>
-                    if a.leases.is_empty() { draw_row_text(mut v, "none", "No agent has access.", s) }
-                    for i in 0..a.leases.len() {
-                        if i > 0 { divider(mut v, "rule $i", s, 14.0) }
-                        draw_lease(mut v, a.leases[i], p)
+                for request in m.shared.requests { draw_item_request(mut v, request, m.picked_item(request), p) }
+                if !m.shared.exposed.is_empty() { draw_exposed(mut v, m.shared.exposed, p) }
+                if !a.leases.is_empty() || m.shared.allowed.is_empty() {
+                    titled_group(mut v, "leases", "Can use items now", s) { mut v =>
+                        if a.leases.is_empty() { draw_row_text(mut v, "none", "No agent has access.", s) }
+                        for i in 0..a.leases.len() {
+                            if i > 0 { divider(mut v, "rule $i", s, 14.0) }
+                            draw_lease(mut v, a.leases[i], p)
+                        }
                     }
                 }
-                draw_machines(mut v, m.remote, m.remote_form, p)
-                if !m.remote.allowed.is_empty() { draw_allowed(mut v, m.remote.allowed, m.remote.problem, p) }
+                draw_allowed(mut v, m.shared, m.setup_form, p)
                 if !a.activity.is_empty() {
                     titled_group(mut v, "activity", "Recent activity", s) { mut v =>
                         for i in 0..a.activity.len() {
@@ -38,7 +40,7 @@ pub fn draw_agents(mut v: ui.View<Msg>, m: Session, p: Page, b: ui.Box) {
     }
 }
 
-fn Session.waiting_requests(m: Session) -> u64 { m.agents.requests.len() + m.remote.requests.len() }
+fn Session.waiting_requests(m: Session) -> u64 { m.agents.requests.len() + m.shared.requests.len() }
 
 priv fn draw_quiet(mut v: ui.View<Msg>, key: str, text: str, s: Skin) {
     group_box(mut v, key, s) { mut v => draw_row_text(mut v, "text", text, s) }

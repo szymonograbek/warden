@@ -14,6 +14,23 @@ pub enum Words {
         email: str,
         @cli.Command(value_name: "PATH", help: "Certificate to trust when the server uses its own")
         ca_file: Option<str>,
+        @cli.Command(help: "Sign this machine in to the agents' own account, so that its agents can use `warden ask`. The Warden app shows this command filled in")
+        agents: cli.Toggle,
+        @cli.Command(value_name: "PATH", help: "With --agents: profile folder of a Chrome that was started with --user-data-dir")
+        chrome_folder: Vec<str>,
+    }
+    /// Use a login or a key from the Agents folder. Asks the person first when it isn't there, and waits
+    Ask {
+        @cli.Command(value_name: "TEXT", default: "", help: "What it is for. The person decides by it")
+        reason: str,
+        @cli.Command(value_name: "NAME=VALUE", help: "Run the command with this variable, such as TOKEN=warden://GitHub/token")
+        env: Vec<str>,
+        @cli.Command(value_name: "PATH", help: "Run the command with the variables and references in this file")
+        env_file: Option<str>,
+        @cli.Command(value_name: "ITEM/FIELD", help: "Print a value. It ends up in the transcript, so Warden marks it as exposed. Use --env instead when you can")
+        print: Option<str>,
+        @cli.Command(positional: true, value_name: "SITE | -- COMMAND", help: "A website to sign in to in the open Chrome, such as reddit.com. With --env, the command after --")
+        words: Vec<str>,
     }
     /// Unlock the vault, also without a connection
     Unlock {
@@ -100,24 +117,6 @@ pub enum Words {
     }
     /// Lend items to an agent for a limited time
     Lease { action: LeaseWords }
-    /// Let agents on this computer ask for logins and keys. Shows a code to enter in the Warden app
-    Pair {
-        @cli.Command(positional: true, value_name: "SERVER", help: "Address of the vault, such as https://vault.example.com")
-        server: str,
-        @cli.Command(value_name: "TEXT", help: "Name to show on your devices. The default is the computer's name")
-        name: Option<str>,
-        @cli.Command(value_name: "PATH", help: "Certificate to trust when the server uses its own")
-        ca_file: Option<str>,
-        @cli.Command(value_name: "PATH", help: "Profile folder of a Chrome that was started with --user-data-dir")
-        chrome_folder: Vec<str>,
-    }
-    /// Ask the person to sign this computer's Chrome in to a site. Prints how it ended, never the password
-    SignIn {
-        @cli.Command(positional: true, value_name: "ADDRESS", help: "The login page, such as https://example.com/login")
-        address: str,
-        @cli.Command(value_name: "TEXT", help: "What the login is for. The person decides by it")
-        reason: str,
-    }
     /// Run a command with secrets in its environment, hidden from its output
     Run {
         @cli.Command(value_name: "ID", help: "Approved lease to use. The default is the variable WARDEN_LEASE")
@@ -126,8 +125,6 @@ pub enum Words {
         env_file: Option<str>,
         @cli.Command(value_name: "NAME=VALUE", help: "Set one variable, such as TOKEN=warden://GitHub/token")
         env: Vec<str>,
-        @cli.Command(value_name: "TEXT", default: "", help: "What the secrets are for. A paired computer shows it to the person")
-        reason: str,
         @cli.Command(positional: true, value_name: "COMMAND", help: "Put it after --. Its exit status is passed on, and 125 means that Warden failed", trailing_var_arg: true, allow_hyphen_values: true)
         command: Vec<str>,
     }
@@ -135,8 +132,6 @@ pub enum Words {
     Env { action: EnvWords }
     /// Use the vault's keys with ssh and git
     Ssh { action: SshWords }
-    /// Carry agents' asks between machines and your devices, on the server of the vault
-    Relay { action: RelayWords }
     /// Serve the Model Context Protocol on standard input and output
     Mcp
     /// Run the background agent in this terminal
@@ -246,29 +241,6 @@ pub enum EnvWords {
     }
 }
 
-/// Carry agents' asks between machines and your devices
-@derive(cli.Command)
-pub enum RelayWords {
-    /// Run the relay in this terminal
-    Serve {
-        @cli.Command(value_name: "ADDRESS", default: "127.0.0.1:8087", help: "Where the web server in front of it finds it")
-        listen: str,
-    }
-    /// Make the agents' account. The Warden app shows this command filled in
-    Setup {
-        @cli.Command(positional: true, value_name: "SERVER")
-        server: str,
-        @cli.Command(positional: true, value_name: "EMAIL")
-        email: str,
-        @cli.Command(positional: true, value_name: "KEY")
-        key: str,
-        @cli.Command(help: "The account exists. Type its master password")
-        registered: cli.Toggle,
-        @cli.Command(value_name: "PATH", help: "Certificate to trust when the server uses its own")
-        ca_file: Option<str>,
-    }
-}
-
 /// Use the vault's keys with ssh and git
 @derive(Copy, cli.Command)
 pub enum SshWords {
@@ -283,7 +255,10 @@ priv fn print_ssh_setup(home: leases.Home) needs { std.sys.Stdio } fails { lease
 
 priv fn obey(home: leases.Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, pty.PtySys, std.os.Libc, SystemCalls, DarwinProcesses } fails { leases.Trouble } {
     match words {
-        .Login { server, email, ca_file } => login(home, server, email, ca_file)?
+        .Login { server, email, ca_file, agents, chrome_folder } => if agents.on {
+            log_agents_in(home, AgentsLogin { server: server.clone(), email: email.clone(), certificate_file: ca_file.clone(), browser_folders: chrome_folder.clone() })?
+        } else { login(home, server, email, ca_file)? }
+        .Ask { reason, env, env_file, print, words } => return ask_for_secret(home, AskOptions { reason: reason.clone(), variables: env.clone(), env_file: env_file.clone(), printed: print.clone(), words: words.clone() })?
         .Unlock { for_ } => unlock(home, if for_ is .Some(limit) { .Some(limit.seconds) } else { .None })?
         .Lock => {
             let _ = leases.ask(home, .Lock)?
@@ -326,32 +301,17 @@ priv fn obey(home: leases.Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.
         .Restore { item } => save(home, .RestoreItem { item: item.clone(), password: type_master_password()? })?
         .Password { length, no_symbols } => print(new_password(length, !no_symbols.on)?)?
         .Lease { action } => return obey_lease(home, action)?
-        .Pair { server, name, ca_file, chrome_folder } => pair(home, PairOptions { server: server.clone(), name: name.clone(), certificate_file: ca_file.clone(), browser_folders: chrome_folder.clone() })?
-        .SignIn { address, reason } => return sign_in_here(home, address, reason)?
-        .Run { lease, env_file, env, reason, command } => return run(home, RunOptions { lease: lease.clone(), reason: reason.clone(), env_file: env_file.clone(), variables: env.clone(), command: command.clone() })?
+        .Run { lease, env_file, env, command } => return run(home, RunOptions { lease: lease.clone(), env_file: env_file.clone(), variables: env.clone(), command: command.clone() })?
         .Env { action } => match action {
             .Init { file } => init_env_file(file)?
             .Add { name, field, file } => add_to_env_file(home, file, name, field)?
             .Import { names, item, file } => import_env_file(home, file, item, names)?
         }
         .Ssh { .. } => print_ssh_setup(home)?
-        .Relay { action: .Serve { listen } } => serve_relay(home, listen)?
-        .Relay { action: .Setup { server, email, key, registered, ca_file } } => set_up_relay(home, RelaySetup { server: server.clone(), email: email.clone(), key: key.clone(), is_registered: registered.on, certificate_file: ca_file.clone() })?
         .Mcp => serve_mcp(home)?
         .Agent => serve(home)?
     }
     0
-}
-
-priv fn sign_in_here(home: leases.Home, address: str, reason: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, DarwinProcesses } fails { leases.Trouble } {
-    let machine = require_paired(home)?
-    require_browser(home)?
-    let asking = Asking.begin(machine, login_ask(address, reason)?)?
-    say(ASKED)
-    let .Some(answer) = asking.wait(home, LONGEST_ASK_SECONDS)? else { fail leases.trouble(.Other, NOBODY_ANSWERED) }
-    let result = sign_in_browser(home, address, move answer)?
-    print(result.advice())?
-    if result.outcome == .SignedIn { 0 } else { 1 }
 }
 
 priv fn obey_lease(home: leases.Home, action: LeaseWords) -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { leases.Trouble } {
@@ -380,7 +340,7 @@ pub fn main() -> u8 {
         cli.run_as<Words>("warden", VERSION) { words =>
             try { obey(leases.Home.find()?, words)? } catch { problem => {
                 say("warden: ${problem.message}")
-                if words is .Run { .. } { if problem.problem is .CommandNotFound { NOT_FOUND } else { NOT_STARTED } } else { 1 }
+                if words is .Run { .. } | .Ask { .. } { if problem.problem is .CommandNotFound { NOT_FOUND } else { NOT_STARTED } } else { 1 }
             } }
         }
     }

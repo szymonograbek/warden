@@ -2,13 +2,10 @@ namespace warden
 
 priv fn arguments(text: str) -> std.json.Value fails { std.json.Bad } { std.json.decode<std.json.Value>(text)? }
 
-priv fn answer_to(line: str) -> str needs { std.sys.Host, DarwinProcesses } {
-    let open = OpenAsks.new()
-    answer_line(leases.Home { directory: "/nowhere" }, line, mut open) ?? ""
-}
+priv fn answer_to(line: str) -> str needs { std.sys.Host } { answer_line(leases.Home { directory: "/nowhere" }, line) ?? "" }
 
 test "the server introduces itself in a version the client speaks" {
-    provide { std.sys.Host, DarwinProcesses } {
+    provide { std.sys.Host } {
         let answer = arguments(answer_to(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#))?
         let .Some(result) = answer.get_view("result") else { fail NotFound {} }
         let .Some(version) = result.get_view("protocolVersion") else { fail NotFound {} }
@@ -18,7 +15,7 @@ test "the server introduces itself in a version the client speaks" {
 }
 
 test "the tool list is one line of JSON with every tool" {
-    provide { std.sys.Host, DarwinProcesses } {
+    provide { std.sys.Host } {
         let answer = answer_to(r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#)
         let message = arguments(answer)?
         let .Some(result) = message.get_view("result") else { fail NotFound {} }
@@ -30,7 +27,7 @@ test "the tool list is one line of JSON with every tool" {
 }
 
 test "notifications get no answer, and bad messages say what is wrong" {
-    provide { std.sys.Host, DarwinProcesses } {
+    provide { std.sys.Host } {
         assert answer_to(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#) == ""
         assert answer_to("not json").contains("-32700")
         assert answer_to(r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#).contains("-32601")

@@ -1,0 +1,61 @@
+namespace asks
+
+priv const COPY_KIND: str = "agent copy"
+
+@derive(Copy, Eq, std.Json)
+pub enum Term {
+    Always
+    Once { until: u64 }
+}
+
+@derive(Eq, std.Json)
+priv struct CopyData {
+    source: str
+    term: Term
+}
+
+@derive(Eq)
+pub struct Allowed {
+    pub item: vault.Item
+    pub source: str
+    pub term: Term
+    pub is_copy: bool
+}
+
+pub fn Term.once(now: u64) -> Term { .Once { until: now + ANSWER_SECONDS + PICK_UP_SECONDS } }
+
+pub fn copy_of(item: vault.Item, term: Term) -> vault.Item {
+    let copy = as_copied(item)
+    for field in data_fields<CopyData>(COPY_KIND, CopyData { source: item.id.clone(), term }) { copy.fields.push(field.clone()) }
+    copy
+}
+
+/// Only what an agent has a use for, and what doesn't differ between an item and a faithful copy of it.
+priv fn as_copied(item: vault.Item) -> vault.Item {
+    vault.Item {
+        id: "", folder_id: .None, organization_id: .None, favorite: false, reprompt: false, password_history: []
+        created_at: "", revised_at: "", archived_at: .None, deleted_at: .None
+        fields: without_data_fields(item.fields)
+        content: match item.content {
+            .Login(login) => .Login(vault.Login { password_revised_at: .None, passkeys: [], autofill_on_page_load: .None, http_authentication: .None, ..login.clone() })
+            other => other.clone()
+        }
+        ..item.clone()
+    }
+}
+
+pub fn copies_in(internal: [vault.Item]) -> Vec<Allowed> {
+    let found: Vec<Allowed> = []
+    for item in internal {
+        if data_in<CopyData>(item, COPY_KIND) is .Some(data) { found.push(Allowed { item: vault.Item { fields: without_data_fields(item.fields), ..item.clone() }, source: data.source, term: data.term, is_copy: true }) }
+    }
+    found
+}
+
+pub fn always_allowed(items: [vault.Item], internal: [vault.Item], organization: str) -> Vec<Allowed> {
+    let found = [copy.clone() for copy in copies_in(internal) if copy.term is .Always]
+    for item in items {
+        if item.organization_id == Option<str>.Some(organization.clone()) && item.deleted_at.is_none() { found.push(Allowed { item: item.clone(), source: item.id.clone(), term: .Always, is_copy: false }) }
+    }
+    found
+}

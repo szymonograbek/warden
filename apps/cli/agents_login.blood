@@ -1,0 +1,103 @@
+namespace warden
+
+pub struct AgentsLogin {
+    pub server: str
+    pub email: str
+    pub certificate_file: Option<str>
+    pub browser_folders: Vec<str>
+}
+
+priv const LET_IN_SECONDS: u64 = 10 * 60
+priv const LOOK_AGAIN_SECONDS: i64 = 2
+
+pub fn log_agents_in(home: leases.Home, login: AgentsLogin) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc } fails { leases.Trouble } {
+    home.prepare()?
+    let server = https_address(login.server)?
+    if login.certificate_file is .Some(path) { write_private(home.agents_certificate_file(), read_text_file(path)?)? } else { remove_if_present(home.agents_certificate_file()) }
+    let device = agents_device(home)?
+    let password = type_secret("Password of ${login.email}, or a new one to make the account: ")?
+    defer std.text.zeroize(mut password)
+    provide { AccountRoots(agents_certificate(home)), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(server) } {
+        let live = signed_in_or_registered(server, login.email, password, device)?
+        let folder = AgentsFolder { live, open: live.open_vault() catch { refusal => fail server_trouble(refusal) }, transcripts_checked_at: unix_now() }
+        folder.save(home)?
+        connect_browsers(login.browser_folders)
+        await_folder(mut folder)?
+        folder.save(home)?
+    }
+    say("Agents on this machine can now use `warden ask`. Restart Chrome if it is open.")
+}
+
+fn agents_certificate(home: leases.Home) -> str needs { std.sys.Fs } { if std.sys.Fs.exists(home.agents_certificate_file()) ?? false { home.agents_certificate_file() } else { "" } }
+
+priv fn await_folder(mut folder: AgentsFolder) needs { session.Server, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { leases.Trouble } {
+    folder.read()?
+    if (try folder.place()) is .Ok(_) { return }
+    say("Signed in. Open Warden on your Mac or iPhone, so that it lets this account in. Waiting for up to 10 minutes.")
+    let gives_up_at = unix_now() + LET_IN_SECONDS
+    while unix_now() < gives_up_at {
+        std.sys.Clock.sleep(std.time.seconds(LOOK_AGAIN_SECONDS))
+        folder.read()?
+        if (try folder.place()) is .Ok(_) { return }
+    }
+    fail leases.trouble(.Other, "Nobody let this account in within 10 minutes. This machine stays signed in, so `warden ask` works as soon as the Warden app was opened.")
+}
+
+priv fn signed_in_or_registered(server: str, email: str, password: str, device: session.Device) -> session.Session needs { session.Server, std.sys.Stdio, std.sys.Tty, std.sys.Process, std.sys.Random } fails { leases.Trouble } {
+    if signed_in(server, email, password, device)? is .Some(live) { return live }
+    let again = type_secret("The server knows no such account and password. To make the account now, type the password again: ")?
+    defer std.text.zeroize(mut again)
+    if again != password { fail leases.trouble(.Other, "The two passwords are different. Nothing was made.") }
+    register(email, password)?
+    let .Some(live) = signed_in(server, email, password, device)? else { fail leases.trouble(.Other, "The server made the account but does not accept its sign-in.") }
+    live
+}
+
+priv fn signed_in(server: str, email: str, password: str, device: session.Device) -> Option<session.Session> needs { session.Server, std.sys.Random } fails { leases.Trouble } {
+    let outcome = session.sign_in(server, email, password, device, .None) catch {
+        session.Offline { detail } => fail leases.trouble(.Offline, detail)
+        session.Refusal.Refused { .. } | session.Refusal.SignedOut => return .None
+        _ => fail server_trouble(.Unreadable)
+    }
+    match outcome {
+        .Done(live) => .Some(live)
+        .NeedsSecondStep(_) => fail leases.trouble(.Other, "This account asks for a second step. Turn that off for the agents' account, because nobody is there to answer it.")
+    }
+}
+
+priv fn register(email: str, password: str) needs { session.Server, std.sys.Process, std.sys.Random } fails { leases.Trouble } {
+    try {
+        let token = session.read_registration_token(session.Server.send(session.registration_token_request(email), .CommandLine, .None)?)?
+        let .Some(granted) = token else { fail leases.trouble(.Other, "The server sent a mail to $email. Open its link, make the account there, and run this command again with its password.") }
+        let private_key = new_rsa_key()?
+        defer std.mem.volatile_zero_slice(mut private_key)
+        let answer = session.Server.send(session.register_request(email, password, private_key, granted)?, .CommandLine, .None)?
+        if answer.refusal() is .Some(refusal) { fail move refusal }
+    } catch {
+        session.Offline { detail } => fail leases.trouble(.Offline, detail)
+        session.Refusal.Refused { message } => fail leases.trouble(.Other, "The server refused to make the account: ${leases.on_one_line(message, 300)}")
+        leases.Trouble { problem, message } => fail leases.trouble(problem, message)
+        _ => fail leases.trouble(.Other, "The server did not make the account. Set up Agent access in the Warden app with $email first.")
+    }
+}
+
+/// RSA key pairs come from openssl, because nothing here makes prime numbers.
+priv fn new_rsa_key() -> Vec<u8> needs { std.sys.Process } fails { leases.Trouble } {
+    let make = std.sys.command("openssl")
+    for argument in ["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-outform", "DER"] { make.args.push(argument.clone()) }
+    let made = std.sys.run_bytes(make, 16 * 1024) catch { _ => fail leases.trouble(.Other, "Install openssl first. Warden makes the account's key with it.") }
+    if made.status != .Code(0) { fail leases.trouble(.Other, "openssl could not make a key.") }
+    made.stdout.view_of().to_vec()
+}
+
+/// A Mac's browsers get their file from the app.
+priv fn connect_browsers(chosen: [str]) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let folders = chosen.to_vec()
+    if !(std.os.target() is .MacOs) && std.sys.Env.var("HOME") is .Some(user_home) {
+        for name in ["google-chrome", "chromium"] { folders.push(std.path.join(user_home, ".config/$name")) }
+    }
+    let .Ok(program) = (try std.sys.Process.self_path()) else { return }
+    for folder in folders {
+        if (try leases.register_with_browser(folder, program)).is_err() { say("Warden could not write to $folder, so that browser cannot fill logins.") }
+    }
+}

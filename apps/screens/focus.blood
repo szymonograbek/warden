@@ -14,7 +14,7 @@ pub fn FocusTarget.id(target: FocusTarget) -> ui.Id {
         .Search => id_of(["root", "body", "list", "bar", "search", "input"])
         .ItemName => id_of(["root", "body", "detail", "form", "page", "top", "name", "input"])
         .QuickSearch => id_of(["root", "quick", "bar", "input"])
-        .RemoteForm => id_of(["root", "body", "agents", "page", "content", "remote form", "text", "input"])
+        .AgentsEmail => id_of(["root", "body", "agents", "page", "content", "setup form", "email", "input"])
         .ProofPassword => id_of(["root", "proof", "center", "panel", "password", "input"])
     }
 }

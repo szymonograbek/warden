@@ -42,9 +42,8 @@ test "a confirmed member reads what the person shares, and not before" {
         let own_key = required_text(json_of(person.open("", "")?.create_organization("Agents", "Shared", "me@example.com")?)?, "key")?
         let owner = person.open(own_key, "")?
 
-        let shared = note("Shop")
-        shared.organization_id = .Some("org")
-        let sent = json_of(owner.create_shared_item(shared, "collection")?)?
+        let folder = SharedFolder { organization: "org", collection: "collection", name: "Agents", is_owned: true }
+        let sent = json_of(owner.create_item_in(folder, note("Shop"))?)?
         let .Some(shared_cipher) = sent.get_view("cipher") else { fail Refusal.Unreadable }
         let stored = stored_answer(request(.Post, "/", .Json(std.json.encode<std.json.Value>(shared_cipher.to_owned())))).body
 

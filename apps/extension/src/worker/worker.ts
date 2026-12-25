@@ -1,7 +1,7 @@
 import { CommandFailed } from '../bridge.ts';
 import { contentRequests, type ContentReplies, type ContentRequests, type OverlayRequests, type Reply, type VaultChanged } from '../shared/messages.ts';
 import { BadMessage, type Parser } from '../shared/parse.ts';
-import { AgentSignIns } from './agent_sign_ins.ts';
+import { AgentFills } from './agent_fills.ts';
 import { offerToSaveInOnePlace } from './browser_passwords.ts';
 import { CLIPBOARD_ALARM, clearClipboard } from './clipboard.ts';
 import { frameOf, ownPage, type Frame } from './frames.ts';
@@ -10,7 +10,6 @@ import { chooseInMenu, menuState, openMenu } from './menus.ts';
 import { askForPasskey, choosePasskey, passkeyState } from './passkeys.ts';
 import { PopupFill, popupHandlers, type Handlers } from './popup.ts';
 import { PendingSaves, dismissSave, offerSave, save, saveState } from './saving.ts';
-import { forgetStandIn, isStandIn } from './stand_ins.ts';
 import { dropTicket, dropTicketsOf, findTicket } from './tickets.ts';
 import { showLoginCount, showVault } from './toolbar.ts';
 import { Vault } from './vault.ts';
@@ -33,7 +32,7 @@ const restored: Promise<Vault> = Vault.restore(vaultChanged);
 const ASKED_BY_PERSON: string[] = ['open_menu', 'passkey_get', 'passkey_create'] satisfies (keyof ContentRequests)[];
 const saves = new PendingSaves();
 const popupFill = new PopupFill();
-const agentSignIns = new AgentSignIns();
+const agentFills = new AgentFills();
 
 type ContentHandlers = { [Kind in keyof ContentRequests]: (vault: Vault, frame: Frame, input: ContentRequests[Kind]) => Promise<ContentReplies[Kind]> };
 
@@ -52,7 +51,7 @@ const contentHandlers: ContentHandlers = {
     return null;
   },
   submitted: async (_vault, frame, typed) => {
-    if (!(await isStandIn(frame.tabId, typed.password))) saves.submitted(frame, typed);
+    saves.submitted(frame, typed);
     return null;
   },
   fill_from_popup: (vault, frame, { wants }) => popupFill.answer(vault, frame, wants),
@@ -122,7 +121,7 @@ chrome.runtime.onMessage.addListener((message: { kind: string; input: unknown },
 
 chrome.alarms.onAlarm.addListener(async ({ name }) => {
   if (name === CLIPBOARD_ALARM) return clearClipboard();
-  agentSignIns.listen();
+  agentFills.listen();
   const vault = await restored;
   await lockWhenUnused(vault);
   await vault.sync();
@@ -134,11 +133,11 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   saves.forget(tabId);
-  await Promise.all([dropTicketsOf(tabId), forgetStandIn(tabId)]);
+  await dropTicketsOf(tabId);
 });
 
 async function start(): Promise<void> {
-  agentSignIns.listen();
+  agentFills.listen();
   if (!(await chrome.alarms.get(SYNC_ALARM))) await chrome.alarms.create(SYNC_ALARM, { periodInMinutes: SYNC_MINUTES });
   await showEverywhere(await restored);
 }

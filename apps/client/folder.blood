@@ -1,0 +1,265 @@
+namespace client
+
+priv const POLL_SECONDS: i64 = 3
+priv const RETRY_SECONDS: i64 = 30
+
+@derive(Eq)
+enum AgentsAccount {
+    NotAskedYet
+    Missing
+    Waiting { email: str }
+    Member { email: str }
+}
+
+struct FolderState {
+    account: AgentsAccount
+    next_poll_at: i64
+    polled_revision: str
+    synced_revision: str
+    shown: Option<screens.AgentsFolder>
+}
+
+fn FolderState.new() -> FolderState { FolderState { account: .NotAskedYet, next_poll_at: 0, polled_revision: "", synced_revision: "", shown: .None } }
+
+priv fn Client.agents_folder(client: Client) -> Option<session.SharedFolder> { if client.open is .Some(open) { open.agents_folder() } else { .None } }
+
+priv fn Open.agents_folder(open: Open) -> Option<session.SharedFolder> {
+    for folder in open.vault.shared_folders { if folder.is_owned && folder.name == asks.FOLDER { return .Some(folder.clone()) } }
+    .None
+}
+
+/// Agents and other devices may change the folder at any time, so call this about every second. It asks the server less often.
+pub fn Client.folder_changed(mut client: Client, now: i64) -> Answer needs { session.Server, std.sys.Fs, std.sys.Random } {
+    if client.open is .None || now < client.folder.next_poll_at { return nothing() }
+    client.folder.next_poll_at = now + POLL_SECONDS
+    if client.agents_folder() is .Some(folder) {
+        let known = client.folder.account.clone()
+        match (try client.with_open({ mut open => try open.poll(folder, known) })) {
+            .Ok(polled) => {
+                client.folder.polled_revision = polled.revision.clone()
+                client.folder.account = polled.account.clone()
+            }
+            .Err(_) => client.folder.next_poll_at = now + RETRY_SECONDS
+        }
+    }
+    let replies: Vec<screens.HostMsg> = []
+    if client.folder_news(now) is .Some(news) { replies.push(news) }
+    Answer { replies, sync_next: client.folder.polled_revision != client.folder.synced_revision }
+}
+
+priv struct Polled {
+    revision: str
+    account: AgentsAccount
+}
+
+priv fn Open.poll(mut open: Open, folder: session.SharedFolder, known: AgentsAccount) -> Polled needs { session.Server, std.sys.Random } fails { Trouble } {
+    let response = open.ask(session.revision_request())?
+    let revision = session.read_revision(response) catch { refusal => fail trouble_from(refusal) }
+    Polled { revision, account: if known is .Member { .. } { known.clone() } else { open.let_agents_in(folder)? } }
+}
+
+priv fn Open.let_agents_in(mut open: Open, folder: session.SharedFolder) -> AgentsAccount needs { session.Server, std.sys.Random } fails { Trouble } {
+    let listed = open.ask(session.members_request(folder.organization))?
+    let members = session.read_members(listed) catch { refusal => fail trouble_from(refusal) }
+    let account: AgentsAccount = .Missing
+    for member in members {
+        if std.text.eq_ignore_ascii_case(member.email, open.live.account.email) { continue }
+        match member.standing {
+            .Confirmed => return .Member { email: member.email.clone() }
+            .Invited => account = .Waiting { email: member.email.clone() }
+            .Accepted => {
+                let .Some(user_id) = member.user_id else { continue }
+                let published = open.ask(session.public_key_request(user_id))?
+                let public_key = session.read_public_key(published) catch { refusal => fail trouble_from(refusal) }
+                let request = open.vault.confirm_member(folder.organization, member.id, public_key) catch { _ => fail .Said(NO_KEY) }
+                let _ = open.ask(request)?
+                return .Member { email: member.email.clone() }
+            }
+        }
+    }
+    account
+}
+
+priv const NO_KEY: str = "Warden can't open the key of the Agents folder."
+
+fn Client.synced_folder(mut client: Client) { client.folder.synced_revision = client.folder.polled_revision.clone() }
+
+fn Client.folder_news(mut client: Client, now: i64) -> Option<screens.HostMsg> {
+    let .Some(open) = client.open else { return .None }
+    let current = open.shown_folder(client.folder.account, now)
+    if client.folder.shown == Option<screens.AgentsFolder>.Some(current.clone()) { return .None }
+    client.folder.shown = .Some(current.clone())
+    .Some(.FolderChanged(current))
+}
+
+priv fn Open.shown_folder(open: Open, account: AgentsAccount, now: i64) -> screens.AgentsFolder {
+    let .Some(folder) = open.agents_folder() else { return screens.AgentsFolder { setup: .NotSetUp } }
+    screens.AgentsFolder {
+        setup: match account {
+            .NotAskedYet => .Unknown
+            .Missing => .NotSetUp
+            .Waiting { email } => .WaitingForMachine { command: login_command(open.live.account.server, email) }
+            .Member { email } => .Ready { command: login_command(open.live.account.server, email) }
+        }
+        requests: shown_requests(open.vault, now)
+        allowed: shown_allowed(asks.always_allowed(open.vault.items, open.vault.internal, folder.organization))
+        exposed: shown_exposed(open.vault)
+    }
+}
+
+priv fn login_command(server: str, email: str) -> str { "warden login $server $email --agents" }
+
+priv fn shown_requests(vault: session.OpenVault, now: i64) -> Vec<screens.ItemRequest> {
+    let waiting = [stored.clone() for stored in asks.requests_in(vault.internal) if stored.request.is_waiting(now.to_u64())]
+    waiting.sort_by { a, b => a.request.asked_at.cmp(b.request.asked_at) }
+    [screens.ItemRequest {
+        id: stored.id()
+        machine: leases.on_one_line(stored.request.machine, 60)
+        query: leases.on_one_line(stored.request.query, 200)
+        reason: leases.on_one_line(stored.request.reason, 500)
+        asked_at: stored.request.asked_at.to_i64()
+        purpose: match stored.request.purpose {
+            .Fill => .Fill
+            .Run { command } => .Run { command: leases.on_one_line(command, 1000) }
+            .Print { field } => .Print { field: leases.on_one_line(field, 200) }
+        }
+        choices: [screens.ItemChoice { item_id: item.id.clone(), name: item.name.clone(), username: lookup.username_of(item) } for item in asks.matching(vault.items, stored.request.query, stored.request.purpose)]
+    } for stored in waiting]
+}
+
+priv fn shown_allowed(allowed: [asks.Allowed]) -> Vec<screens.AllowedItem> {
+    let shown: Vec<screens.AllowedItem> = []
+    let sources: Vec<str> = []
+    for one in allowed {
+        if sources.contains(one.source) { continue }
+        sources.push(one.source.clone())
+        shown.push(screens.AllowedItem { id: one.source.clone(), name: one.item.name.clone(), username: lookup.username_of(one.item), can_take_back: one.is_copy })
+    }
+    shown
+}
+
+priv fn shown_exposed(vault: session.OpenVault) -> Vec<screens.ExposedValue> {
+    let shown: Vec<screens.ExposedValue> = []
+    for sighting in asks.exposed(vault.items, vault.internal) {
+        for item in vault.items {
+            if item.id == sighting.source {
+                shown.push(screens.ExposedValue {
+                    item_id: item.id.clone(), item_name: item.name.clone(), field: leases.on_one_line(sighting.field, 100), machine: leases.on_one_line(sighting.machine, 60)
+                    way: match sighting.way {
+                        .Read => .Read
+                        .Transcript => .Transcript
+                    }
+                    seen_at: sighting.seen_at.to_i64()
+                })
+            }
+        }
+    }
+    shown
+}
+
+fn Open.settle_folder(mut open: Open, now: i64) needs { session.Server, std.sys.Random } fails { Trouble } {
+    let .Some(folder) = open.agents_folder() else { return }
+    let changes = asks.settle(open.vault.items, open.vault.internal, now.to_u64())
+    if changes.is_empty() { return }
+    for change in changes {
+        let request = match change {
+            .Update(item) => open.vault.update_item(item) catch { _ => fail .Said(NO_KEY) }
+            .Delete { id } => session.delete_forever(id)
+        }
+        let _ = open.ask(request)?
+    }
+    open.read_again()?
+}
+
+priv fn Open.put_in_folder(mut open: Open, item: vault.Item) -> str needs { session.Server, std.sys.Random } fails { Trouble } {
+    let .Some(folder) = open.agents_folder() else { fail .Said("Agent access isn't set up.") }
+    let request = open.vault.create_item_in(folder, item) catch { _ => fail .Said(NO_KEY) }
+    let response = open.ask(request)?
+    let stored = open.vault.accept(response) catch { refusal => fail trouble_from(refusal) }
+    stored.id
+}
+
+priv const NOT_WAITING: str = "The agent isn't waiting for this any more."
+
+priv fn Open.waiting_request(open: Open, id: str, now: i64) -> asks.StoredRequest fails { Trouble } {
+    for stored in asks.requests_in(open.vault.internal) { if stored.id() == id && stored.request.is_waiting(now.to_u64()) { return stored.clone() } }
+    fail .Said(NOT_WAITING)
+}
+
+priv fn Open.allow(mut open: Open, request_id: str, item_id: str, always: bool, now: i64) needs { session.Server, std.sys.Random } fails { Trouble } {
+    let stored = open.waiting_request(request_id, now)?
+    let copy = open.copy_for_agents(item_id, if always { .Always } else { asks.Term.once(now.to_u64()) })?
+    let answered = try open.save(stored.with_state(.Allowed { copy: copy.clone() }))
+    if answered is .Err(_) && !always {
+        let _ = open.ask(session.delete_forever(copy))?
+        fail .Said(NOT_WAITING)
+    }
+    open.read_again()?
+}
+
+priv fn Open.copy_for_agents(mut open: Open, item_id: str, term: asks.Term) -> str needs { session.Server, std.sys.Random } fails { Trouble } {
+    for copy in asks.copies_in(open.vault.internal) { if copy.source == item_id && copy.term is .Always { return copy.item.id.clone() } }
+    for item in open.vault.items { if item.id == item_id && item.deleted_at.is_none() { return open.put_in_folder(asks.copy_of(item, term))? } }
+    fail .Said("This item isn't in your vault any more.")
+}
+
+fn Client.allow(mut client: Client, request_id: str, item_id: str, always: bool, now: i64) -> Answer needs { session.Server, std.sys.Fs, std.sys.Random } {
+    client.folder_done(try client.with_open({ mut open => try open.allow(request_id, item_id, always, now) }), now)
+}
+
+priv fn Open.deny(mut open: Open, request_id: str, now: i64) needs { session.Server, std.sys.Random } fails { Trouble } {
+    let stored = open.waiting_request(request_id, now)?
+    let _ = open.save(stored.with_state(.Denied))?
+    open.read_again()?
+}
+
+fn Client.deny_item(mut client: Client, request_id: str, now: i64) -> Answer needs { session.Server, std.sys.Fs, std.sys.Random } {
+    client.folder_done(try client.with_open({ mut open => try open.deny(request_id, now) }), now)
+}
+
+priv fn Open.take_back(mut open: Open, source: str) needs { session.Server, std.sys.Random } fails { Trouble } {
+    for copy in asks.copies_in(open.vault.internal) { if copy.source == source && copy.term is .Always { let _ = open.ask(session.delete_forever(copy.item.id))? } }
+    open.read_again()?
+}
+
+fn Client.take_back(mut client: Client, source: str, now: i64) -> Answer needs { session.Server, std.sys.Fs, std.sys.Random } {
+    client.folder_done(try client.with_open({ mut open => try open.take_back(source) }), now)
+}
+
+priv fn Open.set_up_folder(mut open: Open, email: str) -> AgentsAccount needs { session.Server, std.sys.Random } fails { Trouble } {
+    open.read_again()?
+    if open.agents_folder() is .None {
+        let request = open.vault.create_organization(asks.FOLDER, asks.FOLDER, open.live.account.email) catch { _ => fail .Said("This account uses a kind of encryption Warden can't share from.") }
+        let _ = open.ask(request)?
+        open.read_again()?
+    }
+    let .Some(folder) = open.agents_folder() else { fail .Said("The server didn't make the Agents folder.") }
+    let known = open.let_agents_in(folder)?
+    if !(known is .Missing) { return known }
+    let _ = open.ask(session.invite_member(folder, email))?
+    .Waiting { email: email.clone() }
+}
+
+fn Client.set_up_folder(mut client: Client, email: str, now: i64) -> Answer needs { session.Server, std.sys.Fs, std.sys.Random } {
+    if !email.contains("@") { return answer(.FolderFailed("Enter an email address for the agents' own account.")) }
+    if client.saved is .Some(saved) && std.text.eq_ignore_ascii_case(email, saved.email) { return answer(.FolderFailed("Use another address than your own. The agents get their own account.")) }
+    let outcome = try client.with_open({ mut open => try open.set_up_folder(email) })
+    if outcome is .Ok(account) {
+        client.folder.account = account.clone()
+        let done = client.folder_done(.Ok(()), now)
+        done.replies.push(.FolderSetUp)
+        return done
+    }
+    let done: Result<(), Trouble> = if outcome is .Err(trouble) { .Err(trouble.clone()) } else { .Ok(()) }
+    client.folder_done(done, now)
+}
+
+/// The screens show an answer before it is stored, so they always hear what the folder holds afterwards.
+priv fn Client.folder_done(mut client: Client, move outcome: Result<(), Trouble>, now: i64) -> Answer {
+    let replies: Vec<screens.HostMsg> = []
+    if outcome is .Err(trouble) { replies.push(.FolderFailed(explain(trouble))) }
+    client.folder.shown = .None
+    client.folder.next_poll_at = now
+    if client.folder_news(now) is .Some(news) { replies.push(news) }
+    Answer { replies, sync_next: false }
+}

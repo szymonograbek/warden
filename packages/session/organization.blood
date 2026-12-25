@@ -35,24 +35,8 @@ pub fn OpenVault.create_organization(open: OpenVault, name: str, collection: str
     request(.Post, "/api/organizations", .Json(std.json.Writer.finish(move writer)))
 }
 
-pub fn read_created_id(response: Response) -> str fails { Refusal } {
-    if response.refusal() is .Some(refusal) { fail move refusal }
-    let .Some(json) = parsed(response.body) else { fail .Unreadable }
-    let .Some(id) = text_in(json, "id") else { fail .Unreadable }
-    id
-}
-
-pub fn collections_request(organization_id: str) -> Request { request(.Get, "/api/organizations/$organization_id/collections", .Empty) }
-
-pub fn read_collection_ids(response: Response) -> Vec<str> fails { Refusal } {
-    if response.refusal() is .Some(refusal) { fail move refusal }
-    let .Some(json) = parsed(response.body) else { fail .Unreadable }
-    let ids: Vec<str> = []
-    for collection in list_in(json, "data") { if text_in(collection, "id") is .Some(id) { ids.push(id) } }
-    ids
-}
-
-pub fn invite_reader(organization_id: str, collection_id: str, email: str) -> Request {
+/// The member can read, add, change and delete what is in the folder, and nothing else.
+pub fn invite_member(folder: SharedFolder, email: str) -> Request {
     let writer = std.json.Writer.new()
     writer.begin_object()
     writer.key("emails")
@@ -63,8 +47,8 @@ pub fn invite_reader(organization_id: str, collection_id: str, email: str) -> Re
     writer.key("collections")
     writer.begin_array()
     writer.begin_object()
-    writer.field_str("id", collection_id)
-    writer.field_bool("readOnly", true)
+    writer.field_str("id", folder.collection)
+    writer.field_bool("readOnly", false)
     writer.field_bool("hidePasswords", false)
     writer.field_bool("manage", false)
     writer.end_object()
@@ -76,7 +60,7 @@ pub fn invite_reader(organization_id: str, collection_id: str, email: str) -> Re
     writer.begin_object()
     writer.end_object()
     writer.end_object()
-    request(.Post, "/api/organizations/$organization_id/users/invite", .Json(std.json.Writer.finish(move writer)))
+    request(.Post, "/api/organizations/${folder.organization}/users/invite", .Json(std.json.Writer.finish(move writer)))
 }
 
 pub fn members_request(organization_id: str) -> Request { request(.Get, "/api/organizations/$organization_id/users", .Empty) }
@@ -124,11 +108,11 @@ pub fn OpenVault.confirm_member(open: OpenVault, organization_id: str, member_id
     request(.Post, "/api/organizations/$organization_id/users/$member_id/confirm", .Json(std.json.Writer.finish(move writer)))
 }
 
-pub fn OpenVault.create_shared_item(open: OpenVault, item: vault.Item, collection_id: str) -> Request needs { std.sys.Random } fails { bitwarden.Error, std.os.Errno } {
+pub fn OpenVault.create_item_in(open: OpenVault, folder: SharedFolder, item: vault.Item) -> Request needs { std.sys.Random } fails { bitwarden.Error, std.os.Errno } {
     let body = "{\"cipher\":"
-    body.push(open.keys.create_item_request(item, .Classic)?)
+    body.push(open.keys.create_item_request(vault.Item { organization_id: .Some(folder.organization.clone()), ..item.clone() }, .Classic)?)
     body.push(",\"collectionIds\":")
-    body.push(std.json.encode<Vec<str>>([collection_id.clone()]))
+    body.push(std.json.encode<Vec<str>>([folder.collection.clone()]))
     body.push("}")
     request(.Post, "/api/ciphers/create", .Json(body))
 }

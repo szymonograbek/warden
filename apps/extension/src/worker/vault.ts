@@ -171,9 +171,9 @@ export class Vault {
   async lock({ asksForPassword }: { asksForPassword: boolean }): Promise<void> {
     await this.run({ do: 'lock' });
     await chrome.storage.local.set({ asksForPassword });
-    const notOfTheVault = await chrome.storage.session.get(['copied', 'standIns']);
+    const { copied } = await chrome.storage.session.get<{ copied?: string }>('copied');
     await chrome.storage.session.clear();
-    await chrome.storage.session.set(notOfTheVault);
+    if (copied) await chrome.storage.session.set({ copied });
     await this.#changed();
   }
 

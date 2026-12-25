@@ -82,9 +82,9 @@ pub struct Session {
     pub unreadable: u64 = 0
     pub codes: Vec<OneTimeCode> = []
     pub agents: AgentAccess = AgentAccess {}
-    pub remote: RemoteAccess = RemoteAccess {}
-    pub remote_form: Option<RemoteForm> = .None
-    pub picked_logins: Vec<PickedLogin> = []
+    pub shared: AgentsFolder = AgentsFolder {}
+    pub setup_form: Option<SetupForm> = .None
+    pub picked_items: Vec<PickedItem> = []
     pub place: Place = .All
     pub query: str = ""
     pub selected: Option<str> = .None
@@ -181,7 +181,6 @@ pub struct ProofPrompt {
 pub enum Purpose {
     Reveal { item_id: str, then: Guarded }
     Approve { request_id: str, agent: str }
-    Allow { request_id: str, given: Given, always: bool, agent: str }
 }
 
 @derive(Copy, Eq)
@@ -231,83 +230,78 @@ pub struct Activity {
 @derive(Copy, Eq)
 pub enum AgentEvent { Asked, Approved, Denied, Used, Refused, Revoked, Expired }
 
+/// The folder on the server that agents on every machine read, and what they ask for there.
 @derive(Eq)
-pub struct RemoteAccess {
-    pub setup: RemoteSetup = .Unknown
-    pub requests: Vec<RemoteRequest> = []
-    pub machines: Vec<RemoteMachine> = []
-    pub allowed: Vec<AllowedRule> = []
-    pub problem: str = ""
+pub struct AgentsFolder {
+    pub setup: FolderSetup = .Unknown
+    pub requests: Vec<ItemRequest> = []
+    pub allowed: Vec<AllowedItem> = []
+    pub exposed: Vec<ExposedValue> = []
 }
 
 @derive(Eq)
-pub enum RemoteSetup {
+pub enum FolderSetup {
     Unknown
     NotSetUp
-    /// Another device with a newer Warden wrote the record, so this one changes nothing.
-    NeedsUpdate
-    NotReady { why: str, command: str }
-    Ready
+    WaitingForMachine { command: str }
+    Ready { command: str }
 }
 
 @derive(Eq)
-pub struct RemoteMachine {
-    pub id: str
-    pub name: str
-}
-
-@derive(Eq)
-pub struct RemoteRequest {
+pub struct ItemRequest {
     pub id: str
     pub machine: str
-    pub agent: str
+    pub query: str
     pub reason: str
-    pub asked_at: Option<i64> = .None
-    pub wish: RemoteWish
+    pub asked_at: i64
+    pub purpose: RequestPurpose
+    pub choices: Vec<ItemChoice>
 }
 
 @derive(Eq)
-pub enum RemoteWish {
-    Login { site: str, choices: Vec<LoginChoice> }
-    Keys { names: Vec<str>, program: str, command: str, can_be_always: bool }
-    Impossible { what: str, why: str }
+pub enum RequestPurpose {
+    Fill
+    Run { command: str }
+    Print { field: str }
 }
 
 @derive(Eq)
-pub struct LoginChoice {
+pub struct ItemChoice {
     pub item_id: str
     pub name: str
     pub username: str
-    pub has_codes: bool = false
 }
 
 @derive(Eq)
-pub enum Given {
-    Login { item_id: str }
-    Keys
-}
-
-@derive(Eq)
-pub struct PickedLogin {
+pub struct PickedItem {
     pub request_id: str
     pub item_id: str
 }
 
 @derive(Eq)
-pub struct AllowedRule {
+pub struct AllowedItem {
     pub id: str
-    pub agent: str
-    pub machine: str
-    pub what: str
-    pub is_missing: bool = false
+    pub name: str
+    pub username: str
+    /// False for an item that the person put in the folder themselves.
+    pub can_take_back: bool = true
 }
 
 @derive(Eq)
-pub struct RemoteForm {
-    pub kind: RemoteFormKind
-    pub text: str = ""
-    pub progress: Progress = .Idle
+pub struct ExposedValue {
+    pub item_id: str
+    pub item_name: str
+    pub field: str
+    pub machine: str
+    pub way: ExposedWay
+    pub seen_at: i64
 }
 
 @derive(Copy, Eq)
-pub enum RemoteFormKind { AgentsEmail, MachineCode }
+pub enum ExposedWay { Read, Transcript }
+
+@derive(Eq)
+pub struct SetupForm {
+    pub email: str = ""
+    pub progress: Progress = .Idle
+}

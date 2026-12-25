@@ -1,6 +1,6 @@
 Package {
     name: "asks"
     version: "0.1.0"
-    caps: [.Random]
-    deps: [Dep { name: "lookup" }, Dep { name: "session", caps: [.Random] }, Dep { name: "vault" }]
+    caps: [.Fs]
+    deps: [Dep { name: "autofill", caps: [.Fs] }, Dep { name: "lookup" }, Dep { name: "vault" }]
 }

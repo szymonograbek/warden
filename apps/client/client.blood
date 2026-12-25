@@ -13,7 +13,7 @@ pub struct Client {
     pub used_at: i64
     priv open_until: i64
     priv agent_until: i64
-    priv remote: Remote
+    priv folder: FolderState
 }
 
 @derive(Eq)
@@ -43,7 +43,7 @@ pub fn Client.start(folder: str, platform: session.Platform, device_name: str) -
     let saved = (try read_account(account_file)).ok()
     let id = if saved is .Some(account) { account.device_id.clone() } else { std.Uuid.v4()?.text() }
     let device = session.Device { platform, name: device_name.clone(), id }
-    Client { device, account_file, saved, open: .None, second_step: .Authenticator, refused_edit: .None, handover: .Settled, shown_overview: .None, used_at: 0, open_until: 0, agent_until: 0, remote: Remote.new() }
+    Client { device, account_file, saved, open: .None, second_step: .Authenticator, refused_edit: .None, handover: .Settled, shown_overview: .None, used_at: 0, open_until: 0, agent_until: 0, folder: FolderState.new() }
 }
 
 /// A missing or damaged file means the person signs in again.
@@ -145,12 +145,10 @@ priv fn Client.carry_out(mut client: Client, effect: screens.Effect, now: i64) -
         .ConnectBrowser(id) => client.connect_browser(id, now)
         .Deny(id) => client.tell_agent(.DenyLease { lease: id.clone() }, now)
         .Revoke(id) => client.tell_agent(.RevokeLease { lease: id.clone() }, now)
-        .Allow { request_id, given, always, proof } => client.allow(Allowed { request_id: request_id.clone(), given: given.clone(), always }, proof, now)
-        .DenyRemote(id) => client.deny_remote(id, now)
+        .Allow { request_id, item_id, always } => client.allow(request_id, item_id, always, now)
+        .DenyItem(id) => client.deny_item(id, now)
         .TakeBack(id) => client.take_back(id, now)
-        .RemoveMachine(id) => client.remove_machine(id, now)
-        .AddMachine { code } => client.add_machine(code, now)
-        .SetUpRemote { email } => client.set_up_remote(email, now)
+        .SetUpFolder { email } => client.set_up_folder(email, now)
         .Copy { .. } | .Paste(_) | .OpenSite(_) | .Focus(_) | .ShowApp | .KeepSidebarWidth(_) => nothing()
     }
 }
@@ -161,7 +159,7 @@ pub fn Client.lock(mut client: Client) {
     client.shown_overview = .None
     client.open_until = 0
     client.agent_until = 0
-    client.remote = Remote.new()
+    client.folder = FolderState.new()
     let .Some(open) = std.mem.replace(mut client.open, .None) else { return }
     let Open { live, vault } = move open
     session.OpenVault.lock(move vault)
@@ -299,8 +297,12 @@ priv fn Client.sync(mut client: Client, now: i64) -> Answer needs { session.Serv
     let outcome = try client.with_open({ mut open => try open.sync(now) })
     match move outcome {
         .Ok(shown) => {
-            client.settle(now)
-            answer(.Synced(shown.clone()))
+            client.synced_folder()
+            let settled = try client.with_open({ mut open => try open.settle_folder(now) })
+            let replies: Vec<screens.HostMsg> = [.Synced(shown.clone())]
+            if settled is .Err(trouble) { replies.push(.SyncFailed(.Failed("The Agents folder couldn't be updated. ${explain(trouble)}"))) }
+            if client.folder_news(now) is .Some(news) { replies.push(news) }
+            Answer { replies, sync_next: false }
         }
         .Err(.Offline) => answer(.SyncFailed(.Offline))
         .Err(trouble) => answer(.SyncFailed(.Failed(explain(trouble))))

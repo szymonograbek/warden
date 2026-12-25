@@ -1,4 +1,4 @@
-/// Chrome starts `warden` with the extension's address, writes one message and reads one reply. Only `sign_ins` stays open.
+/// Chrome starts `warden` with the extension's address, writes one message and reads one reply. Only `fills` stays open.
 /// Each is JSON after its length in four bytes, in the byte order of the machine.
 namespace warden
 
@@ -16,7 +16,7 @@ priv enum BrowserQuestion {
     Hello
     Key { link: str }
     Connect
-    SignIns
+    Fills
 }
 
 priv enum BrowserReply {
@@ -49,8 +49,8 @@ pub fn answer_browser(home: leases.Home, origin: str) -> u8 needs { std.sys.Fs, 
         .Hello => BrowserReply.Nothing
         .Key { link } => key_for(home, link)
         .Connect => connection_for(home)
-        .SignIns => {
-            serve_sign_ins(home)
+        .Fills => {
+            serve_fills(home)
             return 0
         }
     }
@@ -95,7 +95,7 @@ priv fn browser_question() -> Option<BrowserQuestion> needs { std.sys.Stdio } {
         "hello" => .Some(.Hello)
         "key" => .Some(.Key { link: message.link? })
         "connect" => .Some(.Connect)
-        "sign_ins" => .Some(.SignIns)
+        "fills" => .Some(.Fills)
         _ => .None
     }
 }

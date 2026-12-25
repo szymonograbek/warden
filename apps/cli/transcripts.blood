@@ -1,0 +1,65 @@
+namespace warden
+
+priv const PIECE_BYTES: u64 = 4 * 1024 * 1024
+
+fn transcript_folders() -> Vec<str> needs { std.sys.Env } {
+    let user_home = std.sys.Env.var("HOME") ?? "/"
+    [
+        std.path.join(std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? std.path.join(user_home, ".claude"), "projects")
+        std.path.join(std.sys.Env.var_non_empty("CODEX_HOME") ?? std.path.join(user_home, ".codex"), "sessions")
+    ]
+}
+
+/// The values that are in a transcript written to since then. A folder or file that can't be read is left out.
+fn found_in_transcripts(folders: [str], values: [asks.Searched], since: u64) -> Vec<asks.Searched> needs { std.sys.Fs } {
+    let missing = values.to_vec()
+    let found: Vec<asks.Searched> = []
+    if missing.is_empty() { return found }
+    let waiting = folders.to_vec()
+    while (try waiting.pop()) is .Ok(folder) {
+        for entry in std.sys.Fs.list(folder) ?? [] {
+            let path = std.path.join(folder, entry.name)
+            if entry.kind is .Dir { waiting.push(path) } else if entry.name.ends_with(".jsonl") && was_written_since(path, since) {
+                let in_file: Vec<asks.Searched> = (try values_in_file(path, missing)).ok() ?? []
+                for value in in_file {
+                    missing.retain { other => other.source != value.source || other.field != value.field }
+                    found.push(value.clone())
+                }
+            }
+        }
+    }
+    found
+}
+
+priv fn was_written_since(path: str, since: u64) -> bool needs { std.sys.Fs } {
+    let .Ok(found) = (try std.sys.Fs.stat(path)) else { return false }
+    found.modified.ns / 1_000_000_000 >= since.to_i64()
+}
+
+priv fn values_in_file(path: str, values: [asks.Searched]) -> Vec<asks.Searched> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let longest: u64 = 0
+    for value in values { for spelling in value.spellings() { longest = std.num.max(longest, spelling.len()) } }
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    let size = std.sys.Fs.stat(path)?.len
+    let found: Vec<asks.Searched> = []
+    let piece = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < size {
+        piece.clear()
+        let _ = std.sys.Fs.read_at(file, at, PIECE_BYTES + longest, mut piece)?
+        for value in values { if is_in(piece, value) && !has_value(found, value) { found.push(value.clone()) } }
+        at += PIECE_BYTES
+    }
+    found
+}
+
+priv fn has_value(values: [asks.Searched], wanted: asks.Searched) -> bool {
+    for value in values { if value.source == wanted.source && value.field == wanted.field { return true } }
+    false
+}
+
+priv fn is_in(bytes: [u8], value: asks.Searched) -> bool {
+    for spelling in value.spellings() { if std.bytes.find(bytes, 0, bytes.len, spelling) < bytes.len { return true } }
+    false
+}
