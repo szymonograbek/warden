@@ -1,0 +1,139 @@
+namespace session
+
+@derive(Copy, Eq, Show)
+pub enum Standing {
+    Invited
+    /// Took the invitation, and can read nothing until it gets the organization's key.
+    Accepted
+    Confirmed
+}
+
+@derive(Eq)
+pub struct Member {
+    pub id: str
+    pub user_id: Option<str>
+    pub email: str
+    pub standing: Standing
+}
+
+/// The new organization's key reaches this vault with the next sync.
+pub fn OpenVault.create_organization(open: OpenVault, name: str, collection: str, billing_email: str) -> Request needs { std.sys.Random } fails { bitwarden.Error, std.os.Errno } {
+    let .Some(wrapped) = open.wrapped_private_key else { fail .Unsupported }
+    let private_key = open.keys.user.open_private_key(wrapped)?
+    let public_key = private_key.public_key()
+    cipher.RsaPrivateKey.wipe(mut private_key)
+    let key = bitwarden.SymmetricKey.generate_cbc_hmac()?
+    defer bitwarden.SymmetricKey.wipe(move key)
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("name", name)
+    writer.field_str("billingEmail", billing_email)
+    writer.field_str("collectionName", key.seal_text(collection)?)
+    writer.field_str("key", key.seal_for(public_key)?)
+    writer.field_u64("planType", 0)
+    writer.end_object()
+    request(.Post, "/api/organizations", .Json(std.json.Writer.finish(move writer)))
+}
+
+/// The ID in the server's answer to a request that created something.
+pub fn read_created_id(response: Response) -> str fails { Refusal } {
+    if response.refusal() is .Some(refusal) { fail move refusal }
+    let .Some(json) = parsed(response.body) else { fail .Unreadable }
+    let .Some(id) = text_in(json, "id") else { fail .Unreadable }
+    id
+}
+
+pub fn collections_request(organization_id: str) -> Request { request(.Get, "/api/organizations/$organization_id/collections", .Empty) }
+
+pub fn read_collection_ids(response: Response) -> Vec<str> fails { Refusal } {
+    if response.refusal() is .Some(refusal) { fail move refusal }
+    let .Some(json) = parsed(response.body) else { fail .Unreadable }
+    let ids: Vec<str> = []
+    for collection in list_in(json, "data") { if text_in(collection, "id") is .Some(id) { ids.push(id) } }
+    ids
+}
+
+/// Lets `email` read one collection and change nothing.
+pub fn invite_reader(organization_id: str, collection_id: str, email: str) -> Request {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.key("emails")
+    writer.begin_array()
+    writer.str(email)
+    writer.end_array()
+    writer.field_u64("type", 2)
+    writer.key("collections")
+    writer.begin_array()
+    writer.begin_object()
+    writer.field_str("id", collection_id)
+    writer.field_bool("readOnly", true)
+    writer.field_bool("hidePasswords", false)
+    writer.field_bool("manage", false)
+    writer.end_object()
+    writer.end_array()
+    writer.key("groups")
+    writer.begin_array()
+    writer.end_array()
+    writer.key("permissions")
+    writer.begin_object()
+    writer.end_object()
+    writer.end_object()
+    request(.Post, "/api/organizations/$organization_id/users/invite", .Json(std.json.Writer.finish(move writer)))
+}
+
+pub fn members_request(organization_id: str) -> Request { request(.Get, "/api/organizations/$organization_id/users", .Empty) }
+
+priv fn standing_numbered(number: u64) -> Option<Standing> {
+    match number {
+        0 => .Some(.Invited)
+        1 => .Some(.Accepted)
+        2 => .Some(.Confirmed)
+        _ => .None
+    }
+}
+
+priv fn member_in(json: std.json.Value) -> Option<Member> {
+    .Some(Member {
+        id: text_in(json, "id")?
+        user_id: text_in(json, "userId")
+        email: text_in(json, "email")?
+        standing: standing_numbered(number_in(json, "status")?)?
+    })
+}
+
+/// Leaves out members who were removed for now, because nothing can be done with them here.
+pub fn read_members(response: Response) -> Vec<Member> fails { Refusal } {
+    if response.refusal() is .Some(refusal) { fail move refusal }
+    let .Some(json) = parsed(response.body) else { fail .Unreadable }
+    let members: Vec<Member> = []
+    for entry in list_in(json, "data") { if member_in(entry) is .Some(member) { members.push(member) } }
+    members
+}
+
+pub fn public_key_request(user_id: str) -> Request { request(.Get, "/api/users/$user_id/public-key", .Empty) }
+
+pub fn read_public_key(response: Response) -> cipher.RsaPublicKey fails { Refusal } {
+    if response.refusal() is .Some(refusal) { fail move refusal }
+    let .Some(json) = parsed(response.body) else { fail .Unreadable }
+    let .Some(encoded) = text_in(json, "publicKey") else { fail .Unreadable }
+    try { cipher.RsaPublicKey.from_spki(std.enc.base64_decode_vec(encoded, .Standard)?)? } catch { _ => fail .Unreadable }
+}
+
+/// Gives a member who accepted the organization's key.
+pub fn OpenVault.confirm_member(open: OpenVault, organization_id: str, member_id: str, public_key: cipher.RsaPublicKey) -> Request needs { std.sys.Random } fails { bitwarden.Error, std.os.Errno } {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("key", open.keys.seal_organization_key(organization_id, public_key)?)
+    writer.end_object()
+    request(.Post, "/api/organizations/$organization_id/users/$member_id/confirm", .Json(std.json.Writer.finish(move writer)))
+}
+
+/// Adds an item that belongs to an organization, in one of its collections.
+pub fn OpenVault.create_shared_item(open: OpenVault, item: vault.Item, collection_id: str) -> Request needs { std.sys.Random } fails { bitwarden.Error, std.os.Errno } {
+    let body = "{\"cipher\":"
+    body.push(open.keys.create_item_request(item, .Classic)?)
+    body.push(",\"collectionIds\":")
+    body.push(std.json.encode<Vec<str>>([collection_id.clone()]))
+    body.push("}")
+    request(.Post, "/api/ciphers/create", .Json(body))
+}

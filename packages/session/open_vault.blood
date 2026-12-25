@@ -13,6 +13,7 @@ pub struct OpenVault {
     pub unreadable: Vec<UnreadableItem>
     priv keys: bitwarden.Keys
     priv stored: Map<str, std.json.Value>
+    priv wrapped_private_key: Option<str>
 }
 
 pub fn sync_request() -> Request { request(.Get, "/api/sync?excludeDomains=true", .Empty) }
@@ -72,7 +73,7 @@ pub fn OpenVault.read(move user_key: bitwarden.SymmetricKey, sync: str) -> OpenV
         }
         stored.insert(id, entry.clone())
     }
-    OpenVault { items, folders, unreadable, keys, stored }
+    OpenVault { items, folders, unreadable, keys, stored, wrapped_private_key: wrapped_private_key(profile) }
 }
 
 /// Takes the server's answer to `create_item` or `update_item` into this vault and returns the item as stored.

@@ -105,3 +105,17 @@ pub fn SymmetricKey.open_private_key(key: SymmetricKey, wrapped: str) -> cipher.
     }
     try { cipher.RsaPrivateKey.from_pkcs8(der)? } catch { _ => fail .Unsupported }
 }
+
+pub fn SymmetricKey.seal_private_key(key: SymmetricKey, pkcs8: [u8]) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    match key {
+        .CbcHmac(secret) => seal_cbc(secret, pkcs8)?.to_text()
+        .Cose(cose) => Encrypted.Cose(cose_seal(cose, .Pkcs8, pkcs8)?).to_text()
+    }
+}
+
+/// Seals a key for the account that published `recipient`, such as an organization's key for a new member.
+pub fn SymmetricKey.seal_for(key: SymmetricKey, recipient: cipher.RsaPublicKey) -> str needs { std.sys.Random } fails { Error, std.os.Errno } {
+    let seed = std.sys.Random.bytes(cipher.OaepHash.Sha1.width())?
+    let sealed = try { recipient.encrypt_oaep(.Sha1, seed, key.to_encoded())? } catch { _ => fail .Unsupported }
+    "4.${to_base64(sealed)}"
+}

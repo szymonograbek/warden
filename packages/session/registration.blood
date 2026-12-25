@@ -1,0 +1,44 @@
+namespace session
+
+/// The rounds Bitwarden's own apps use for a new account.
+priv const NEW_ACCOUNT_KDF: bitwarden.Kdf = .Pbkdf2 { iterations: 600_000 }
+
+/// Asks for leave to register. A server that sends mail answers with nothing and mails a link instead.
+pub fn registration_token_request(email: str) -> Request {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("email", email)
+    writer.field_str("name", email)
+    writer.end_object()
+    request(.Post, "/identity/accounts/register/send-verification-email", .Json(std.json.Writer.finish(move writer)))
+}
+
+pub fn read_registration_token(response: Response) -> Option<str> fails { Refusal } {
+    if response.refusal() is .Some(refusal) { fail move refusal }
+    let .Some(json) = parsed(response.body) else { return .None }
+    json.as_str()
+}
+
+/// `private_key` is a new RSA key in PKCS#8 DER.
+pub fn register_request(email: str, password: str, private_key: [u8], token: str) -> Request needs { std.sys.Random } fails { bitwarden.Error, std.os.Errno } {
+    let published = try { cipher.RsaPrivateKey.from_pkcs8(private_key)?.public_key().to_spki() } catch { _ => fail .Unsupported }
+    let master = bitwarden.MasterKey.derive(password, email, NEW_ACCOUNT_KDF)?
+    defer bitwarden.MasterKey.wipe(mut master)
+    let user_key = bitwarden.SymmetricKey.generate_cbc_hmac()?
+    defer bitwarden.SymmetricKey.wipe(move user_key)
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("email", email)
+    writer.field_str("emailVerificationToken", token)
+    writer.field_str("masterPasswordHash", master.login_hash(password))
+    writer.field_str("key", master.seal_user_key(user_key)?)
+    writer.field_u64("kdf", 0)
+    writer.field_u64("kdfIterations", 600_000)
+    writer.key("keys")
+    writer.begin_object()
+    writer.field_str("publicKey", std.enc.base64_str(published, .Standard))
+    writer.field_str("encryptedPrivateKey", user_key.seal_private_key(private_key)?)
+    writer.end_object()
+    writer.end_object()
+    request(.Post, "/identity/accounts/register/finish", .Json(std.json.Writer.finish(move writer)))
+}

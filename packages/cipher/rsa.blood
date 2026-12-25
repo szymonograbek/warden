@@ -22,6 +22,7 @@ pub enum OaepHash {
     Sha256
 }
 
+priv const RSA_ENCRYPTION: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]
 priv const SHA256_INFO: [u8; 19] = [0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20]
 priv const SHA512_INFO: [u8; 19] = [0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40]
 
@@ -31,14 +32,24 @@ priv fn without_leading_zeros(bytes: [u8]) -> Vec<u8> {
     bytes[start..bytes.len].to_vec()
 }
 
-/// All three numbers are unsigned big-endian.
-pub fn RsaPrivateKey.from_parts(modulus: [u8], public_exponent: [u8], private_exponent: [u8]) -> RsaPrivateKey fails { UnsupportedKey } {
+priv fn supported_modulus(modulus: [u8]) -> Vec<u8> fails { UnsupportedKey } {
     let n = without_leading_zeros(modulus)
-    let e = without_leading_zeros(public_exponent)
-    let d = without_leading_zeros(private_exponent)
     if n.len() < 256 || n.len() > 512 || n.len() % 8 != 0 { fail UnsupportedKey {} }
     if n[0] < 0x80 || n[n.len() - 1] & 1 == 0 { fail UnsupportedKey {} }
+    n
+}
+
+priv fn supported_public_exponent(exponent: [u8]) -> Vec<u8> fails { UnsupportedKey } {
+    let e = without_leading_zeros(exponent)
     if e.is_empty() || e.len() > 8 || e[e.len() - 1] & 1 == 0 { fail UnsupportedKey {} }
+    e
+}
+
+/// All three numbers are unsigned big-endian.
+pub fn RsaPrivateKey.from_parts(modulus: [u8], public_exponent: [u8], private_exponent: [u8]) -> RsaPrivateKey fails { UnsupportedKey } {
+    let n = supported_modulus(modulus)?
+    let e = supported_public_exponent(public_exponent)?
+    let d = without_leading_zeros(private_exponent)
     if d.is_empty() || d.len() > n.len() { fail UnsupportedKey {} }
     RsaPrivateKey { modulus: n, public_exponent: e, private_exponent: d }
 }
@@ -68,15 +79,18 @@ priv fn der_enter(mut reader: Der, bytes: [u8], tag: u8) -> Der fails { Unsuppor
     Der { at, end: at + length }
 }
 
+priv fn enter_rsa_algorithm(mut info: Der, bytes: [u8]) fails { UnsupportedKey } {
+    let algorithm = der_enter(mut info, bytes, 0x30)?
+    let oid = der_enter(mut algorithm, bytes, 0x06)?
+    if !std.slice.eq(bytes[oid.at..oid.end], RSA_ENCRYPTION) { fail UnsupportedKey {} }
+}
+
 /// Reads PKCS#8 DER, the form Bitwarden stores.
 pub fn RsaPrivateKey.from_pkcs8(der: [u8]) -> RsaPrivateKey fails { UnsupportedKey } {
     let file = Der { at: 0, end: der.len }
     let info = der_enter(mut file, der, 0x30)?
     der_enter(mut info, der, 0x02)?
-    let algorithm = der_enter(mut info, der, 0x30)?
-    let oid = der_enter(mut algorithm, der, 0x06)?
-    let rsa_encryption: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]
-    if !std.slice.eq(der[oid.at..oid.end], rsa_encryption) { fail UnsupportedKey {} }
+    enter_rsa_algorithm(mut info, der)?
     let wrapped = der_enter(mut info, der, 0x04)?
     let numbers = der_enter(mut wrapped, der, 0x30)?
     der_enter(mut numbers, der, 0x02)?

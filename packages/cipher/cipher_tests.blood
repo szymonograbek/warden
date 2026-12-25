@@ -85,6 +85,32 @@ test "rsa opens what OpenSSL sealed with OAEP" {
     assert key.decrypt_oaep(.Sha256, base64("YTmjsAZdUBBcvMvyE9kIkW7BKOHBW9YTPlkWRkPTQ3f4EWo1X9YqP9aJUGViVm6N/cllP8eM4oxdQeaBn4mgL+mEYUQGg0yNGqXAYHp/xqT16QK9xGoKTD2AaKuYrnyl5P96w4yKV2bCY3EDiLpeaG+UB4fxQSqqJDhYoqb2E6cb++K7X5ddUuX06d1XMUVPtsCX9I9QUPnJCreMdUneJ/A1WMF+8ma4FPGTLkVSTa0K+uXkzheNCQ1bvswEMYDGp9piWXDJ0lPVWtwPDyN0ZL0+XhoVWxylDfjH2INK/FQzcJf69VOKX/wip5BnziXAM39uLS05arc1hWnVODv3Pw=="))? == bytes("a secret key")
 }
 
+priv const RSA_PUBLIC_KEY: str = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsEZnLjD2wSTRkDKFRrwiGgcRiiIoziuZ48N4XSb3m7y4IqKmcZF5uIptR0sTBKLX8cpcvJIR+cDZR1ooYjmpiJqgvR5t8q/LLiY27GpjG5XMcn0rPBNCIGsG3ak/fclOYlbqV0iMpdf38ac2/TPdyZMPEUNGAMbdzo1Ax9cXSit0WhSjzWz7TcWrAHzKPveQ89P42NVTjXBUFVZiNenF1hEEixVfF4tWP5k7Y5NRdRGhgetknLEhRqhJrm9imqCMjlkn7D78MNcnoPPiQhOWUdz7exGcImUVhl1rvXlvK4pLKMhNIWuGPluCqO+OAFww2S620xFGp7pkoaA88N32SQIDAQAB"
+
+test "the private key opens whatever the public key sealed" (seed: u64) {
+    let public = RsaPublicKey.from_spki(base64(RSA_PUBLIC_KEY))?
+    let private = RsaPrivateKey.from_pkcs8(base64(RSA_KEY))?
+    let message = counting(seed.to_u8(), [0u64, 1, 16, 64, 100, 189, 190, 3][seed % 8])
+    for hash in [OaepHash.Sha1, OaepHash.Sha256] {
+        let sealed = public.encrypt_oaep(hash, std.rand.stream_bytes(seed, hash.width()), message)?
+        assert private.decrypt_oaep(hash, sealed)? == message
+    }
+}
+
+test "a private key publishes the public key OpenSSL derives from it" {
+    assert RsaPrivateKey.from_pkcs8(base64(RSA_KEY))?.public_key().to_spki() == base64(RSA_PUBLIC_KEY)
+}
+
+test "rsa refuses a message longer than the key allows" {
+    let public = RsaPublicKey.from_spki(base64(RSA_PUBLIC_KEY))?
+    assert (try public.encrypt_oaep(.Sha256, counting(0, 32), counting(0, 191))).is_err()
+}
+
+test "rsa refuses a truncated public key" {
+    let der = base64(RSA_PUBLIC_KEY)
+    for length in 0..der.len() { assert (try RsaPublicKey.from_spki(der[0..length])).is_err() }
+}
+
 test "rsa refuses a changed OAEP ciphertext" {
     let key = RsaPrivateKey.from_pkcs8(base64(RSA_KEY))?
     let sealed = base64("DiG/mf5eQtQ0BsqQ7bFCUq8qZyPW/WSCbU6URT2EZi17LqCCxgD3VbJuGJPIJyoZ4m9rrij7VWi7o7ylgQ7HchGs2zKEKr8O54VJAYMr6xSGCXTVOy5YNAGqK6oId0AdZ0zM0fKI9Q1v/4Jcm9Zo2mq40skrgwXfRdLCrTW066Xsp+GS2eV//rj0FYrPxUl9qkt5a2pEOM2t72gn1woDTGT2AzCfW2EGrHY1UYSJQxyYn8XxC0lNohSD0HOuS/3X7tGimATpVnW0GyugOuXBNTaYFES3cpSvwb0p7cQVJYod7wkp1V2HYXFUIDwgiEnVL7s6rbvOvKM9W8yldXNIsQ==")

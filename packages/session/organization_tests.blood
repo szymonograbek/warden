@@ -1,0 +1,64 @@
+namespace session
+
+priv const MEMBER_KEY: str = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCuWjA825D0Sg/CjNwNLojr4UR146Im5FEUyxUUDb3xLD3fOP3gwMk9CGC2VmA5jeZgvMaGZuQTGkFFoZGx3D8UvjzgWtJvXt+gjko5gJVxm1/5SMy2rCgnMdf0GPSARKtlG9UB1tXQdbWFfT31RRcoyK5RVjVZMBaGn+gEe0b+IytphXZRlaeD/btJdibwbraGUAXtCSA5N8UxbmHFMtAw3ArQDLt5kf+/75JEGYT1EvfUxiMhXkvhHSoIfecvzakIO05w+q8Cec29HVgrIhmdZTv2UtBpOxMu6IR9RFRsPFrMS0ESWODtggiLK9TOqV3JJkJof91oGLqKSNCCPUGXAgMBAAECggEACvvXih3y9dDXSVRXuzoxRLA+VdxEp4U+rmaqKfHrrg6GyfyXJy+TU0BR3MAi871CxC61pbCZsbJiZkvqwnUI7E+dGi0z5fGTeP6TIn2Sl0Od5OB3NRLcvLYL0BmPsvz10eV8986xovOnadodVcmdJI6anLknnI9w+9jbDwfieGQNfkD48uIM1CMmbrGMvQc00kMft7crLKI8BHZOFvhJTrEo6ync7LpjbP2jW2vXMOfuh9P8KG1gVjGbkTwjrehvmhhAG+nxfA8xaFSUAOcO/btHmYSD1ynAM5Z2aTudTjSbT6pAWEGmjKzFLKSKnMCQOPaNWHUkNLvcI/acCkEJwQKBgQDdwZAHiB+kAmj1m4M73bf3AyKLs3I5n9ClbSiXNPT1GjtZSSW72ehyhRFHpxJKMb0IkW7Cj5ChCsCcjN02NNK43FPipDzC6ZKkoB7QGDEndghZ8d1ss3a31vs+flY9nUPb3L3JzRVjuhsfFcZlQkDapUEIanu97ne8VkgKEdDxcQKBgQDJRqn1ox750lrddTxTnq8xWJqbvRGd0Sloruw4mywwDtPPZMA4DalLS2t6IGfWZFCjGAeObZRo2UzG2QayF/NHpiWJt7K3RLgxiMK8z5QmpOLwWm6w/SPX5DmKTazomtmlptOdOk9C79EdtB9AGJd+SrRDr2d/TU/AvvkLgEVfhwKBgAfznuSGPww0ger8rpIA+03CMQTtZFUoo+Sqq1/wqC/5xtMGynGX+LvShbIaDY/XhL2/6UbUuwzrQ8jZTD1bW4sBa4ie9wbONVHt4+z2URznIJmJELWLIeCptsyg3xrKftptaejIj9HJpJtSvpB29bhhYJmap+FBoc2BEog551IhAoGARVBBbWb8XtnzErqxyLYn7N1veNx2eZuzH+rFTIUbhX1FsfEnROZne5eAbrFEMQ+guVmoGINiDW1vxDau2Jvo2q671J5fPD+9EsnfDjiJ83jq8gyie+7g7hMZQaiYOA5Dj4lQ7J9M9mcx44HJFUCiwwok4/4+rRdJtL3PdAd7XHcCgYEAyRG6tvp9jXewqloEZVy3YcClNKkFDU2lIFFWtZeKdmakqVsFB2PRW3TGOKBDpamFUE5+xNc4QzesgMJLYhWcxFbhY4Xlnf3SZ6dgmt5AfntA++NI0ABUrXMCI2Tmdsu8VsgreTkhNxcOxtTqssvMsn+e+e9n5KiNWFytfSeMr3Q="
+
+priv struct Registered {
+    email: str
+    password: str
+    wrapped_user_key: str
+    wrapped_private_key: str
+}
+
+priv fn json_of(request: Request) -> std.json.Value fails { Refusal } {
+    let .Json(text) = request.body else { fail .Unreadable }
+    let .Some(json) = parsed(text) else { fail .Unreadable }
+    json
+}
+
+priv fn required_text(json: std.json.Value, name: str) -> str fails { Refusal } {
+    let .Some(text) = text_in(json, name) else { fail .Unreadable }
+    text
+}
+
+priv fn registered(email: str, password: str) -> Registered needs { std.sys.Random } fails { bitwarden.Error, std.os.Errno, Refusal } {
+    let private_key = std.enc.base64_decode_vec(MEMBER_KEY, .Standard) ?? []
+    let sent = json_of(register_request(email, password, private_key, "leave")?)?
+    let .Some(keys) = sent.get_view("keys") else { fail .Unreadable }
+    Registered { email: email.clone(), password: password.clone(), wrapped_user_key: required_text(sent, "key")?, wrapped_private_key: required_text(keys, "encryptedPrivateKey")? }
+}
+
+/// The vault of an account in the organization "org", whose key the server keeps sealed as `organization_key`.
+priv fn Registered.open(account: Registered, organization_key: str, item: str) -> OpenVault fails { bitwarden.Error, Refusal } {
+    let master = bitwarden.MasterKey.derive(account.password, account.email, NEW_ACCOUNT_KDF)?
+    let organizations = "[{\"id\":\"org\",\"key\":\"$organization_key\"}]"
+    let profile = "{\"privateKey\":\"${account.wrapped_private_key}\",\"organizations\":$organizations}"
+    OpenVault.read(master.open_user_key(account.wrapped_user_key)?, "{\"profile\":$profile,\"folders\":[],\"ciphers\":[$item]}")?
+}
+
+test "a confirmed member reads what the person shares, and not before" {
+    provide { std.sys.Random.Live } {
+        let person = registered("me@example.com", "made-up password one")?
+        let member = registered("agents@example.com", "made-up password two")?
+        let own_key = required_text(json_of(person.open("", "")?.create_organization("Agents", "Shared", "me@example.com")?)?, "key")?
+        let owner = person.open(own_key, "")?
+
+        let shared = note("Shop")
+        shared.organization_id = .Some("org")
+        let sent = json_of(owner.create_shared_item(shared, "collection")?)?
+        let .Some(shared_cipher) = sent.get_view("cipher") else { fail Refusal.Unreadable }
+        let stored = stored_answer(request(.Post, "/", .Json(std.json.encode<std.json.Value>(shared_cipher.to_owned())))).body
+
+        assert member.open("", stored)?.items.is_empty()
+
+        let published = std.enc.base64_str(cipher.RsaPrivateKey.from_pkcs8(std.enc.base64_decode_vec(MEMBER_KEY, .Standard)?)?.public_key().to_spki(), .Standard)
+        let public_key = read_public_key(Response { status: 200, body: "{\"publicKey\":\"$published\"}" })?
+        let member_key = required_text(json_of(owner.confirm_member("org", "member", public_key)?)?, "key")?
+        assert [item.name.clone() for item in member.open(member_key, stored)?.items] == ["Shop"]
+    }
+}
+
+test "members are read with how far they have come" {
+    let answer = Response { status: 200, body: "{\"data\":[{\"id\":\"1\",\"userId\":null,\"email\":\"a@example.com\",\"status\":0},{\"id\":\"2\",\"userId\":\"u\",\"email\":\"b@example.com\",\"status\":1},{\"id\":\"3\",\"userId\":\"v\",\"email\":\"c@example.com\",\"status\":-1}]}" }
+    assert [member.standing for member in read_members(answer)?] == [Standing.Invited, Standing.Accepted]
+    assert (try read_members(Response { status: 401, body: "" })) is .Err(.SignedOut)
+}

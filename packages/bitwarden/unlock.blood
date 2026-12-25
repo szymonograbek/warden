@@ -48,10 +48,21 @@ pub fn MasterKey.login_hash(key: MasterKey, password: str) -> str {
     to_base64(cipher.pbkdf2_hmac_sha256(key.secret, password, 1))
 }
 
-pub fn MasterKey.open_user_key(key: MasterKey, wrapped: str) -> SymmetricKey fails { Error } {
+priv fn MasterKey.stretch(key: MasterKey) -> Vec<u8> fails { Error } {
     let stretched = try { std.crypto.hkdf_sha256_expand(key.secret, "enc", 32)? } catch { _ => fail .Unsupported }
     let mac_half = try { std.crypto.hkdf_sha256_expand(key.secret, "mac", 32)? } catch { _ => fail .Unsupported }
     stretched.append_copy(mac_half)
+    stretched
+}
+
+pub fn MasterKey.seal_user_key(key: MasterKey, user_key: SymmetricKey) -> str needs { std.sys.Random } fails { Error, std.os.Errno } {
+    let stretched = key.stretch()?
+    defer std.mem.volatile_zero_slice(mut stretched)
+    seal_cbc(stretched, user_key.to_encoded())?.to_text()
+}
+
+pub fn MasterKey.open_user_key(key: MasterKey, wrapped: str) -> SymmetricKey fails { Error } {
+    let stretched = key.stretch()?
     defer std.mem.volatile_zero_slice(mut stretched)
     SymmetricKey.from_encoded(open_cbc(stretched, Encrypted.parse(wrapped)?)?)?
 }
