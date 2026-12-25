@@ -21,10 +21,12 @@ Generic packages know nothing about Warden, so other projects can use them.
 | `packages/session` | sign-in, sync, changes and the encrypted account file | yes, for any Bitwarden server |
 | `packages/connection` | sends `session` requests over HTTPS | yes, for any Bitwarden server |
 | `packages/leases` | the protocol, types and socket client for the `warden` agent | no |
+| `packages/lookup` | finds an item by name and one of its fields | no |
+| `packages/asks` | what agents on other machines ask, the sealed answers, and the record of what is always allowed | no |
 | `apps/bridge` | the vault behind JSON commands, for the Chrome extension and the Apple AutoFill extensions | no |
 | `apps/extension` | the Chrome extension, thin TypeScript around `apps/bridge` | no |
 | `apps/client` | carries out what the screens ask for, on the account kept on this device | no |
-| `apps/cli` | `warden`: vault commands, background agent, MCP server | no |
+| `apps/cli` | `warden`: vault commands, background agent, MCP server, and the relay for agents on other machines | no |
 | `apps/screens` | the UI shared by Mac and iPhone | no |
 | `apps/apple` | the Mac app, the iPhone app and their AutoFill extensions | no |
 | `apps/desktop` | the screens with sample data and no vault, to look at a design or take pictures | no |
@@ -89,6 +91,21 @@ The Mac app and the agent work as one:
 - The app shows requests, leases and the last 50 events from the audit log.
 
 A process that runs as the same user and can debug other processes is outside this protection.
+
+## Agents on other machines
+
+A lease works where the vault is open. On any other machine, the agent asks through a relay at the vault's own address, under `/warden/v1`.
+
+- `warden relay serve` keeps waiting asks in memory: 30 seconds after the machine last polled, and 20 for each machine. Losing them in a restart costs nothing, because the machine sends its ask again.
+- The devices read the waiting asks every two seconds while Warden is open. The first answer ends the ask, so it leaves the other devices too.
+- An ask and its answer are sealed for the machine and the person's devices. `packages/asks` says which key opens what.
+- The relay has its own Vaultwarden account, a member of the organization "Warden agents" that Warden makes. It reads one collection, which holds one copy for each login or key that is always allowed. For each ask the relay syncs that account again, so what was taken back stops at once, and without Vaultwarden nothing is given out.
+- The record of machines and rules is the item "Warden agent access" in the person's own vault, hidden from every list. The collection is only made from it: after each sync a device writes what is missing, removes what is extra and updates changed passwords.
+- For an always-allowed ask, the relay recognizes a code in it, opens the copy and seals the answer for the machine. An allowed-once secret never opens there.
+
+To sign in, `warden sign-in` hands the login to the extension in Chrome on the same machine, through the socket of the native messaging program that Chrome started. [What the extension does with it](../apps/extension/README.md#signing-in-for-an-agent).
+
+The separate account limits what a broken-into server gives away to what is always allowed. It is not end-to-end for those: whoever controls the relay's server reads them.
 
 ## Cryptography risk
 
