@@ -183,6 +183,7 @@ pub fn Access.changes_to_copies(access: Access, user_key: [u8], items: [vault.It
 
 /// A rule as the relay's account sees it.
 pub struct KeptRule {
+    pub name: str
     pub key: RuleKey
     /// JSON of an `Answer`, which the relay passes on unread.
     pub answer: str
@@ -192,7 +193,7 @@ pub fn kept_rules(internal: [vault.Item]) -> Vec<KeptRule> {
     let rules: Vec<KeptRule> = []
     for item in internal {
         if item.internal_kind() == Option<str>.Some(RULE_KIND) && item.deleted_at.is_none() && item.hidden_field(KEY_FIELD) is .Some(text) && item.hidden_field(VALUE_FIELD) is .Some(answer) {
-            if (try RuleKey.parse(text)) is .Ok(key) { rules.push(KeptRule { key, answer }) }
+            if (try RuleKey.parse(text)) is .Ok(key) { rules.push(KeptRule { name: item.name.clone(), key, answer }) }
         }
     }
     rules

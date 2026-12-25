@@ -25,6 +25,7 @@ pub struct Scope {
 pub struct Ask {
     pub scope: Scope
     pub reason: str
+    pub command: str
     pub asked_at: u64
 }
 
@@ -41,6 +42,10 @@ pub enum Answer {
 pub struct OneTimeCode {
     pub code: str
     pub until: u64
+}
+
+pub fn Answer.with_codes(answer: Answer, codes: Vec<OneTimeCode>) -> Answer {
+    if answer is .Login { username, password, .. } { .Login { username: username.clone(), password: password.clone(), codes: codes.clone() } } else { answer.clone() }
 }
 
 pub fn Answer.wipe(move answer: Answer) {

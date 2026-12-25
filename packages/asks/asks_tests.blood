@@ -10,7 +10,7 @@ priv const VAULT: str = "the person's user key, sixty-four bytes in a real vault
 
 priv fn machine_named(name: str) -> MachineId { PublicKey { bytes: derive(name, "test", []) }.machine() }
 
-priv fn login_ask(agent: str, wanted_site: str) -> Ask { Ask { scope: Scope { agent: agent.clone(), want: .Login { site: wanted_site.clone() } }, reason: "check the inbox", asked_at: 1_800_000_000 } }
+priv fn login_ask(agent: str, wanted_site: str) -> Ask { Ask { scope: Scope { agent: agent.clone(), want: .Login { site: wanted_site.clone() } }, reason: "check the inbox", command: "", asked_at: 1_800_000_000 } }
 
 priv fn reddit() -> Answer { .Login { username: "ada", password: "made-up \"password\" ✓", codes: [] } }
 

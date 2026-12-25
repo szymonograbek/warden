@@ -32,7 +32,7 @@ pub fn put_ask(id: PublicKey, ask: SealedAsk) -> session.Request { call(.Put, "/
 
 pub fn list_asks() -> session.Request { call(.Get, "/asks", .Empty) }
 
-pub fn put_answer(machine: MachineId, id: PublicKey, answer: SealedAnswer) -> session.Request { call(.Put, "/asks/${machine.to_text()}/${id.to_text()}/answer", .Json(std.json.encode(answer))) }
+pub fn put_answer(machine: MachineId, id: PublicKey, answer: SealedAnswer) -> session.Request { call(.Put, "/answers/${machine.to_text()}/${id.to_text()}", .Json(std.json.encode(answer))) }
 
 pub fn put_welcome(machine: MachineId, welcome: SealedAnswer) -> session.Request { call(.Put, "/pairings/${machine.to_text()}", .Json(std.json.encode(welcome))) }
 

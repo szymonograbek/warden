@@ -3,3 +3,15 @@ namespace leases
 test "the signature rule names each browser with the team that signs it" {
     assert browser_signatures() == "anchor apple generic and ((identifier \"com.google.Chrome\" and certificate leaf[subject.OU] = \"EQHXZ8M8AV\") or (identifier \"com.ardia.browser\" and certificate leaf[subject.OU] = \"U5L5T3NGVV\"))"
 }
+
+test "the browser's file for the app's helper is written only where the browser is" {
+    provide { std.sys.MemFs } {
+        register_with_browser("/chrome", "/Warden.app/Contents/Helpers/warden")?
+        assert !std.sys.Fs.exists("/chrome")?
+        std.sys.Fs.make_dir_all("/chrome")?
+        register_with_browser("/chrome", "/Warden.app/Contents/Helpers/warden")?
+        register_with_browser("/chrome", "/Warden.app/Contents/Helpers/warden")?
+        let text = std.sys.Fs.read_text("/chrome/NativeMessagingHosts/com.ograbek.warden.json")?
+        assert text.contains("/Warden.app/Contents/Helpers/warden") && text.contains(EXTENSION_ORIGIN)
+    }
+}
