@@ -1,0 +1,11 @@
+namespace warden
+
+test "a request that ssh sends in pieces is read as one, wherever it is cut" {
+    let list_identities: [u8; 5] = [0, 0, 0, 1, 11]
+    for cut in 0..=5 {
+        let kind = WireKind.Ssh(ssh.AgentRequests.new())
+        let first = kind.next_ssh_request(list_identities[..cut])?
+        let second = kind.next_ssh_request(list_identities[cut..])?
+        assert first.is_some() == (cut == 5) && second.is_some() == (cut < 5)
+    }
+}

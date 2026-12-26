@@ -11,7 +11,7 @@ priv const LONGEST_SLEEP_SECONDS: u64 = 30
 priv const READ_BYTES: u64 = 64 * 1024
 priv const SECOND_NS: u64 = 1_000_000_000
 
-priv enum WireKind {
+enum WireKind {
     Client
     Ssh(ssh.AgentRequests)
 }
@@ -246,21 +246,27 @@ priv fn ask_from_client(mut agent: Agent, mut wire: Wire, now: u64) -> bool need
 }
 
 priv fn ask_from_ssh(mut agent: Agent, mut wire: Wire, now: u64) -> bool needs { std.sys.Random } {
-    if wire.kind is .Ssh(requests) {
-        requests.push(wire.received)
-        wire.received.clear()
-        let next = requests.next() catch { ssh.BadFrameLength { .. } => {
-            wire.is_finished = true
-            return false
-        } }
-        let .Some(request) = next else { return false }
-        if (try new_lease_id()) is .Ok(lease_id) {
-            agent.ask_ssh(wire.connection, wire.requester, request, now, lease_id)
-            return true
-        }
+    let received = std.mem.replace(mut wire.received, std.bytes.Bytes.new())
+    let next = wire.kind.next_ssh_request(received) catch { ssh.BadFrameLength { .. } => {
         wire.is_finished = true
+        return false
+    } }
+    let .Some(request) = next else { return false }
+    let .Ok(lease_id) = (try new_lease_id()) else {
+        wire.is_finished = true
+        return false
     }
-    false
+    agent.ask_ssh(wire.connection, wire.requester, request, now, lease_id)
+    true
+}
+
+/// ssh writes the length of a request and the request itself separately, so the first part has to be kept.
+fn WireKind.next_ssh_request(mut kind: WireKind, received: [u8]) -> Option<ssh.AgentRequest> fails { ssh.BadFrameLength } {
+    let .Ssh(requests) = std.mem.replace(mut kind, .Client) else { return .None }
+    requests.push(received)
+    let next = requests.next()?
+    kind = .Ssh(move requests)
+    next
 }
 
 priv fn deliver(mut agent: Agent, mut wires: Vec<Wire>) needs { std.sys.Net } {
