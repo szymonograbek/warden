@@ -177,10 +177,11 @@ priv layer Listening(asked: std.sync.Sink<leases.Request>, signed_in: bool): Age
         }
     }
     fn start() {}
+    fn forget_approved_apps() {}
 }
 
 priv fn waiting_lease() -> leases.Lease {
-    leases.Lease { id: AGENT_LEASE, items: [leases.ItemRef { id: "7", name: "Shop\u{202e}" }], access: .Read, reason: "buy\nmilk", requester: "claude (7)", agent: "claude", asked_at: 90, seconds: 600, state: .Waiting { until: 690 } }
+    leases.Lease { id: AGENT_LEASE, items: [leases.ItemRef { id: "7", name: "Shop\u{202e}" }], access: .Read, reason: "buy\nmilk", requester: "claude (7)", agent: "claude", app: .None, asked_at: 90, seconds: .Some(600), state: .Waiting { until: 690 } }
 }
 
 priv fn heard(asked: std.sync.Channel<leases.Request>) -> Vec<leases.Request> {
@@ -219,6 +220,7 @@ priv layer Outdated(asked: std.sync.Sink<leases.Request>, live: u64): Agent {
         } else { .Done }
     }
     fn start() {}
+    fn forget_approved_apps() {}
 }
 
 test "an outdated agent is stopped at an unlock, but not while something it lent is in use" {
@@ -259,7 +261,7 @@ test "an approval reaches the agent only after a proof, with the key that the pr
         let gone = client.perform(.Approve { request_id: "lease-0", proof: .Password(PASSWORD) }, 100)
         assert gone.replies[0] is .ProofRefused(_)
         let _ = heard(asked)
-        assert client.perform(.ConnectBrowser(AGENT_LEASE), 100).replies[0] is .AgentsChanged(_)
+        assert client.perform(.ApproveByClick(AGENT_LEASE), 100).replies[0] is .AgentsChanged(_)
         assert heard(asked) == [leases.Request.ApproveLease { lease: AGENT_LEASE, proof }]
         assert client.perform(.Deny(AGENT_LEASE), 100).replies[0] is .AgentsChanged(_)
         let _ = client.perform(.Revoke(AGENT_LEASE), 100)
@@ -337,6 +339,7 @@ priv layer Unlocked(asked: std.sync.Sink<leases.Request>, locks_at: u64, used_at
         }
     }
     fn start() {}
+    fn forget_approved_apps() {}
 }
 
 test "using the app keeps the agent unlocked, unless a terminal gave it less time" {
@@ -378,5 +381,98 @@ test "what agents read counts as use, but a time ahead of the clock does not" {
             let _ = client.agents_changed(5_001)
             assert client.used_at == 5_000
         }
+    }
+}
+
+priv layer MissesFirstUnlock(asked: std.sync.Sink<leases.Request>, seen: std.sync.Channel<leases.Request>): Agent {
+    fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } {
+        let _ = asked.send(request.clone())
+        let unlocks: u64 = 0
+        let all: Vec<leases.Request> = []
+        while seen.try_recv() is .Ok(before) { all.push(before.clone()) }
+        for before in all {
+            if before is .Unlock { .. } { unlocks += 1 }
+            let _ = asked.send(before.clone())
+        }
+        if request is .Unlock { .. } && unlocks < 2 { fail leases.trouble(.NoAgent, "no answer in time") }
+        let is_open = unlocks >= 2
+        let status = leases.AgentStatus { server: "https://vault.example.com", email: ACCOUNT_EMAIL.clone(), locks_at: if is_open { .Some(172_900) } else { .None }, used_at: .None, items: 1, unreadable: 0, waiting_leases: 0, active_leases: 0, is_outdated: false }
+        match request {
+            .Status => .Status { status }
+            .Overview if is_open => .Overview { overview: leases.Overview { status, leases: [], activity: [] } }
+            .Overview => fail leases.trouble(.Locked, "")
+            _ => .Done
+        }
+    }
+    fn start() {}
+    fn forget_approved_apps() {}
+}
+
+test "an unlock that a busy agent missed is sent again until it arrives" {
+    let asked = std.sync.Channel.unbounded<leases.Request>()
+    defer std.sync.Channel.release(move asked)
+    let sink = asked.sink()
+    defer std.sync.Sink.release(move sink)
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore, MissesFirstUnlock(sink, asked) } {
+        let client = signed_in()?
+        for now in 100i64..105 { let _ = client.agents_changed(now) }
+        let unlocks = [request.clone() for request in heard(asked) if request is .Unlock { .. }]
+        assert unlocks.len() == 2
+    }
+}
+
+priv layer UpdatedLater(asked: std.sync.Sink<leases.Request>, is_outdated: bool): Agent {
+    fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } {
+        let _ = asked.send(request.clone())
+        let status = leases.AgentStatus { server: "https://vault.example.com", email: ACCOUNT_EMAIL.clone(), locks_at: .Some(172_900), used_at: .None, items: 1, unreadable: 0, waiting_leases: 0, active_leases: 0, is_outdated }
+        match request {
+            .Status => .Status { status }
+            .Overview => .Overview { overview: leases.Overview { status, leases: [], activity: [] } }
+            _ => .Done
+        }
+    }
+    fn start() {}
+    fn forget_approved_apps() {}
+}
+
+test "an agent that an update left behind is replaced without another unlock" {
+    let asked = std.sync.Channel.unbounded<leases.Request>()
+    defer std.sync.Channel.release(move asked)
+    let sink = asked.sink()
+    defer std.sync.Sink.release(move sink)
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore } {
+        let client = provide { NoAgent } { signed_in()? }
+        provide { UpdatedLater(sink, false) } { let _ = client.agents_changed(100) }
+        let _ = heard(asked)
+        provide { UpdatedLater(sink, true) } {
+            let _ = client.agents_changed(101)
+            let _ = client.agents_changed(102)
+            assert heard(asked) == [leases.Request.Stop]
+        }
+        provide { UpdatedLater(sink, false) } {
+            let _ = client.agents_changed(103)
+            let sent = heard(asked)
+            assert sent.len() == 1 && sent[0] is .Unlock { .. }
+        }
+    }
+}
+
+priv layer Gone(forgotten: std.sync.Sink<bool>): Agent {
+    fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } { fail leases.trouble(.NoAgent, "") }
+    fn start() {}
+    fn forget_approved_apps() { let _ = forgotten.send(true) }
+}
+
+test "locking forgets the allowed apps also while no agent runs" {
+    let asked = std.sync.Channel.unbounded<bool>()
+    defer std.sync.Channel.release(move asked)
+    let sink = asked.sink()
+    defer std.sync.Sink.release(move sink)
+    provide { std.sys.Random.Live, std.sys.MemFs, OneAccount, NoKeyStore, Gone(sink) } {
+        let client = signed_in()?
+        let _ = client.agents_changed(100)
+        assert asked.try_recv().is_err()
+        let _ = client.perform(.Lock, 101)
+        assert asked.try_recv().is_ok()
     }
 }

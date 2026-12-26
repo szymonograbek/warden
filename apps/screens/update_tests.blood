@@ -345,8 +345,8 @@ test "removing a custom field or a website removes that one" {
 fn asking() -> Model {
     let m = three()
     let _ = update(mut m, .Host(.AgentsChanged(AgentAccess {
-        requests: [AgentRequest { id: "r1", agent: "Deploy bot", items: ["Alder"], reason: "Release", seconds: 900, access: .UseItems, asked_at: NOW }]
-        leases: [Lease { id: "l1", agent: "Deploy bot", items: ["Birch"], reads_values: false, expires_at: NOW + 60 }]
+        requests: [AgentRequest { id: "r1", agent: "Deploy bot", items: ["Alder"], reason: "Release", seconds: .Some(900), access: .UseItems, asked_at: NOW }]
+        leases: [Lease { id: "l1", agent: "Deploy bot", items: ["Birch"], reads_values: false, expires_at: .Some(NOW + 60) }]
     })))
     m
 }
@@ -366,10 +366,20 @@ test "approving an agent needs a proof, and a wrong one approves nothing" {
 
 test "connecting a browser takes one click" {
     let m = asking()
-    let browser = AgentRequest { id: "r2", agent: "Ardia", items: ["Whole vault"], reason: "", seconds: 600, access: .ConnectBrowser, asked_at: NOW }
+    let browser = AgentRequest { id: "r2", agent: "Ardia", items: ["Whole vault"], reason: "", seconds: .Some(600), access: .ConnectBrowser, asked_at: NOW }
     let _ = update(mut m, .Host(.AgentsChanged(AgentAccess { requests: [browser] })))
-    assert update(mut m, .Agents(.Approve("r2"))) == [.ConnectBrowser("r2")]
+    assert update(mut m, .Agents(.Approve("r2"))) == [.ApproveByClick("r2")]
     assert session(m).agents.requests.is_empty()
+}
+
+test "an app gets SSH keys with one click, for one signature and until the lock" {
+    let m = asking()
+    for access in [RequestedAccess.UseSshKeys, .SignOnce] {
+        let app = AgentRequest { id: "r3", agent: "T3 Code", items: ["SSH keys"], reason: "", seconds: .None, access, asked_at: NOW }
+        let _ = update(mut m, .Host(.AgentsChanged(AgentAccess { requests: [app] })))
+        assert update(mut m, .Agents(.Approve("r3"))) == [.ApproveByClick("r3")]
+        assert session(m).agents.requests.is_empty()
+    }
 }
 
 test "denying and revoking need no proof" {

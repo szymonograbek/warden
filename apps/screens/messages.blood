@@ -184,7 +184,7 @@ pub enum Effect {
     OpenSite(str)
     CheckProof(Proof)
     Approve { request_id: str, proof: Proof }
-    ConnectBrowser(str)
+    ApproveByClick(str)
     Deny(str)
     Revoke(str)
     Allow { request_id: str, item_id: str, always: bool }

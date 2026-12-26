@@ -70,7 +70,7 @@ test "a refused setup keeps the address, and an accepted one closes the form" {
 
 test "requests from the folder and from this Mac are both announced" {
     let m = hearing([item_request("shared", [choice("a")])])
-    let local = AgentRequest { id: "local", agent: "Codex", items: ["Birch"], reason: "", seconds: 60, access: .UseItems, asked_at: NOW }
+    let local = AgentRequest { id: "local", agent: "Codex", items: ["Birch"], reason: "", seconds: .Some(60), access: .UseItems, asked_at: NOW }
     let _ = update(mut m, .Host(.AgentsChanged(AgentAccess { requests: [local] })))
     assert [one.title.clone() for one in session(m).waiting()] == ["Codex wants to use your vault", "An agent wants to sign in"]
 }

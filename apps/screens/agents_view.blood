@@ -11,10 +11,16 @@ pub fn draw_agents(mut v: ui.View<Msg>, m: Session, p: Page, b: ui.Box) {
             v.col("content", ui.Box { max_w: PAGE_WIDTH, gap: 18.0 }) { mut v =>
                 v.col("title", ui.Box { gap: 4.0 }) { mut v =>
                     words(mut v, "name", "Agent access", s.words(20.0, s.text, ui.FACE_SEMIBOLD))
-                    words(mut v, "detail", "AI agents ask here before they use anything in your vault.", s.words(13.0, s.muted))
+                    words(mut v, "detail", "Apps and AI agents ask here before they use anything in your vault.", s.words(13.0, s.muted))
                 }
                 if m.waiting().is_empty() { draw_quiet(mut v, "none", "No agent is waiting for an answer.", s) }
-                for request in a.requests { if request.access == .ConnectBrowser { draw_connection(mut v, request, p) } else { draw_request(mut v, request, p) } }
+                for request in a.requests {
+                    match request.access {
+                        .ConnectBrowser => draw_connection(mut v, request, p)
+                        .UseSshKeys | .SignOnce => draw_ssh(mut v, request, p)
+                        .UseItems | .ReadValues => draw_request(mut v, request, p)
+                    }
+                }
                 for request in m.shared.requests { draw_item_request(mut v, request, m.picked_item(request), p) }
                 if !m.shared.exposed.is_empty() { draw_exposed(mut v, m.shared.exposed, p) }
                 if !a.leases.is_empty() || m.shared.allowed.is_empty() {
@@ -43,13 +49,37 @@ pub fn draw_agents(mut v: ui.View<Msg>, m: Session, p: Page, b: ui.Box) {
 pub struct Waiting {
     pub id: str
     pub title: str
-    pub is_connection: bool
+    pub notice: Notice
+}
+
+@derive(Copy, Eq)
+pub enum Notice {
+    Quiet
+    /// Warden comes to the front, but not again when the same app keeps asking, such as one that fetches every minute.
+    ToFrontOnce
+    ToFront
 }
 
 pub fn Session.waiting(m: Session) -> Vec<Waiting> {
-    let waiting = [Waiting { id: r.id.clone(), title: "${r.agent} wants to use your vault", is_connection: r.access == .ConnectBrowser } for r in m.agents.requests]
-    for r in m.shared.requests { waiting.push(Waiting { id: r.id.clone(), title: r.title(), is_connection: false }) }
+    let waiting = [Waiting { id: r.id.clone(), title: r.title(), notice: r.access.notice() } for r in m.agents.requests]
+    for r in m.shared.requests { waiting.push(Waiting { id: r.id.clone(), title: r.title(), notice: .Quiet }) }
     waiting
+}
+
+priv fn RequestedAccess.notice(access: RequestedAccess) -> Notice {
+    match access {
+        .ConnectBrowser => .ToFront
+        .UseSshKeys | .SignOnce => .ToFrontOnce
+        .UseItems | .ReadValues => .Quiet
+    }
+}
+
+priv fn AgentRequest.title(r: AgentRequest) -> str {
+    match r.access {
+        .UseSshKeys => "${r.agent} wants to use your SSH keys"
+        .SignOnce => "${r.agent} wants one signature with an SSH key"
+        .UseItems | .ReadValues | .ConnectBrowser => "${r.agent} wants to use your vault"
+    }
 }
 
 priv fn draw_quiet(mut v: ui.View<Msg>, key: str, text: str, s: Skin) {
@@ -65,7 +95,7 @@ priv fn draw_request(mut v: ui.View<Msg>, r: AgentRequest, p: Page) {
     question_box(mut v, r.id, "${r.agent} wants to use ${count_items(r.items.len())}", "Asked ${ago(r.asked_at, p.now)}", s, { mut v =>
         labelled(mut v, "items", if r.items.len() == 1 { "Item" } else { "Items" }, std.text.join(r.items, ", "), s)
         labelled(mut v, "reason", "Reason it gave", r.reason, s)
-        labelled(mut v, "time", "For", duration(r.seconds), s)
+        if r.seconds is .Some(seconds) { labelled(mut v, "time", "For", duration(seconds), s) }
         if r.access == .ReadValues { draw_read_warning(mut v, s) }
     }, { mut v => draw_answers(mut v, r.id, "Approve", s) })
 }
@@ -81,6 +111,19 @@ priv fn draw_connection(mut v: ui.View<Msg>, r: AgentRequest, p: Page) {
     question_box(mut v, r.id, "${r.agent} wants to open your vault", "Asked ${ago(r.asked_at, p.now)}", p.s, { mut v =>
         words(mut v, "what", "Warden's extension there signs in to your account and fills your logins. Connect only if you just asked for this in ${r.agent}.", p.s.words(13.5, p.s.text))
     }, { mut v => draw_answers(mut v, r.id, "Connect", p.s) })
+}
+
+priv fn draw_ssh(mut v: ui.View<Msg>, r: AgentRequest, p: Page) {
+    let s = p.s
+    let scope = if r.access == .UseSshKeys {
+        "Until Warden locks, ${r.agent} and the programs it starts can use every SSH key in your vault without asking again."
+    } else { "Another computer may have asked for this through SSH, or Warden can't tell which app did. Warden asks each time." }
+    question_box(mut v, r.id, r.title(), "Asked ${ago(r.asked_at, p.now)}", s, { mut v =>
+        if r.app is .Some(path) { labelled(mut v, "app", "App", path, s) }
+        if r.access == .SignOnce { labelled(mut v, "key", "Key", std.text.join(r.items, ", "), s) }
+        labelled(mut v, "reason", "What for", r.reason, s)
+        words(mut v, "scope", scope, s.words(13.0, s.muted))
+    }, { mut v => draw_answers(mut v, r.id, "Allow", s) })
 }
 
 priv fn draw_answers(mut v: ui.View<Msg>, id: str, yes: str, s: Skin) {
@@ -115,7 +158,8 @@ priv fn draw_lease(mut v: ui.View<Msg>, l: Lease, p: Page) {
         v.col("text", ui.Box { gap: 2.0 }) { mut v =>
             words(mut v, "agent", l.agent, s.words(13.5, s.text, ui.FACE_MEDIUM))
             words(mut v, "items", std.text.join(l.items, ", "), s.words(12.5, s.muted))
-            words(mut v, "left", if l.reads_values { "${time_left(l.expires_at, p.now)}, can read values" } else { time_left(l.expires_at, p.now) }, s.words(12.0, if l.reads_values { s.warn } else { s.faint }))
+            let left = if l.expires_at is .Some(at) { time_left(at, p.now) } else { "Until Warden locks" }
+            words(mut v, "left", if l.reads_values { "$left, can read values" } else { left }, s.words(12.0, if l.reads_values { s.warn } else { s.faint }))
         }
         button(mut v, "revoke", "Revoke", .QuietDanger, s, .Agents(.Revoke(l.id.clone())))
     }
@@ -138,7 +182,7 @@ priv fn AgentEvent.phrase(e: AgentEvent) -> str {
         .Asked => "asked for access"
         .Approved => "was approved"
         .Denied => "was denied"
-        .Used => "used an item"
+        .Used => "used"
         .Refused => "was refused"
         .Revoked => "lost access"
         .Expired => "ran out of time"

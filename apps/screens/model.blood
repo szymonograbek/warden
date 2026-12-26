@@ -197,15 +197,24 @@ pub struct AgentAccess {
 }
 
 @derive(Copy, Eq)
-pub enum RequestedAccess { UseItems, ReadValues, ConnectBrowser }
+pub enum RequestedAccess { UseItems, ReadValues, ConnectBrowser, UseSshKeys, SignOnce }
+
+/// The person sits in front of a browser or a program that waits, so one click has to be enough.
+pub fn RequestedAccess.takes_one_click(access: RequestedAccess) -> bool {
+    match access {
+        .ConnectBrowser | .UseSshKeys | .SignOnce => true
+        .UseItems | .ReadValues => false
+    }
+}
 
 @derive(Eq)
 pub struct AgentRequest {
     pub id: str
     pub agent: str
+    pub app: Option<str> = .None
     pub items: Vec<str>
     pub reason: str
-    pub seconds: i64
+    pub seconds: Option<i64>
     pub access: RequestedAccess
     pub asked_at: i64
 }
@@ -216,7 +225,7 @@ pub struct Lease {
     pub agent: str
     pub items: Vec<str>
     pub reads_values: bool
-    pub expires_at: i64
+    pub expires_at: Option<i64>
 }
 
 @derive(Eq)

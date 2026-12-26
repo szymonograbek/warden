@@ -315,3 +315,172 @@ test "a time chosen in the terminal ends the unlock even while the vault is used
     agent.tick(NOW + 3_600)
     assert agent.unlocked.is_none()
 }
+
+priv const TERMINAL: str = "/System/Applications/Utilities/Terminal.app"
+priv const T3_CODE: str = "/Applications/T3 Code.app"
+
+priv fn from_app(app: str) -> Requester { Requester { chain: "ssh (8) < git (7)", name: "git", app: .Some(app.clone()) } }
+
+priv fn Agent.ssh_asks(mut agent: Agent, connection: u64, app: str, seed: u8, now: u64) {
+    agent.ask_ssh(connection, from_app(app), .Sign(login_request(ssh.Ed25519Key.from_seed([seed; 32]))), now, "ssh-$connection-$now")
+}
+
+priv fn signature_of(seed: u8) -> ssh.AgentReply { .Signature(ssh.Ed25519Key.from_seed([seed; 32]).sign(b"unrecognised")) }
+
+priv fn Agent.click_allow(mut agent: Agent, lease: str, now: u64) {
+    agent.asked_at(PERSON, .ApproveLease { lease: lease.clone(), proof: .UserKey { base64: agent.user_key() } }, now)
+}
+
+priv fn agent_with_two_keys() -> Agent fails { session.UnlockError, session.Refusal } { unlocked_agent([ssh_item("1", "Laptop", 3), ssh_item("2", "Server", 4)])? }
+
+test "an app is allowed once and then uses every SSH key, while another app has to ask" {
+    let agent = agent_with_two_keys()?
+    agent.ssh_asks(9, T3_CODE, 3, NOW)
+    assert agent.take_answers().is_empty()
+    agent.click_allow("ssh-9-1000", NOW)
+    assert agent.only_ssh_reply()? == signature_of(3)
+    agent.ssh_asks(10, T3_CODE, 4, NOW + 3_000)
+    assert agent.only_ssh_reply()? == signature_of(4)
+    agent.ssh_asks(11, TERMINAL, 3, NOW + 3_000)
+    assert agent.take_answers().is_empty()
+    agent.asked_at(PERSON, .Overview, NOW + 3_000)
+    let .Overview { overview } = agent.only_reply()? else { fail NotFound {} }
+    assert [(lease.agent.clone(), lease.is_waiting()) for lease in overview.leases] == [("T3 Code", false), ("Terminal", true)]
+    assert overview.status.active_leases == 0 && overview.status.waiting_leases == 1
+}
+
+test "requests that arrive together from one app are one question" {
+    let agent = agent_with_two_keys()?
+    agent.ssh_asks(9, T3_CODE, 3, NOW)
+    agent.ssh_asks(10, T3_CODE, 4, NOW + 1)
+    agent.disconnected(9)
+    agent.ssh_asks(11, T3_CODE, 3, NOW + 2)
+    agent.click_allow("ssh-9-1000", NOW + 3)
+    let signed = [answer.connection for answer in agent.take_answers() if answer.reply is .Ssh(.Signature(_))]
+    assert signed == [10, 11]
+}
+
+test "a request from another computer asks every time, also from an allowed app" {
+    let agent = agent_with_two_keys()?
+    agent.ssh_asks(9, TERMINAL, 3, NOW)
+    agent.click_allow("ssh-9-1000", NOW)
+    let _ = agent.take_answers()
+    let host = ssh.Ed25519Key.from_seed([9; 32])
+    agent.ask_ssh(10, from_app(TERMINAL), .BindSession(ssh.SessionBind { host_key: host.public_key().blob().to_vec(), session_id: b"id".to_vec(), signature: [], is_forwarding: true }), NOW, "")
+    assert agent.only_ssh_reply()? is .Success
+    agent.ssh_asks(10, TERMINAL, 3, NOW)
+    assert agent.take_answers().is_empty()
+    agent.click_allow("ssh-10-1000", NOW)
+    assert agent.only_ssh_reply()? == signature_of(3)
+    agent.ssh_asks(10, TERMINAL, 3, NOW + 1)
+    assert agent.take_answers().is_empty()
+}
+
+test "after a refusal ssh's next key is refused too, and a new ssh may ask again" {
+    let agent = agent_with_two_keys()?
+    agent.ssh_asks(9, TERMINAL, 3, NOW)
+    agent.asked(PERSON, .DenyLease { lease: "ssh-9-1000" })
+    assert agent.only_ssh_reply()? is .Failure
+    agent.ssh_asks(9, TERMINAL, 4, NOW)
+    assert agent.only_ssh_reply()? is .Failure
+    agent.ssh_asks(10, TERMINAL, 4, NOW)
+    assert agent.take_answers().is_empty()
+    agent.tick(NOW + SIGNATURE_SECONDS)
+    assert agent.only_ssh_reply()? is .Failure
+}
+
+priv fn Agent.file_of_apps(mut agent: Agent) -> Option<str> {
+    provide { std.sys.Random.Fixed } {
+        let change: Option<Option<ApprovedAppsFile>> = try agent.take_approved_apps()
+        if change is .Some(.Some(.Write(sealed))) { .Some(sealed) } else { .None }
+    }
+}
+
+priv fn restarted_with(sealed: str, unlocked_at: u64) -> Agent fails { session.UnlockError, session.Refusal } {
+    let before = agent_with_two_keys()?
+    let .Some(held) = before.unlocked.take() else { return before }
+    let agent = Agent.new(.Some(held.live.account.clone()), [], .Some(sealed.clone()))
+    agent.asked_at(PERSON, .Unlock { proof: .Password { text: "right" }, seconds: .None }, unlocked_at)
+    let _ = agent.next_job(unlocked_at, "")
+    let Unlocked { live, open, .. } = move held
+    agent.finish(.Opened { live: move live, open: move open, item_id: "" }, unlocked_at)
+    let _ = agent.take_answers()
+    agent
+}
+
+priv fn allowed_agent() -> Agent fails { session.UnlockError, session.Refusal } {
+    let agent = agent_with_two_keys()?
+    agent.ssh_asks(9, T3_CODE, 3, NOW)
+    agent.click_allow("ssh-9-1000", NOW)
+    let _ = agent.take_answers()
+    agent
+}
+
+test "a new agent goes on with the allowed apps once the vault is open" {
+    let agent = allowed_agent()?
+    let .Some(sealed) = agent.file_of_apps() else { fail NotFound {} }
+    assert !sealed.contains("T3 Code") && agent.file_of_apps().is_none()
+    agent.stop("update")
+    assert agent.file_of_apps().is_none()
+    let next = restarted_with(sealed, NOW + 100)?
+    next.ssh_asks(9, T3_CODE, 4, NOW + 100)
+    assert next.only_ssh_reply()? == signature_of(4)
+    next.ssh_asks(10, TERMINAL, 4, NOW + 100)
+    assert next.take_answers().is_empty()
+}
+
+test "a file that is damaged or older than the vault's two days allows nothing" {
+    let agent = allowed_agent()?
+    let .Some(sealed) = agent.file_of_apps() else { fail NotFound {} }
+    for (file, opened_at) in [(sealed.clone(), NOW + leases.UNLOCKED_SECONDS), (sealed.replace("|", "|A"), NOW), ("", NOW)] {
+        let next = restarted_with(file, opened_at)?
+        next.ssh_asks(9, T3_CODE, 3, opened_at)
+        assert next.take_answers().is_empty()
+    }
+}
+
+test "locking forgets the allowed apps, also when the vault was not opened since the restart" {
+    let agent = allowed_agent()?
+    let .Some(sealed) = agent.file_of_apps() else { fail NotFound {} }
+    agent.asked(PERSON, .Lock)
+    let restarted = Agent.new(.Some(session.SavedAccount.from_text(SAVED_ACCOUNT)?), [], .Some(sealed))
+    restarted.asked(PERSON, .Lock)
+    provide { std.sys.Random.Fixed } {
+        assert agent.take_approved_apps()? is .Some(.Remove)
+        assert restarted.take_approved_apps()? is .Some(.Remove)
+    }
+}
+
+test "the Warden app is opened once for a request that no open app has seen" {
+    let agent = agent_with_two_keys()?
+    agent.ssh_asks(9, TERMINAL, 3, NOW + 30)
+    assert agent.take_wants_app(NOW + 30) && !agent.take_wants_app(NOW + 60)
+
+    let shown = agent_with_two_keys()?
+    shown.asked(PERSON, .Overview)
+    shown.ssh_asks(9, TERMINAL, 3, NOW + 1)
+    assert !shown.take_wants_app(NOW + 1)
+    shown.asked_at(PERSON, .Overview, NOW + 2)
+    assert !shown.take_wants_app(NOW + 30)
+}
+
+test "an app that was closed just before a request is opened again" {
+    let agent = agent_with_two_keys()?
+    agent.asked(PERSON, .Overview)
+    agent.ssh_asks(9, TERMINAL, 3, NOW + 1)
+    assert agent.next_deadline() == .Some(NOW + UNWATCHED_AFTER_SECONDS)
+    assert agent.take_wants_app(NOW + UNWATCHED_AFTER_SECONDS)
+}
+
+test "an app that signs again and again is one line in the activity" {
+    let agent = allowed_agent()?
+    for minute in 1..=50 {
+        agent.ssh_asks(10, T3_CODE, 3, NOW + minute * 60)
+        let _ = agent.take_audit(NOW + minute * 60)
+    }
+    let _ = agent.take_answers()
+    agent.asked_at(PERSON, .Overview, NOW + 3_000)
+    let .Overview { overview } = agent.only_reply()? else { fail NotFound {} }
+    let uses = [done.at for done in overview.activity if done.event is .Used]
+    assert uses == [NOW + 3_000]
+}
