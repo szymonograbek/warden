@@ -2,5 +2,5 @@ Package {
     name: "lookup"
     version: "0.1.0"
     caps: []
-    deps: [Dep { name: "otp" }, Dep { name: "vault" }]
+    deps: [Dep { name: "otp" }, Dep { name: "site" }, Dep { name: "vault" }]
 }

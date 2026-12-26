@@ -15,7 +15,6 @@ Package {
         Dep { name: "lookup" }
         Dep { name: "otp" }
         Dep { name: "pty", source: .Blood, allow_ffi: true }
-        Dep { name: "site" }
         Dep { name: "session", caps: [.Random] }
         Dep { name: "ssh" }
         Dep { name: "vault" }

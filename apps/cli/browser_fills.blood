@@ -53,18 +53,9 @@ fn fill_job(item: vault.Item, query: str, now: u64, id: str) -> FillJob fails { 
 }
 
 priv fn sites_of(login: vault.Login, query: str) -> Vec<str> fails { leases.Trouble } {
-    let sites: Vec<str> = []
-    for saved in login.sites { if saved.matching != Option<vault.SiteMatch>.Some(.Never) && site_at(saved.uri) is .Some(found) && !sites.contains(found) { sites.push(found) } }
-    if sites.is_empty() && query.contains(".") && site_at(query) is .Some(asked) { sites.push(asked) }
+    let sites = lookup.sites_to_fill(login, query)
     if sites.is_empty() { fail leases.trouble(.Other, "This login has no website saved, so Warden doesn't know where it may be filled. Ask with the website's address instead.") }
     sites
-}
-
-priv fn site_at(address: str) -> Option<str> {
-    let parsed: Option<std.url.Url> = try std.url.parse(if address.contains("://") { address.clone() } else { "https://$address" })
-    let url = parsed?
-    if url.host.is_empty() || (url.scheme != "https" && url.scheme != "http") { return .None }
-    .Some("${url.scheme}://${site.registrable_domain(url.host) ?? url.host}")
 }
 
 pub fn serve_fills(home: leases.Home) needs { std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, SystemCalls } {
