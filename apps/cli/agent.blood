@@ -186,17 +186,24 @@ pub fn Agent.stop(mut agent: Agent, why: str) {
     agent.close(why)
 }
 
-pub fn Agent.take_approved_apps(mut agent: Agent) -> Option<ApprovedAppsFile> needs { std.sys.Random } fails { std.os.Errno } {
+pub fn Agent.approved_apps_change(agent: Agent) -> Option<ApprovedAppsChange> {
     if agent.is_stopped || agent.unread_apps.is_some() { return .None }
     let approved = agent.leases.approved_apps()
     if agent.unlocked is .Some(held) && !approved.is_empty() {
         let current = ApprovedApps { leases: approved, locks_at: held.locks_at }
         if agent.stored_apps is .Some(stored) && current.is_covered_by(stored) { return .None }
-        let sealed = current.seal(held.live.user_key)?
-        agent.stored_apps = .Some(current)
-        return .Some(.Write(sealed))
+        return .Some(.Keep(current))
     }
-    if agent.stored_apps.take().is_some() { .Some(.Remove) } else { .None }
+    if agent.stored_apps.is_some() { .Some(.Forget) } else { .None }
+}
+
+pub fn Agent.seal(agent: Agent, approved: ApprovedApps) -> str needs { std.sys.Random } fails { leases.Trouble, std.os.Errno } {
+    let .Some(held) = agent.unlocked else { fail leases.trouble(.Locked, LOCKED) }
+    approved.seal(held.live.user_key)?
+}
+
+pub fn Agent.approved_apps_stored(mut agent: Agent, change: ApprovedAppsChange) {
+    agent.stored_apps = if change is .Keep(approved) { .Some(approved.clone()) } else { .None }
 }
 
 pub fn Agent.take_wants_app(mut agent: Agent, now: u64) -> bool {

@@ -390,10 +390,10 @@ test "after a refusal ssh's next key is refused too, and a new ssh may ask again
 }
 
 priv fn Agent.file_of_apps(mut agent: Agent) -> Option<str> {
-    provide { std.sys.Random.Fixed } {
-        let change: Option<Option<ApprovedAppsFile>> = try agent.take_approved_apps()
-        if change is .Some(.Some(.Write(sealed))) { .Some(sealed) } else { .None }
-    }
+    let .Some(.Keep(approved)) = agent.approved_apps_change() else { return .None }
+    let sealed: Option<str> = provide { std.sys.Random.Fixed } { try agent.seal(approved) }
+    if sealed.is_some() { agent.approved_apps_stored(.Keep(approved)) }
+    sealed
 }
 
 priv fn restarted_with(sealed: str, unlocked_at: u64) -> Agent fails { session.UnlockError, session.Refusal } {
@@ -445,10 +445,18 @@ test "locking forgets the allowed apps, also when the vault was not opened since
     agent.asked(PERSON, .Lock)
     let restarted = Agent.new(.Some(session.SavedAccount.from_text(SAVED_ACCOUNT)?), [], .Some(sealed))
     restarted.asked(PERSON, .Lock)
-    provide { std.sys.Random.Fixed } {
-        assert agent.take_approved_apps()? is .Some(.Remove)
-        assert restarted.take_approved_apps()? is .Some(.Remove)
-    }
+    assert agent.approved_apps_change() is .Some(.Forget)
+    assert restarted.approved_apps_change() is .Some(.Forget)
+}
+
+test "a change of the allowed apps stays due until it has been stored" {
+    let agent = allowed_agent()?
+    assert agent.approved_apps_change() is .Some(.Keep(_)) && agent.approved_apps_change() is .Some(.Keep(_))
+    assert agent.file_of_apps().is_some() && agent.approved_apps_change().is_none()
+    agent.asked(PERSON, .Lock)
+    assert agent.approved_apps_change() is .Some(.Forget) && agent.approved_apps_change() is .Some(.Forget)
+    agent.approved_apps_stored(.Forget)
+    assert agent.approved_apps_change().is_none()
 }
 
 test "the Warden app is opened once for a request that no open app has seen" {

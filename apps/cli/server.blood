@@ -319,13 +319,18 @@ priv fn close_wire(move wire: Wire) needs { std.sys.Net } {
 }
 
 priv fn keep_approved_apps(home: leases.Home, mut agent: Agent) needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.os.Libc } {
+    let .Some(change) = agent.approved_apps_change() else { return }
     try {
-        match agent.take_approved_apps()? {
-            .Some(.Write(sealed)) => std.os.save_atomic(home.approved_apps_file(), sealed)?
-            .Some(.Remove) => remove_if_present(home.approved_apps_file())
-            .None => {}
+        match change {
+            .Keep(approved) => std.os.save_atomic(home.approved_apps_file(), agent.seal(approved)?)?
+            .Forget => remove_file(home.approved_apps_file())?
         }
-    } catch { std.os.Errno { .. } => std.sys.Stdio.eprintln("Warden could not write ${home.approved_apps_file()}.") }
+        agent.approved_apps_stored(change)
+    } catch { leases.Trouble { .. } | std.os.Errno { .. } | std.sys.IoError { .. } => std.sys.Stdio.eprintln("Warden could not change ${home.approved_apps_file()}.") }
+}
+
+fn remove_file(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove(path) catch { error => if !(error.kind is .NotFound) { fail error } }
 }
 
 priv fn write_audit(home: leases.Home, mut agent: Agent, now: u64) needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {
