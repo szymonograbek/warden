@@ -48,7 +48,7 @@ priv fn type_name_of_number(number: u64) -> str fails { Error } {
     }
 }
 
-priv fn secrets_from_tree(tree: cbor.Value, type: str, data: cbor.Value) -> Secrets fails { Error } {
+priv fn secrets_from_tree(tree: cbor.Value, type: str, data: cbor.Value, format: ItemFormat) -> Secrets fails { Error } {
     let fields: Vec<vault.Field> = []
     for field in list_at(tree, "fields")? { fields.push(field_from_tree(field)?) }
     let history: Vec<vault.PastPassword> = []
@@ -58,13 +58,16 @@ priv fn secrets_from_tree(tree: cbor.Value, type: str, data: cbor.Value) -> Secr
     Secrets {
         name: text_at(tree, "name")?
         notes: text_at(tree, "notes")?
-        content: content_from_tree(type, data)?
+        content: content_from_tree(type, data, format)?
         fields
         password_history: history
     }
 }
 
-priv fn content_from_tree(type: str, data: cbor.Value) -> vault.Content fails { Error } {
+/// The two formats name this part differently: https://github.com/bitwarden/sdk-internal/blob/main/crates/bitwarden-api-api/src/models/cipher_ssh_key_model.rs
+priv fn fingerprint_name(format: ItemFormat) -> str { if format == .Sealed { "fingerprint" } else { "keyFingerprint" } }
+
+priv fn content_from_tree(type: str, data: cbor.Value, format: ItemFormat) -> vault.Content fails { Error } {
     match type {
         "login" => .Login(login_from_tree(data)?)
         "secureNote" => .Note
@@ -73,7 +76,7 @@ priv fn content_from_tree(type: str, data: cbor.Value) -> vault.Content fails { 
         "sshKey" => .SshKey(vault.SshKey {
             private_key: text_at(data, "privateKey")?
             public_key: text_at(data, "publicKey")?
-            fingerprint: text_at(data, "fingerprint")?
+            fingerprint: text_at(data, fingerprint_name(format))?
         })
         "bankAccount" => .BankAccount(bank_account_from_tree(data)?)
         "passport" => .Passport(passport_from_tree(data)?)
@@ -91,7 +94,7 @@ priv fn content_to_tree(content: vault.Content, format: ItemFormat) -> Vec<cbor.
         .SshKey(key) => [
             entry("privateKey", required(key.private_key)),
             entry("publicKey", required(key.public_key)),
-            entry("fingerprint", required(key.fingerprint)),
+            entry(fingerprint_name(format), required(key.fingerprint)),
         ]
         .BankAccount(account) => bank_account_to_tree(account)
         .Passport(passport) => passport_to_tree(passport)

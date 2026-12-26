@@ -64,7 +64,7 @@ priv fn open_classic(item_key: SymmetricKey, stored: std.json.Value, has_own_key
     let .Some(typed) = stored.get_view(type) else { fail .Unsupported }
     let data = open_classic_value(item_key, type, typed)?
     let checked = if has_own_key && type == "login" { drop_moved_sites(data)? } else { data.clone() }
-    secrets_from_tree(.Map(common), type, checked)?
+    secrets_from_tree(.Map(common), type, checked, .Classic)?
 }
 
 priv fn write_classic(mut writer: std.json.Writer, key: SymmetricKey, name: str, value: cbor.Value) needs { std.sys.Random } fails { std.os.Errno } {
