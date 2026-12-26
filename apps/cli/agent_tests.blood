@@ -484,3 +484,36 @@ test "an app that signs again and again is one line in the activity" {
     let uses = [done.at for done in overview.activity if done.event is .Used]
     assert uses == [NOW + 3_000]
 }
+
+test "whatever happens, an app signs without asking only when it was allowed since the last lock and not refused since" {
+    for seed in 1u64..=40 {
+        let agent = agent_with_two_keys()?
+        let allowed = [false, false]
+        let connection: u64 = 100
+        for step in std.rand.stream_bytes(seed, 16) {
+            let which = (step % 2).to_u64()
+            let app = if which == 0 { T3_CODE } else { TERMINAL }
+            connection += 1
+            agent.ssh_asks(connection, app, 3, NOW)
+            let signed = [answer.connection for answer in agent.take_answers() if answer.reply is .Ssh(.Signature(_))]
+            assert signed.contains(connection) == allowed[which]
+            agent.asked(PERSON, .ListLeases)
+            let .Leases { leases: known } = agent.only_reply()? else { fail NotFound {} }
+            let live = [lease.id.clone() for lease in known if lease.app == Option<str>.Some(app.clone()) && lease.is_live()]
+            assert live.len() == 1
+            match step / 2 % 4 {
+                0 | 1 => if !allowed[which] {
+                    agent.click_allow(live[0], NOW)
+                    allowed[which] = true
+                }
+                2 => {
+                    agent.asked(PERSON, if allowed[which] { .RevokeLease { lease: live[0].clone() } } else { .DenyLease { lease: live[0].clone() } })
+                    allowed[which] = false
+                }
+                _ => {}
+            }
+            let _ = agent.take_answers()
+        }
+        agent.stop("end")
+    }
+}
