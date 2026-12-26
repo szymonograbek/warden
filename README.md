@@ -48,7 +48,7 @@ An agent asks for the items it needs, says why and for how long. You approve or 
 
 Agents on any machine can ask too, for a login in their browser or a key for a command. You answer on your Mac or iPhone, once or for always. If a password or key ends up in an agent's transcript, Warden marks it so that you can change it. [Set it up](apps/cli/README.md#agents-on-any-machine).
 
-The `warden` command also keeps secrets out of `.env` files and signs with the SSH keys in your vault. [See what it can do](apps/cli/README.md).
+The `warden` command also keeps secrets out of `.env` files and is the SSH agent for the keys in your vault: `ssh`, `git push` and signed commits. [See what it can do](apps/cli/README.md).
 
 ## Get Warden
 

@@ -12,7 +12,7 @@ warden items
 
 ## With the Warden app on a Mac
 
-Unlocking the app unlocks `warden` too, and starts its agent. Using the app keeps both unlocked. If `warden` isn't signed in, it uses the app's account. Requests from agents show up in the app under Agent access, where Touch ID approves them. Locking the app locks `warden`.
+Unlocking the app unlocks `warden` too, and starts its agent. Using the app keeps both unlocked. If `warden` isn't signed in, it uses the app's account. Requests from agents show up in the app under Agent access, where Touch ID or the master password approves them. For SSH and Chrome one click is enough. Locking the app locks `warden`.
 
 The app starts its own copy of this program, at `Warden.app/Contents/Helpers/warden`. To use that copy in a terminal, link to it from a folder in your `PATH`.
 
@@ -82,18 +82,30 @@ warden run -- npm start     # reads .env and asks for the master password
 
 ## SSH keys
 
-`warden ssh setup` prints the lines for `~/.ssh/config`. Each signature waits up to 60 seconds for `warden lease approve`, unless a lease covers the key.
+Warden can be the SSH agent of your Mac or Linux computer, for `ssh`, `git push` and signed commits, in a terminal and in other apps.
+
+1. `warden ssh setup` prints two lines. Put them at the top of `~/.ssh/config`. If another agent is there, such as 1Password's `IdentityAgent`, remove it, because ssh uses the first one.
+2. `warden ssh git` prints four `git config --global` commands that sign every commit with the SSH key in your vault. With several keys, add the name of one. They replace 1Password's `op-ssh-sign`. Add the same key to GitHub as a signing key.
+
+Git signs through `ssh-keygen`, which ignores `~/.ssh/config`, and apps outside a terminal don't know Warden's socket. So git calls `warden` instead, and Warden runs `ssh-keygen` with the socket set.
+
+The first time an app needs a key, Warden comes to the front and names the app. **Allow** takes one click. Until the vault locks, that app and the programs it starts can use every SSH key without asking. That also holds after a restart of the computer or an update of Warden. Agent access lists the allowed apps, and **Revoke** takes one back. Without the Warden app, `warden lease approve` answers in a terminal.
+
+- While the vault is locked, `ssh` and `git` fail at once. For a commit, Warden also says why.
+- A request that nobody answers fails after 60 seconds.
+- Keys come from the copy of the vault on this computer, so no connection to the server is needed.
+- A request that another computer sends through `ssh -A` is asked for each time, for one signature.
 
 ## Files
 
-`~/.config/warden`, or `$WARDEN_HOME`, holds the saved account (encrypted vault data), the device id, both sockets and `audit.log`. A machine that is signed in for agents keeps that account in `agents-account.json`. Only the user can open the folder. The protocol for `agent.sock` is in `packages/leases`.
+`~/.config/warden`, or `$WARDEN_HOME`, holds the saved account (encrypted vault data), the device id, both sockets and `audit.log`. `approved-apps` lists the apps that may use SSH keys, sealed with the vault's key, until the vault locks. A machine that is signed in for agents keeps that account in `agents-account.json`. Only the user can open the folder. The protocol for `agent.sock` is in `packages/leases`.
 
 ## Limits
 
 - A run lease stops secrets from ending up in a transcript by accident. A hostile command can still send them elsewhere, or print them in a form that Warden does not know.
 - Any process of the same user can use an approved lease if it knows the id, and a process that can debug others can read the agent's memory.
 - The requester's name on an approval comes from the operating system and shows who asks. It proves nothing.
-- After an update of the app, unlocking it replaces the running agent, but not while a lease waits or is active. Without the app, the old agent stays until `warden stop`.
+- After an update of the app, unlocking it replaces the running agent, but not while a request waits or a lease on items is active. Without the app, the old agent stays until `warden stop`.
 - Wrong passwords and wrong keys share one limit, so another process that guesses can delay your approval by up to 5 minutes.
 - `warden ask` prevents accidents, where a secret ends up in a transcript without anyone meaning it to. It doesn't stop an agent that sets out to get them: it can read a filled field in the page, or use `--print`.
 - Every agent machine reads everything in the Agents folder, and so does whoever can read `agents-account.json`. Put nothing there that no agent should have.
@@ -102,4 +114,8 @@ warden run -- npm start     # reads .env and asks for the master password
 - If you answer on two devices within about a second, both answers may count.
 - A secret that was given out stays known to whoever got it, also after **Take back**. Change it if you no longer trust the machine.
 - Other Bitwarden apps show the copies in the Agents folder as second items.
+- An app is known by its path, as the operating system tells it. Allowing Terminal or an editor allows everything that runs in it, also an AI agent.
+- A program that no longer has its app as a parent, such as one in `tmux`, counts as an app of its own.
+- Each signature counts as use of the vault. An app that fetches in the background keeps the vault open past the 2 days, until you lock it.
+- If the server can't be reached at all, the app may show a request some seconds late.
 - For SSH, the purpose is what ssh says. Warden does not verify the host key's signature.

@@ -78,6 +78,8 @@ An item keeps the format it was stored in. New items on an account with a newer 
 - An AI agent asks for named items, a reason and a duration. It gets a pending request, never a secret.
 - A person approves with the master password, or in the Warden app with Touch ID or the master password. Another process of the same user can reach the socket, so reaching it is not proof of a person.
 - A lease names its items, expires, can be revoked, and dies when the vault locks.
+- An app that asks for an SSH key gets one lease for every SSH key, without a time limit, until the vault locks. The app is the outermost process above ssh or git. A forwarded request, or one from an unknown app, gets a lease for one signature.
+- The app leases outlive the agent, because a restart doesn't lock the vault. They are in `approved-apps`, sealed with the user key together with the vault's deadline. Locking deletes the file, and the app deletes it when no agent runs. A file past its deadline counts for nothing.
 - The normal way to use a lease is `run`: Warden starts the command with the secrets in its environment and removes their values from the output. Reading a value into the model's context needs a lease that was approved for reading.
 - Every request, approval, use and refusal goes to an audit log that holds item names and never values.
 
@@ -85,9 +87,11 @@ The Mac app and the agent work as one:
 
 - `apps/client` talks to the agent through its `Agent` service. `LocalAgent` is the real one, and `NoAgent` is for the iPhone. A call gives up after two seconds, and a missing agent only means that there is nothing to show.
 - Unlocking the app starts the agent from `Warden.app/Contents/Helpers/warden` and unlocks it. Using the app moves the agent's deadline, and what the agent reads out moves the app's. An agent that a terminal gave less time is left alone. Locking the app locks the agent. Quitting the app leaves the agent as it is.
-- An agent notices when its program file was replaced and says so in its status. At the next unlock the app stops it and starts the new one, unless a lease waits or is active.
+- An agent notices when its program file was replaced and says so in its status. The app stops it and starts the new one, unless a request waits or a lease on items is active.
 - The app proves itself with the vault's user key, which it holds after Touch ID. Whoever has that key can already open the whole vault, so it is worth as much as the master password. The agent compares it in constant time, and wrong keys count as wrong passwords, so guessing either makes both wait.
 - When the agent has no account, the app gives it the saved account and the key, so `warden` needs no second sign-in. An agent that is signed in to another account gets no key.
+- A click in the app is enough for SSH keys and for Chrome, and the app sends the user key as proof. Values of items still need Touch ID or the master password.
+- When a request for an SSH key comes and no app has shown it within 5 seconds, the agent opens the app.
 - The app shows requests, leases and the last 50 events from the audit log.
 
 A process that runs as the same user and can debug other processes is outside this protection.
