@@ -16,10 +16,12 @@ Vaultwarden calls the folder an organization with one collection. Each item belo
 | Item | Written by | Gone when |
 | --- | --- | --- |
 | Request: what is asked, why, on which machine, and the answer | the agent, then the device that answers | it was used, or 10 minutes after the time to answer or to pick up the answer ends |
-| Copy, always | the device that answers | the person takes it back or deletes the original |
+| Copy, always, with the names it was allowed for | the device that answers | the person takes it back or deletes the original |
 | Copy, once | the device that answers | it was used, or 20 minutes later |
 | Mark: which field was exposed, where and when, with a salted digest of the value | the agent's machine | the value in the person's vault is another one |
 
 An item that the person put in the folder without Warden counts as always allowed, and Warden never deletes it.
+
+A device writes only the item that the person chose. What they searched for and what else is in their vault never reaches the folder. An "always" copy keeps the names it was chosen for, each with its time and whether it was for a sign-in or a value, so `allowed_for` finds it again when the item is called something else. When several copies were chosen for one name, the last choice counts.
 
 `settle` compares the folder with the person's vault. It updates copies whose original changed and deletes what is over. A second run finds nothing to do.

@@ -105,12 +105,10 @@ priv fn granted_by_person(mut folder: AgentsFolder, wanted: [asks.Request]) -> V
 }
 
 fn granted_already(allowed: [asks.Allowed], request: asks.Request) -> Option<asks.Allowed> fails { leases.Trouble } {
-    let items: Vec<vault.Item> = [one.item.clone() for one in allowed]
-    let matching = asks.matching(items, request.query, request.purpose)
-    if matching.is_empty() { return .None }
-    if matching.len() > 1 { fail leases.trouble(.Other, "Several allowed items match \"${request.query}\". Use the whole name of one: ${std.text.join([leases.on_one_line(item.name, 200) for item in matching], ", ")}.") }
-    for one in allowed { if one.item.id == matching[0].id { return .Some(one.clone()) } }
-    .None
+    let found = asks.allowed_for(allowed, request.query, request.purpose)
+    if found.is_empty() { return .None }
+    if found.len() > 1 { fail leases.trouble(.Other, "Several allowed items match \"${request.query}\". Use the whole name of one: ${std.text.join([leases.on_one_line(one.item.name, 200) for one in found], ", ")}.") }
+    .Some(found[0].clone())
 }
 
 priv fn ask_once(mut folder: AgentsFolder, request: asks.Request) -> str needs { session.Server, std.sys.Random, std.sys.Clock } fails { leases.Trouble } {

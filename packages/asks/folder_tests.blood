@@ -25,6 +25,10 @@ priv fn request(query: str, asked_at: u64, state: State) -> Request { Request { 
 
 priv fn names(items: [vault.Item]) -> Vec<str> { [item.name.clone() for item in items] }
 
+priv fn answering_copies(internal: Vec<vault.Item>, query: str, purpose: Purpose = .Fill) -> Vec<str> { [one.item.id.clone() for one in allowed_for(always_allowed([], internal, "org"), query, purpose)] }
+
+priv fn sign_in(query: str, at: u64) -> Chosen { Chosen { query: query.clone(), need: .SignIn, at } }
+
 priv fn deleted(changes: [Change]) -> Vec<str> {
     let ids: Vec<str> = []
     for change in changes { if change is .Delete { id } { ids.push(id.clone()) } }
@@ -74,6 +78,66 @@ test "agents may use lasting copies and what the person put in the folder, but n
     own.organization_id = .Some("org")
     let internal = [stored_as(copy_of(source, .Always), "c1"), stored_as(copy_of(source, Term.once(NOW)), "c2")]
     assert [one.item.id.clone() for one in always_allowed([own, source], internal, "org")] == ["c1", "2"]
+}
+
+test "an item chosen for a query answers it from then on, whatever its name, also after it changed" {
+    let source = login("1", "GitHub", "https://github.com", "old")
+    let named = login("2", "quartz.example", "https://quartz.example", "b")
+    let internal = [stored_as(copy_of(source, .Always, [sign_in("quartz.example", 1)]), "c1"), stored_as(copy_of(named, .Always), "c2")]
+    let answering = answering_copies(internal.to_vec(), " Quartz.example")
+    assert answering == ["c1"]
+    let second = stored_as(copies_in(internal)[0].chosen_for(sign_in("shop", 2)), "c1")
+    assert answering_copies([second.clone()], "shop") == ["c1"] && answering_copies([second.clone()], "quartz.example") == ["c1"]
+    assert copies_in([stored_as(copies_in([second.clone()])[0].chosen_for(sign_in("SHOP", 3)), "c1")])[0].chosen == [sign_in("quartz.example", 1), sign_in("SHOP", 3)]
+    let changed = login("1", "GitHub", "https://github.com", "new")
+    let kept = [second].to_vec()
+    let settled = applied(kept, settle([changed.clone()].to_vec(), kept, NOW))
+    assert copies_in(settled)[0].item.content == changed.content && answering_copies(settled, "shop") == ["c1"]
+    let note = vault.Item { content: .Note, ..source.clone() }
+    assert answering_copies([stored_as(copy_of(note, .Always, [sign_in("quartz.example", 1)]), "c3")], "quartz.example").is_empty()
+}
+
+test "a name chosen for a sign-in and for a value keeps an item for each" {
+    let key = vault.Item { content: .Note, ..login("1", "gh key", "", "") }
+    let internal = [stored_as(copy_of(key, .Always, [Chosen { query: "GitHub", need: .Value, at: 1 }]), "key"), stored_as(copy_of(login("2", "Octo", "https://github.com", "a"), .Always, [sign_in("GitHub", 2)]), "login")].to_vec()
+    assert answering_copies(internal, "GitHub") == ["login"]
+    assert answering_copies(internal, "GitHub", .Run { command: "gh" }) == ["key"]
+    assert answering_copies(internal, "GitHub", .Print { field: "token" }) == ["key"]
+}
+
+test "the last item chosen for a name answers it, whatever was chosen before, also after settling" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let queries: [str; 3] = ["GitHub", "shop.example", "zażółć 🌿"]
+    let purposes: [Purpose; 2] = [.Fill, .Run { command: "gh" }]
+    let sources = [login("s0", "Item 0", "", "a"), login("s1", "Item 1", "", "b"), login("s2", "Item 2", "", "c")].to_vec()
+    for _ in 0..50 {
+        let folder: Vec<vault.Item> = [stored_as(copy_of(source, .Always), "c-${source.id}") for source in sources]
+        let expected: Vec<str> = ["", "", "", "", "", ""]
+        for at in 1..random.below(12) + 1 {
+            let query = random.below(3)
+            let purpose = random.below(2)
+            let source = random.below(3)
+            let choice = Chosen { query: queries[query].clone(), need: purposes[purpose].need(), at }
+            folder[source] = stored_as(copies_in(folder)[source].chosen_for(choice), folder[source].id)
+            expected[query * 2 + purpose] = folder[source].id.clone()
+        }
+        let changed: Vec<vault.Item> = [vault.Item { notes: "changed", ..source.clone() } for source in sources]
+        let settled = applied(folder, settle(changed, folder, NOW))
+        for state in [folder, settled] {
+            for query in 0..3 {
+                for purpose in 0..2 {
+                    let wanted = expected[query * 2 + purpose].clone()
+                    assert answering_copies(state, queries[query], purposes[purpose]) == (if wanted.is_empty() { Vec<str>.new() } else { [wanted].to_vec() })
+                }
+            }
+        }
+    }
+}
+
+test "an item in the folder and its own copy are one item" {
+    let own = login("1", "Shared", "https://shared.example", "a")
+    own.organization_id = .Some("org")
+    assert allowed_for(always_allowed([own.clone()], [stored_as(copy_of(own, .Always), "c1")], "org"), "Shared", .Fill).len() == 1
 }
 
 test "the folder follows the vault, and once it does there is nothing left to change" {

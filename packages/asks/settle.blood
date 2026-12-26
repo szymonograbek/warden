@@ -15,7 +15,7 @@ pub fn settle(items: [vault.Item], internal: [vault.Item], now: u64) -> Vec<Chan
             .Always => match source {
                 .None => changes.push(.Delete { id: copy.item.id.clone() })
                 .Some(item) => if as_copied(item) != as_copied(copy.item) {
-                    changes.push(.Update(vault.Item { id: copy.item.id.clone(), organization_id: copy.item.organization_id.clone(), created_at: copy.item.created_at.clone(), revised_at: copy.item.revised_at.clone(), ..copy_of(item, .Always) }))
+                    changes.push(.Update(vault.Item { id: copy.item.id.clone(), organization_id: copy.item.organization_id.clone(), created_at: copy.item.created_at.clone(), revised_at: copy.item.revised_at.clone(), ..copy_of(item, .Always, copy.chosen) }))
                 }
             }
         }

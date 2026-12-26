@@ -199,7 +199,7 @@ priv fn Open.waiting_request(open: Open, id: str, now: i64) -> asks.StoredReques
 
 priv fn Open.allow(mut open: Open, request_id: str, item_id: str, always: bool, now: i64) needs { session.Server, std.sys.Random } fails { Trouble } {
     let stored = open.waiting_request(request_id, now)?
-    let copy = open.copy_for_agents(item_id, if always { .Always } else { asks.Term.once(now.to_u64()) })?
+    let copy = if always { open.lasting_copy_for(item_id, asks.Chosen { query: stored.request.query.clone(), need: stored.request.purpose.need(), at: now.to_u64() })? } else { open.copy_for_once(item_id, now)? }
     let answered = try open.save(stored.with_state(.Allowed { copy: copy.clone() }))
     if answered is .Err(_) && !always {
         let _ = open.ask(session.delete_forever(copy))?
@@ -208,9 +208,21 @@ priv fn Open.allow(mut open: Open, request_id: str, item_id: str, always: bool, 
     open.read_again()?
 }
 
-priv fn Open.copy_for_agents(mut open: Open, item_id: str, term: asks.Term) -> str needs { session.Server, std.sys.Random } fails { Trouble } {
-    for copy in open.lasting_copies(item_id) { return copy.item.id.clone() }
-    for item in open.vault.items { if item.id == item_id && item.deleted_at.is_none() { return open.put_in_folder(asks.copy_of(item, term))? } }
+priv fn Open.lasting_copy_for(mut open: Open, item_id: str, choice: asks.Chosen) -> str needs { session.Server, std.sys.Random } fails { Trouble } {
+    let copies = open.lasting_copies(item_id)
+    if copies.is_empty() { return open.put_in_folder(asks.copy_of(open.usable_item(item_id)?, .Always, [choice.clone()]))? }
+    let _ = open.save(copies[0].chosen_for(choice))?
+    copies[0].item.id.clone()
+}
+
+priv fn Open.copy_for_once(mut open: Open, item_id: str, now: i64) -> str needs { session.Server, std.sys.Random } fails { Trouble } {
+    let copies = open.lasting_copies(item_id)
+    if !copies.is_empty() { return copies[0].item.id.clone() }
+    open.put_in_folder(asks.copy_of(open.usable_item(item_id)?, asks.Term.once(now.to_u64())))?
+}
+
+priv fn Open.usable_item(open: Open, id: str) -> vault.Item fails { Trouble } {
+    for item in open.vault.items { if item.id == id && item.deleted_at.is_none() { return item.clone() } }
     fail .Said("This item isn't in your vault any more.")
 }
 
