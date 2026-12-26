@@ -68,7 +68,7 @@ pub fn Session.folder_name(m: Session, id: str) -> str {
 priv fn draw_place(mut v: ui.View<Msg>, key: str, place: Place, m: Session, s: Skin) {
     let chosen = m.place == place
     let name = m.place_name(place)
-    let count = if place == .Agents { m.waiting_requests() } else { m.catalog.count(place) }
+    let count = if place == .Agents { m.waiting().len() } else { m.catalog.count(place) }
     let tall: f32 = if s.touch { 44.0 } else { 28.0 }
     let press = Press {
         h: px(tall), gap: 8.0, pad: pad(8.0, 0.0), hover: if chosen { s.chosen } else { s.hover }, fill: if chosen { s.chosen } else { ui.Color.clear() }

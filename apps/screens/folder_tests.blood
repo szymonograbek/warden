@@ -39,10 +39,10 @@ test "one press answers a request, and it leaves the screen at once" {
     assert update(mut m, .Agents(.Allow { request_id: "one", always: false })) == [.Allow { request_id: "one", item_id: "b", always: false }]
     assert update(mut m, .Agents(.Allow { request_id: "two", always: true })) == [.Allow { request_id: "two", item_id: "b", always: true }]
     assert update(mut m, .Agents(.Allow { request_id: "two", always: true })).is_empty()
-    assert session(m).waiting_requests() == 1
+    assert session(m).waiting().len() == 1
     assert update(mut m, .Agents(.Allow { request_id: "three", always: false })).is_empty()
     assert update(mut m, .Agents(.DenyItem("three"))) == [.DenyItem("three")]
-    assert session(m).waiting_requests() == 0
+    assert session(m).waiting().len() == 0
 }
 
 test "one of several items must be picked first, and again when it is no longer there" {
@@ -66,4 +66,11 @@ test "a refused setup keeps the address, and an accepted one closes the form" {
     assert session(m).setup_form is .Some(form) && form.email == "agents@birch.example " && form.progress is .Refused(_)
     let _ = update(mut m, .Host(.FolderSetUp))
     assert session(m).setup_form is .None
+}
+
+test "requests from the folder and from this Mac are both announced" {
+    let m = hearing([item_request("shared", [choice("a")])])
+    let local = AgentRequest { id: "local", agent: "Codex", items: ["Birch"], reason: "", seconds: 60, access: .UseItems, asked_at: NOW }
+    let _ = update(mut m, .Host(.AgentsChanged(AgentAccess { requests: [local] })))
+    assert [one.title.clone() for one in session(m).waiting()] == ["Codex wants to use your vault", "An agent wants to sign in"]
 }

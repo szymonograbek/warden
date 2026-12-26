@@ -23,7 +23,7 @@ fn draw_item_request(mut v: ui.View<Msg>, r: ItemRequest, picked: Option<str>, p
     })
 }
 
-priv fn ItemRequest.title(r: ItemRequest) -> str {
+fn ItemRequest.title(r: ItemRequest) -> str {
     match r.purpose {
         .Fill => "An agent wants to sign in"
         .Run { .. } => "An agent wants to use a key"

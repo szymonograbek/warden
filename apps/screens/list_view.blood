@@ -4,18 +4,21 @@ const BAR_HEIGHT: f32 = 52.0
 const TITLE_HEIGHT: f32 = 34.0
 const BANNER_HEIGHT: f32 = 72.0
 const UNREADABLE_HEIGHT: f32 = 44.0
+const WAITING_HEIGHT: f32 = 44.0
 
 pub fn draw_list(mut v: ui.View<Msg>, m: Session, s: Skin, input: InputStyle, shape: Shape, height: f32, b: ui.Box) {
     let rows = m.rows()
     let banner = m.sync.phase is .Failed(_)
     let hides_items = m.unreadable > 0 && m.place == .All
-    let list_height = height - BAR_HEIGHT - TITLE_HEIGHT - (if banner { BANNER_HEIGHT } else { 0.0 }) - (if hides_items { UNREADABLE_HEIGHT } else { 0.0 })
+    let waiting = if shape == .Wide { 0 } else { m.waiting().len() }
+    let list_height = height - BAR_HEIGHT - TITLE_HEIGHT - (if banner { BANNER_HEIGHT } else { 0.0 }) - (if hides_items { UNREADABLE_HEIGHT } else { 0.0 }) - (if waiting > 0 { WAITING_HEIGHT } else { 0.0 })
     v.col("list", ui.Box { style: v.style(ui.Style { bg: .Some(s.list) }), ..b }) { mut v =>
         if m.editor is .None && m.overlay is .None {
             v.key(.Down, ui.Mods {}, .Browse(.Step { by: 1, list_height }))
             v.key(.Up, ui.Mods {}, .Browse(.Step { by: -1, list_height }))
         }
         draw_bar(mut v, m, s, shape)
+        if waiting > 0 { draw_waiting(mut v, waiting, s) }
         draw_title(mut v, m, s, rows)
         if banner { draw_failure(mut v, m, s) }
         if hides_items { draw_unreadable(mut v, m.unreadable, s) }
@@ -44,6 +47,15 @@ priv fn draw_title(mut v: ui.View<Msg>, m: Session, s: Skin, rows: Vec<ListRow>)
     v.row("title", ui.Box { h: px(TITLE_HEIGHT), align: .Center, gap: 8.0, pad: ui.Insets { left: 16.0, right: 14.0, bottom: 4.0 } }) { mut v =>
         line(mut v, "name", m.place_name(m.place), s.pt(20.0), s.words(15.0, s.text, ui.FACE_SEMIBOLD))
         words(mut v, "count", if count == 1 { "1 item" } else { "$count items" }, s.words(11.5, s.faint))
+    }
+}
+
+priv fn draw_waiting(mut v: ui.View<Msg>, count: u64, s: Skin) {
+    let text = if count == 1 { "An agent waits for your answer" } else { "$count agents wait for your answer" }
+    pressable(mut v, "waiting", text, Press { h: px(WAITING_HEIGHT), gap: 8.0, pad: pad(16.0, 0.0), hover: s.accent_wash, fill: s.accent_wash, radius: 0.0 }, .Browse(.Show(.Agents))) { mut v =>
+        symbol(mut v, "icon", Place.Agents.icon(), s.pt(18.0), s.pt(13.0), s.accent)
+        line(mut v, "text", text, s.pt(17.0), s.words(13.0, s.text, ui.FACE_MEDIUM))
+        symbol(mut v, "go", "chevron.right", s.pt(14.0), s.pt(11.0), s.accent)
     }
 }
 

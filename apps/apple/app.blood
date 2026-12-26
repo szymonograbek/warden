@@ -115,8 +115,8 @@ pub fn App.hear(mut app: App, move done: Done) -> Vec<Act> {
     acts
 }
 
-pub fn App.waiting_requests(app: App) -> Vec<screens.AgentRequest> {
-    if app.model.stage is .Open(session) { session.agents.requests.clone() } else { [] }
+pub fn App.waiting_requests(app: App) -> Vec<screens.Waiting> {
+    if app.model.stage is .Open(session) { session.waiting() } else { [] }
 }
 
 pub fn App.show_agents(mut app: App) -> Vec<Act> {

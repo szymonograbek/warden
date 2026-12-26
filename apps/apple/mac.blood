@@ -218,7 +218,7 @@ priv fn Desk.announce_requests(mut d: Desk) needs { NativeMac } {
     if ids == d.announced { return }
     for request in waiting {
         if d.announced.contains(request.id) { continue }
-        if request.access == .ConnectBrowser { d.act(d.app.show_agents()) } else { NativeMac.notify(request.id, "${request.agent} wants to use your vault", "Open Agent access in Warden to approve or deny it.") }
+        if request.is_connection { d.act(d.app.show_agents()) } else { NativeMac.notify(request.id, request.title, "Open Agent access in Warden to approve or deny it.") }
     }
     for id in d.announced { if !ids.contains(id) { NativeMac.withdraw(id) } }
     NativeMac.set_waiting(ids.len().to_u32())

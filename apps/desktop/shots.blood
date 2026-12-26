@@ -139,6 +139,7 @@ priv fn small_shots() -> Vec<Shot> {
         Shot { name: "76-phone-folder", w: PHONE_W, h: 1900.0, input: .Touch, msgs: folder_msgs(agents_folder(SAMPLE_NOW)) }
         Shot { name: "77-phone-folder-hard", w: PHONE_W, h: 4000.0, input: .Touch, msgs: move phone_picked }
         Shot { name: "78-phone-exposed-item", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: [.Agents(.ShowItem("larch"))] }
+        Shot { name: "79-phone-list-waiting", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: [.Host(.FolderChanged(agents_folder(SAMPLE_NOW))), .Browse(.Show(.All))] }
         Shot { name: "75-phone-locked", w: PHONE_W, h: PHONE_H, input: .Touch, locked: true }
         Shot { name: "80-popup-list", w: 380.0, h: 600.0 }
         Shot { name: "81-popup-login", w: 380.0, h: 600.0, msgs: opened("larch") }

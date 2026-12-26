@@ -13,7 +13,7 @@ pub fn draw_agents(mut v: ui.View<Msg>, m: Session, p: Page, b: ui.Box) {
                     words(mut v, "name", "Agent access", s.words(20.0, s.text, ui.FACE_SEMIBOLD))
                     words(mut v, "detail", "AI agents ask here before they use anything in your vault.", s.words(13.0, s.muted))
                 }
-                if m.waiting_requests() == 0 { draw_quiet(mut v, "none", "No agent is waiting for an answer.", s) }
+                if m.waiting().is_empty() { draw_quiet(mut v, "none", "No agent is waiting for an answer.", s) }
                 for request in a.requests { if request.access == .ConnectBrowser { draw_connection(mut v, request, p) } else { draw_request(mut v, request, p) } }
                 for request in m.shared.requests { draw_item_request(mut v, request, m.picked_item(request), p) }
                 if !m.shared.exposed.is_empty() { draw_exposed(mut v, m.shared.exposed, p) }
@@ -40,7 +40,17 @@ pub fn draw_agents(mut v: ui.View<Msg>, m: Session, p: Page, b: ui.Box) {
     }
 }
 
-fn Session.waiting_requests(m: Session) -> u64 { m.agents.requests.len() + m.shared.requests.len() }
+pub struct Waiting {
+    pub id: str
+    pub title: str
+    pub is_connection: bool
+}
+
+pub fn Session.waiting(m: Session) -> Vec<Waiting> {
+    let waiting = [Waiting { id: r.id.clone(), title: "${r.agent} wants to use your vault", is_connection: r.access == .ConnectBrowser } for r in m.agents.requests]
+    for r in m.shared.requests { waiting.push(Waiting { id: r.id.clone(), title: r.title(), is_connection: false }) }
+    waiting
+}
 
 priv fn draw_quiet(mut v: ui.View<Msg>, key: str, text: str, s: Skin) {
     group_box(mut v, key, s) { mut v => draw_row_text(mut v, "text", text, s) }
