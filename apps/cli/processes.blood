@@ -88,25 +88,19 @@ pub fn is_started_by_trusted_browser(pid: Option<i32>) -> bool needs { std.sys.F
 
 pub fn describe_process(pid: Option<i32>) -> Requester needs { std.sys.Fs, DarwinProcesses } {
     let .Some(first) = pid else { return Requester { chain: "an unknown process", name: "An unknown program" } }
-    let found: Vec<(str, i32)> = []
-    let is_remote_login = false
+    let ancestors: Vec<(str, i32)> = []
     let current = first
-    let outermost = first
     for _ in 0..MAX_DEPTH {
         if current <= 1 { break }
         let .Some(info) = process_info(current) else { break }
-        if found.len() > 0 && SESSION_MANAGERS.to_vec().contains(info.name) { break }
-        if found.len() < MAX_ANCESTORS { found.push((leases.on_one_line(info.name, 40), current)) }
-        if std.os.target() is .MacOs && is_login_server(info.name) { is_remote_login = true }
-        outermost = current
+        if ancestors.len() > 0 && SESSION_MANAGERS.to_vec().contains(info.name) { break }
+        ancestors.push((info.name.clone(), current))
         current = info.parent
     }
-    if found.is_empty() { return Requester { chain: "process $first", name: "Process $first" } }
-    let origin: Origin = if is_remote_login { .RemoteLogin } else if program_path(outermost) is .Some(path) { .App(app_of(path)) } else { .Unknown }
-    Requester { origin, ..requester_from(found) }
+    if ancestors.is_empty() { return Requester { chain: "process $first", name: "Process $first" } }
+    let (_, outermost) = ancestors[ancestors.len() - 1]
+    requester_from(ancestors, program_path(outermost), std.os.target())
 }
-
-pub fn is_login_server(name: str) -> bool { LOGIN_SERVERS.to_vec().contains(name) }
 
 pub fn app_of(program: str) -> str {
     let end = program.find(".app/") catch { NotFound {} => return program.clone() }
@@ -131,9 +125,9 @@ priv fn program_path(pid: i32) -> Option<str> needs { std.sys.Fs, DarwinProcesse
     try std.sys.Fs.read_link("/proc/$pid/exe")
 }
 
-pub fn requester_from(callers: [(str, i32)]) -> Requester {
-    let chain: Vec<str> = []
-    for (name, pid) in callers { chain.push("$name ($pid)") }
+pub fn requester_from(ancestors: [(str, i32)], outermost_program: Option<str>, os: std.os.Os) -> Requester {
+    let callers = [(leases.on_one_line(name, 40), pid) for (name, pid) in ancestors[..std.num.min(ancestors.len(), MAX_ANCESTORS)]]
+    let chain = ["$name ($pid)" for (name, pid) in callers]
     let name = callers[0].0.clone()
     for (candidate, _) in callers {
         let bare = if candidate.starts_with("-") { candidate[1..] } else { candidate[..] }
@@ -142,7 +136,14 @@ pub fn requester_from(callers: [(str, i32)]) -> Requester {
             break
         }
     }
-    Requester { chain: std.text.join(chain, " < "), name }
+    Requester { chain: std.text.join(chain, " < "), name, origin: origin_of(ancestors, outermost_program, os) }
+}
+
+priv fn origin_of(ancestors: [(str, i32)], outermost_program: Option<str>, os: std.os.Os) -> Origin {
+    if os is .MacOs {
+        for (name, _) in ancestors { if LOGIN_SERVERS.to_vec().contains(name) { return .RemoteLogin } }
+    }
+    if outermost_program is .Some(program) { .App(app_of(program)) } else { .Unknown }
 }
 
 priv fn process_info(pid: i32) -> Option<ProcessInfo> needs { std.sys.Fs, DarwinProcesses } {
