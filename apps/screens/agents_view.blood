@@ -56,8 +56,7 @@ pub struct Waiting {
 @derive(Copy, Eq)
 pub enum Notice {
     Quiet
-    /// Warden comes to the front, but not again when the same app keeps asking, such as one that fetches every minute.
-    ToFrontOnce
+    ToFrontUnlessIgnored
     ToFront
 }
 
@@ -70,7 +69,7 @@ pub fn Session.waiting(m: Session) -> Vec<Waiting> {
 priv fn RequestedAccess.notice(access: RequestedAccess) -> Notice {
     match access {
         .ConnectBrowser => .ToFront
-        .UseSshKeys { .. } | .SignOnce => .ToFrontOnce
+        .UseSshKeys { .. } | .SignOnce => .ToFrontUnlessIgnored
         .UseItems | .ReadValues => .Quiet
     }
 }

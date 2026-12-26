@@ -91,9 +91,10 @@ The Mac app and the agent work as one:
 - The app proves itself with the vault's user key, which it holds after Touch ID. Whoever has that key can already open the whole vault, so it is worth as much as the master password. The agent compares it in constant time, and wrong keys count as wrong passwords, so guessing either makes both wait.
 - When the agent has no account, the app gives it the saved account and the key, so `warden` needs no second sign-in. An agent that is signed in to another account gets no key.
 - A click in the app is enough for SSH keys and for Chrome, and the app sends the user key as proof. Values of items still need Touch ID or the master password.
+- A request for an SSH key or from Chrome brings the app to the front. An app whose SSH request was not allowed does that again only after ten minutes.
 - When a request for an SSH key comes and no app has shown it within 5 seconds, the agent opens the app.
-- The app shows requests, leases and the last 50 events from the audit log.
 - The vault's thread in `apps/apple` also asks the server for news of the Agents folder every three seconds. Those requests give up after a few seconds, because requests from agents and clicks on Allow wait for the same thread.
+- The app shows requests, leases and the last 50 events from the audit log.
 
 A process that runs as the same user and can debug other processes is outside this protection.
 
