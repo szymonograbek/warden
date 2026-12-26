@@ -20,7 +20,7 @@ priv fn required_text(json: std.json.Value, name: str) -> str fails { Refusal } 
     text
 }
 
-priv fn registered(email: str, password: str) -> Registered needs { std.sys.Random } fails { bitwarden.Error, std.os.Errno, Refusal } {
+priv fn registered(email: str, password: str) -> Registered needs { std.sys.Random } fails { cipher.UnsupportedKey, bitwarden.Error, std.os.Errno, Refusal } {
     let private_key = std.enc.base64_decode_vec(MEMBER_KEY, .Standard) ?? []
     let sent = json_of(register_request(email, password, private_key, "leave")?)?
     let .Some(keys) = sent.get_view("keys") else { fail .Unreadable }

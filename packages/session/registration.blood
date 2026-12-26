@@ -20,8 +20,8 @@ pub fn read_registration_token(response: Response) -> Option<str> fails { Refusa
 }
 
 /// `private_key` is a new RSA key in PKCS#8 DER.
-pub fn register_request(email: str, password: str, private_key: [u8], token: str) -> Request needs { std.sys.Random } fails { bitwarden.Error, std.os.Errno } {
-    let published = try { cipher.RsaPrivateKey.from_pkcs8(private_key)?.public_key().to_spki() } catch { _ => fail .Unsupported }
+pub fn register_request(email: str, password: str, private_key: [u8], token: str) -> Request needs { std.sys.Random } fails { cipher.UnsupportedKey, bitwarden.Error, std.os.Errno } {
+    let published = cipher.RsaPrivateKey.from_pkcs8(private_key)?.public_key().to_spki()
     let master = bitwarden.MasterKey.derive(password, email, NEW_ACCOUNT_KDF)?
     defer bitwarden.MasterKey.wipe(mut master)
     let user_key = bitwarden.SymmetricKey.generate_cbc_hmac()?

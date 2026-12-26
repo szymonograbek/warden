@@ -65,7 +65,7 @@ priv fn signed_in(server: str, email: str, password: str, device: session.Device
     }
 }
 
-priv fn register(email: str, password: str) needs { session.Server, std.sys.Process, std.sys.Random } fails { leases.Trouble } {
+fn register(email: str, password: str) needs { session.Server, std.sys.Process, std.sys.Random } fails { leases.Trouble } {
     try {
         let token = session.read_registration_token(session.reach_server(session.registration_token_request(email), .CommandLine, .None)?)?
         let .Some(granted) = token else { fail leases.trouble(.Other, "The server sent a mail to $email. Open its link, make the account there, and run this command again with its password.") }
@@ -77,17 +77,19 @@ priv fn register(email: str, password: str) needs { session.Server, std.sys.Proc
         session.Offline { detail } => fail leases.trouble(.Offline, detail)
         session.Refusal.Refused { message } => fail leases.trouble(.Other, "The server refused to make the account: ${leases.on_one_line(message, 300)}")
         leases.Trouble { problem, message } => fail leases.trouble(problem, message)
+        ssh.KeyError.Malformed | ssh.KeyError.PassphraseProtected | ssh.KeyError.Unsupported(_) | cipher.UnsupportedKey { .. } => fail leases.trouble(.Other, "Warden cannot use the key that openssl made, so it did not make the account. Update openssl and run this command again.")
         _ => fail leases.trouble(.Other, "The server did not make the account. Set up Agent access in the Warden app with $email first.")
     }
 }
 
-/// RSA key pairs come from openssl, because nothing here makes prime numbers.
-priv fn new_rsa_key() -> Vec<u8> needs { std.sys.Process } fails { leases.Trouble } {
+/// RSA key pairs come from openssl, because nothing here makes prime numbers. Warden asks for PEM, because openssl's
+/// DER is not PKCS#8 in every version: https://github.com/openssl/openssl/issues/4434
+priv fn new_rsa_key() -> Vec<u8> needs { std.sys.Process } fails { leases.Trouble, ssh.KeyError } {
     let make = std.sys.command("openssl")
-    for argument in ["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-outform", "DER"] { make.args.push(argument.clone()) }
-    let made = std.sys.run_bytes(make, 16 * 1024) catch { _ => fail leases.trouble(.Other, "Install openssl first. Warden makes the account's key with it.") }
+    for argument in ["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-outform", "PEM"] { make.args.push(argument.clone()) }
+    let made = std.sys.Process.run_status(make) catch { _ => fail leases.trouble(.Other, "Install openssl first. Warden makes the account's key with it.") }
     if made.status != .Code(0) { fail leases.trouble(.Other, "openssl could not make a key.") }
-    made.stdout.view_of().to_vec()
+    ssh.parse_pem(made.stdout)?.contents
 }
 
 /// A Mac's browsers get their file from the app.
