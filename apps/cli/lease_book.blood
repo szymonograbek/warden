@@ -38,20 +38,19 @@ pub fn LeaseBook.new() -> LeaseBook { LeaseBook { leases: [] } }
 pub fn LeaseBook.leases(book: LeaseBook) -> [leases.Lease] from { book } { book.leases.view_of() }
 
 pub fn LeaseBook.request(mut book: LeaseBook, request: LeaseRequest, id: str, now: u64) -> leases.Lease fails { LeaseRefusal } {
-    if request.items.is_empty() && !(request.access is .Connect | .UseSshKeys) { fail .NoItems }
+    if request.items.is_empty() && !(request.access is .Connect | .UseSshKeys { .. }) { fail .NoItems }
     if request.reason.trim().is_empty() { fail .NoReason }
     if request.reason.len() > MAX_REASON_BYTES { fail .ReasonTooLong }
     if request.seconds is .Some(seconds) && (seconds == 0 || seconds > MAX_LEASE_SECONDS) { fail .BadDuration }
     if book.waiting_count() >= MAX_WAITING_LEASES { fail .TooManyWaiting }
-    let answer_within = if request.access is .SignOnce | .UseSshKeys { SIGNATURE_SECONDS } else { APPROVAL_SECONDS }
+    let answer_within = if request.access is .SignOnce | .UseSshKeys { .. } { SIGNATURE_SECONDS } else { APPROVAL_SECONDS }
     let lease = leases.Lease {
         id: id.clone()
         items: request.items.clone()
-        access: request.access
+        access: request.access.clone()
         reason: request.reason.trim()
         requester: request.requester.chain.clone()
         agent: request.requester.name.clone()
-        app: request.requester.app.clone()
         asked_at: now
         seconds: request.seconds
         state: .Waiting { until: now + answer_within }
@@ -99,13 +98,13 @@ pub fn LeaseBook.signing_lease(book: LeaseBook, item_id: str) -> Option<str> {
 
 pub fn LeaseBook.app_lease(book: LeaseBook, app: str) -> Option<leases.Lease> {
     for lease in book.leases {
-        if lease.access is .UseSshKeys && lease.is_live() && lease.app == Option<str>.Some(app.clone()) { return .Some(lease.clone()) }
+        if lease.access is .UseSshKeys { app: allowed } && allowed == app && lease.is_live() { return .Some(lease.clone()) }
     }
     .None
 }
 
 pub fn LeaseBook.approved_apps(book: LeaseBook) -> Vec<leases.Lease> {
-    [lease.clone() for lease in book.leases if lease.access is .UseSshKeys && lease.state is .Active { .. }]
+    [lease.clone() for lease in book.leases if lease.access is .UseSshKeys { .. } && lease.state is .Active { .. }]
 }
 
 pub fn LeaseBook.restore(mut book: LeaseBook, approved: [leases.Lease]) { for lease in approved { book.leases.push(lease.clone()) } }
@@ -157,7 +156,7 @@ priv fn leases.Access.allows(access: leases.Access, purpose: leases.Purpose) -> 
     match access {
         .Read => true
         .Run => purpose != leases.Purpose.Read
-        .SignOnce | .UseSshKeys => purpose == leases.Purpose.Sign
+        .SignOnce | .UseSshKeys { .. } => purpose == leases.Purpose.Sign
         .Connect => false
     }
 }

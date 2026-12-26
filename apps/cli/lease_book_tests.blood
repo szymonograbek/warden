@@ -6,7 +6,7 @@ priv const MAIL: str = "item-mail"
 priv fn ref_to(id: str) -> leases.ItemRef { leases.ItemRef { id: id.clone(), name: "Name of $id" } }
 
 priv fn asking(access: leases.Access) -> LeaseRequest {
-    LeaseRequest { items: [ref_to(DATABASE)], access, reason: "run the migration", requester: Requester { chain: "claude (7)", name: "claude" }, seconds: .Some(3600) }
+    LeaseRequest { items: [ref_to(DATABASE)], access: access.clone(), reason: "run the migration", requester: Requester { chain: "claude (7)", name: "claude" }, seconds: .Some(3600) }
 }
 
 priv fn approved(access: leases.Access) -> LeaseBook fails { LeaseRefusal } {

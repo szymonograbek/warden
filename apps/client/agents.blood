@@ -199,7 +199,7 @@ priv fn access_in(overview: leases.Overview) -> screens.AgentAccess {
         let agent = leases.on_one_line(lease.agent, 60)
         let items = [leases.on_one_line(name, 200) for name in lease.shown_items()]
         match lease.state {
-            .Waiting { .. } => access.requests.push(screens.AgentRequest { id, agent, items, reason: leases.on_one_line(lease.reason, 500), seconds: if lease.seconds is .Some(seconds) { .Some(seconds.to_i64()) } else { .None }, app: if lease.app is .Some(path) { .Some(leases.on_one_line(path, 300)) } else { .None }, access: requested_access(lease.access), asked_at: lease.asked_at.to_i64() })
+            .Waiting { .. } => access.requests.push(screens.AgentRequest { id, agent, items, reason: leases.on_one_line(lease.reason, 500), seconds: if lease.seconds is .Some(seconds) { .Some(seconds.to_i64()) } else { .None }, access: requested_access(lease.access), asked_at: lease.asked_at.to_i64() })
             .Active { until } => access.leases.push(screens.Lease { id, agent, items, reads_values: lease.access == .Read, expires_at: if until is .Some(at) { .Some(at.to_i64()) } else { .None } })
             _ => {}
         }
@@ -216,7 +216,7 @@ priv fn requested_access(access: leases.Access) -> screens.RequestedAccess {
         .Read => .ReadValues
         .Run => .UseItems
         .SignOnce => .SignOnce
-        .UseSshKeys => .UseSshKeys
+        .UseSshKeys { app } => .UseSshKeys { app: leases.on_one_line(app, 300) }
         .Connect => .ConnectBrowser
     }
 }

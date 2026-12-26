@@ -374,8 +374,8 @@ test "connecting a browser takes one click" {
 
 test "an app gets SSH keys with one click, for one signature and until the lock" {
     let m = asking()
-    for access in [RequestedAccess.UseSshKeys, .SignOnce] {
-        let app = AgentRequest { id: "r3", agent: "T3 Code", items: ["SSH keys"], reason: "", seconds: .None, access, asked_at: NOW }
+    for access in [RequestedAccess.UseSshKeys { app: "/Applications/T3 Code.app" }, .SignOnce] {
+        let app = AgentRequest { id: "r3", agent: "T3 Code", items: ["SSH keys"], reason: "", seconds: .None, access: access.clone(), asked_at: NOW }
         let _ = update(mut m, .Host(.AgentsChanged(AgentAccess { requests: [app] })))
         assert update(mut m, .Agents(.Approve("r3"))) == [.ApproveByClick("r3")]
         assert session(m).agents.requests.is_empty()

@@ -493,32 +493,64 @@ test "an app that signs again and again is one line in the activity" {
     assert uses == [NOW + 3_000]
 }
 
+@derive(Copy, Eq)
+priv enum Step { Allow, Refuse, Lock, Restart, AskFromAnotherComputer, AskAgain }
+
+priv const STEPS: [Step; 8] = [.Allow, .Allow, .Allow, .Refuse, .Lock, .Restart, .AskFromAnotherComputer, .AskAgain]
+
+priv fn Agent.signed_for(mut agent: Agent, connection: u64) -> bool {
+    [answer.connection for answer in agent.take_answers() if answer.reply is .Ssh(.Signature(_))].contains(connection)
+}
+
+priv fn Agent.live_leases_of(mut agent: Agent, app: str) -> Vec<str> fails { NotFound } {
+    agent.asked(PERSON, .ListLeases)
+    let .Leases { leases: known } = agent.only_reply()? else { fail NotFound {} }
+    [lease.id.clone() for lease in known if lease.access is .UseSshKeys { app: allowed } && allowed == app && lease.is_live()]
+}
+
 test "whatever happens, an app signs without asking only when it was allowed since the last lock and not refused since" {
-    for seed in 1u64..=40 {
+    for seed in 1u64..=60 {
         let agent = agent_with_two_keys()?
         let allowed = [false, false]
         let connection: u64 = 100
-        for step in std.rand.stream_bytes(seed, 16) {
+        for step in std.rand.stream_bytes(seed, 24) {
             let which = (step % 2).to_u64()
             let app = if which == 0 { T3_CODE } else { TERMINAL }
-            connection += 1
-            agent.ssh_asks(connection, app, 3, NOW)
-            let signed = [answer.connection for answer in agent.take_answers() if answer.reply is .Ssh(.Signature(_))]
-            assert signed.contains(connection) == allowed[which]
-            agent.asked(PERSON, .ListLeases)
-            let .Leases { leases: known } = agent.only_reply()? else { fail NotFound {} }
-            let live = [lease.id.clone() for lease in known if lease.app == Option<str>.Some(app.clone()) && lease.is_live()]
+            let key_seed = 3 + step / 2 % 2
+            connection += 2
+            agent.ssh_asks(connection, app, key_seed, NOW)
+            assert agent.signed_for(connection) == allowed[which]
+            let live = agent.live_leases_of(app)?
             assert live.len() == 1
-            match step / 2 % 4 {
-                0 | 1 => if !allowed[which] {
+            match STEPS[(step / 4 % 8).to_u64()] {
+                .Allow => if !allowed[which] {
                     agent.click_allow(live[0], NOW)
+                    assert agent.signed_for(connection)
                     allowed[which] = true
                 }
-                2 => {
+                .Refuse => {
                     agent.asked(PERSON, if allowed[which] { .RevokeLease { lease: live[0].clone() } } else { .DenyLease { lease: live[0].clone() } })
                     allowed[which] = false
                 }
-                _ => {}
+                .Lock => {
+                    agent.asked(PERSON, .Lock)
+                    agent.ssh_asks(connection + 1, app, key_seed, NOW)
+                    assert !agent.signed_for(connection + 1)
+                    assert agent.approved_apps_change() is .Some(.Forget) | .None
+                    agent = agent_with_two_keys()?
+                    allowed = [false, false]
+                }
+                .Restart => if agent.file_of_apps() is .Some(sealed) {
+                    agent.stop("restart")
+                    agent = restarted_with(sealed, NOW)?
+                }
+                .AskFromAnotherComputer => {
+                    let host = ssh.Ed25519Key.from_seed([9; 32]).public_key().blob().to_vec()
+                    agent.ask_ssh(connection + 1, from_app(app), .BindSession(ssh.SessionBind { host_key: host, session_id: b"id".to_vec(), signature: [], is_forwarding: true }), NOW, "")
+                    agent.ssh_asks(connection + 1, app, key_seed, NOW)
+                    assert !agent.signed_for(connection + 1)
+                }
+                .AskAgain => {}
             }
             let _ = agent.take_answers()
         }

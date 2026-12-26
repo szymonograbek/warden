@@ -181,7 +181,7 @@ priv layer Listening(asked: std.sync.Sink<leases.Request>, signed_in: bool): Age
 }
 
 priv fn waiting_lease() -> leases.Lease {
-    leases.Lease { id: AGENT_LEASE, items: [leases.ItemRef { id: "7", name: "Shop\u{202e}" }], access: .Read, reason: "buy\nmilk", requester: "claude (7)", agent: "claude", app: .None, asked_at: 90, seconds: .Some(600), state: .Waiting { until: 690 } }
+    leases.Lease { id: AGENT_LEASE, items: [leases.ItemRef { id: "7", name: "Shop\u{202e}" }], access: .Read, reason: "buy\nmilk", requester: "claude (7)", agent: "claude", asked_at: 90, seconds: .Some(600), state: .Waiting { until: 690 } }
 }
 
 priv fn heard(asked: std.sync.Channel<leases.Request>) -> Vec<leases.Request> {

@@ -196,13 +196,18 @@ pub struct AgentAccess {
     pub activity: Vec<Activity> = []
 }
 
-@derive(Copy, Eq)
-pub enum RequestedAccess { UseItems, ReadValues, ConnectBrowser, UseSshKeys, SignOnce }
+@derive(Eq)
+pub enum RequestedAccess {
+    UseItems
+    ReadValues
+    ConnectBrowser
+    UseSshKeys { app: str }
+    SignOnce
+}
 
-/// The person sits in front of a browser or a program that waits, so one click has to be enough.
 pub fn RequestedAccess.takes_one_click(access: RequestedAccess) -> bool {
     match access {
-        .ConnectBrowser | .UseSshKeys | .SignOnce => true
+        .ConnectBrowser | .UseSshKeys { .. } | .SignOnce => true
         .UseItems | .ReadValues => false
     }
 }
@@ -211,7 +216,6 @@ pub fn RequestedAccess.takes_one_click(access: RequestedAccess) -> bool {
 pub struct AgentRequest {
     pub id: str
     pub agent: str
-    pub app: Option<str> = .None
     pub items: Vec<str>
     pub reason: str
     pub seconds: Option<i64>

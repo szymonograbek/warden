@@ -6,12 +6,12 @@ pub struct ItemRef {
     pub name: str
 }
 
-@derive(Copy, Eq, Show, std.Json)
+@derive(Eq, Show, std.Json)
 pub enum Access {
     Run
     Read
     SignOnce
-    UseSshKeys
+    UseSshKeys { app: str }
     Connect
 }
 
@@ -43,7 +43,6 @@ pub struct Lease {
     pub requester: str
     /// The one program in `requester` that most likely wants the items.
     pub agent: str
-    pub app: Option<str>
     pub asked_at: u64
     pub seconds: Option<u64>
     pub state: LeaseState
@@ -68,7 +67,7 @@ pub fn Lease.item_names(lease: Lease) -> str {
 pub fn Lease.shown_items(lease: Lease) -> Vec<str> {
     match lease.access {
         .Connect => ["Whole vault"]
-        .UseSshKeys => ["SSH keys"]
+        .UseSshKeys { .. } => ["SSH keys"]
         .Run | .Read | .SignOnce => [item.name.clone() for item in lease.items]
     }
 }

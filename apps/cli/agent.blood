@@ -344,7 +344,7 @@ priv fn Agent.status(agent: Agent) -> leases.AgentStatus fails { leases.Trouble 
     let waiting: u64 = 0
     let active: u64 = 0
     for lease in agent.leases.leases() {
-        if lease.is_waiting() { waiting += 1 } else if lease.is_live() && !(lease.access is .UseSshKeys) { active += 1 }
+        if lease.is_waiting() { waiting += 1 } else if lease.is_live() && !(lease.access is .UseSshKeys { .. }) { active += 1 }
     }
     let status = leases.AgentStatus { server: account.server.clone(), email: account.email.clone(), locks_at: .None, used_at: .None, items: 0, unreadable: 0, waiting_leases: waiting, active_leases: active, is_outdated: agent.is_outdated }
     if agent.unlocked is .Some(held) {
@@ -722,7 +722,7 @@ priv fn Agent.sign_or_wait(mut agent: Agent, connection: u64, requester: Request
     if agent.refused_connections.contains(connection) { return .Some(.Failure) }
     let lease_id = if asked is .Some(lease) { lease.id.clone() } else {
         let request = match app {
-            .Some(path) => LeaseRequest { items: [], access: .UseSshKeys, reason, requester: Requester { name: app_name(path), ..requester.clone() }, seconds: .None }
+            .Some(path) => LeaseRequest { items: [], access: .UseSshKeys { app: path.clone() }, reason, requester: Requester { name: app_name(path), ..requester.clone() }, seconds: .None }
             .None => LeaseRequest { items: [identity.item], access: .SignOnce, reason, requester: requester.clone(), seconds: .Some(SIGNATURE_SECONDS) }
         }
         let .Ok(lease) = (try agent.request_lease(request, new_id, now)) else { return .Some(.Failure) }

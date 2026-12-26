@@ -77,8 +77,8 @@ An item keeps the format it was stored in. New items on an account with a newer 
 
 - An AI agent asks for named items, a reason and a duration. It gets a pending request, never a secret.
 - A person approves with the master password, or in the Warden app with Touch ID or the master password. Another process of the same user can reach the socket, so reaching it is not proof of a person.
-- A lease names its items, expires, can be revoked, and dies when the vault locks.
-- An app that asks for an SSH key gets one lease for every SSH key, without a time limit, until the vault locks. The app is the outermost process above ssh or git. A forwarded request, or one from an unknown app, gets a lease for one signature.
+- A lease on items names them and expires. A lease for SSH keys names the app instead and has no time limit. Either can be revoked, and both die when the vault locks.
+- An app that asks for an SSH key gets one lease for every SSH key. The app is the outermost process above ssh or git. A forwarded request, or one from an unknown app, gets a lease for one signature.
 - The app leases outlive the agent, because a restart doesn't lock the vault. They are in `approved-apps`, sealed with the user key together with the vault's deadline. Locking deletes the file, and the app deletes it when no agent runs. A file past its deadline counts for nothing.
 - The normal way to use a lease is `run`: Warden starts the command with the secrets in its environment and removes their values from the output. Reading a value into the model's context needs a lease that was approved for reading.
 - Every request, approval, use and refusal goes to an audit log that holds item names and never values.

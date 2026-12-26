@@ -108,17 +108,19 @@ priv fn browser_request() -> screens.AgentRequest {
 priv const LONG_APP: str = "Weihnachtsbestellungsübersichtsaktualisierungswerkzeug 日本語版"
 
 priv fn ssh_access() -> screens.AgentAccess {
-    let first = screens.AgentRequest { id: "s1", agent: "T3 Code", items: ["SSH keys"], reason: "Log in over SSH as \"git\", to the server that ssh says has host key SHA256:UFl4fpzD2jBGvOBtDBjo3BiFWPEJNEV27v+mVyC3VC0", seconds: .None, app: .Some("/Applications/T3 Code.app"), access: .UseSshKeys, asked_at: SAMPLE_NOW - 5 }
+    let first = screens.AgentRequest { id: "s1", agent: "T3 Code", items: ["SSH keys"], reason: "Log in over SSH as \"git\", to the server that ssh says has host key SHA256:UFl4fpzD2jBGvOBtDBjo3BiFWPEJNEV27v+mVyC3VC0", seconds: .None, access: .UseSshKeys { app: "/Applications/T3 Code.app" }, asked_at: SAMPLE_NOW - 5 }
     screens.AgentAccess {
         requests: [
             screens.AgentRequest { ..first.clone() }
-            screens.AgentRequest { id: "s2", agent: LONG_APP.clone(), reason: "Sign a file or message for \"git\"", app: .Some("/Users/juniper/Applications/Werkzeuge und Hilfsprogramme für den Jahresabschluss/$LONG_APP.app"), ..first.clone() }
-            screens.AgentRequest { id: "s3", agent: "Terminal", items: ["Studio server key"], seconds: .Some(60), app: .None, access: .SignOnce, ..first.clone() }
+            screens.AgentRequest { id: "s2", agent: LONG_APP.clone(), reason: "Sign a file or message for \"git\"", access: .UseSshKeys { app: "/Users/juniper/Applications/Werkzeuge und Hilfsprogramme für den Jahresabschluss/$LONG_APP.app" }, ..first.clone() }
+            screens.AgentRequest { id: "s3", agent: "Terminal", items: ["Studio server key"], seconds: .Some(60), access: .SignOnce, ..first.clone() }
         ]
         leases: [screens.Lease { id: "l2", agent: "Terminal", items: ["SSH keys"], reads_values: false, expires_at: .None }]
         activity: [screens.Activity { at: SAMPLE_NOW - 65, agent: "Terminal", event: .Used, items: ["Studio server key"] }]
     }
 }
+
+priv fn one_ssh_request() -> screens.AgentAccess { screens.AgentAccess { requests: ssh_access().requests[..1].to_vec() } }
 
 priv fn folder_msgs(move folder: screens.AgentsFolder) -> Vec<screens.Msg> {
     [.Browse(.Show(.Agents)), .Host(.AgentsChanged(screens.AgentAccess {})), .Host(.FolderChanged(move folder))]
@@ -134,6 +136,8 @@ priv fn agent_shots() -> Vec<Shot> {
         Shot { name: "62-connect-browser", msgs: [.Browse(.Show(.Agents)), .Host(.AgentsChanged(screens.AgentAccess { requests: [browser_request()] }))] }
         Shot { name: "69-ssh", h: 1500.0, msgs: [.Browse(.Show(.Agents)), .Host(.AgentsChanged(ssh_access())), .Host(.FolderChanged(screens.AgentsFolder { setup: .NotSetUp }))] }
         Shot { name: "69-ssh-narrow", w: 360.0, h: 1700.0, msgs: [.Browse(.Show(.Agents)), .Host(.AgentsChanged(ssh_access())), .Host(.FolderChanged(screens.AgentsFolder { setup: .NotSetUp }))] }
+        Shot { name: "70-ssh-just-allowed", msgs: [.Browse(.Show(.Agents)), .Host(.FolderChanged(screens.AgentsFolder { setup: .NotSetUp })), .Host(.AgentsChanged(one_ssh_request())), .Agents(.Approve("s1"))] }
+        Shot { name: "71-ssh-allowed", msgs: [.Browse(.Show(.Agents)), .Host(.FolderChanged(screens.AgentsFolder { setup: .NotSetUp })), .Host(.AgentsChanged(one_ssh_request())), .Agents(.Approve("s1")), .Host(.AgentsChanged(screens.AgentAccess { leases: [screens.Lease { id: "s1", agent: "T3 Code", items: ["SSH keys"], reads_values: false, expires_at: .None }] }))] }
         Shot { name: "63-folder-hard", h: 2700.0, msgs: folder_msgs(hard_folder(SAMPLE_NOW)) }
         Shot { name: "64-folder-not-set-up", msgs: folder_msgs(screens.AgentsFolder { setup: .NotSetUp }) }
         Shot { name: "67-folder-asking", h: 1900.0, msgs: folder_msgs(screens.AgentsFolder { setup: .Unknown, ..agents_folder(SAMPLE_NOW) }) }

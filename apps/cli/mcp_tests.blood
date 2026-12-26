@@ -57,7 +57,7 @@ test "wrong tool arguments name the argument" {
 }
 
 priv fn advice_for(state: leases.LeaseState, access: leases.Access = .Run) -> str {
-    lease_advice(leases.Lease { id: "a1", items: [leases.ItemRef { id: "1", name: "GitHub" }], access, reason: "deploy", requester: "claude (7)", agent: "claude", app: .None, seconds: .Some(3600), asked_at: 1000, state }, 1000)
+    lease_advice(leases.Lease { id: "a1", items: [leases.ItemRef { id: "1", name: "GitHub" }], access: access.clone(), reason: "deploy", requester: "claude (7)", agent: "claude", seconds: .Some(3600), asked_at: 1000, state }, 1000)
 }
 
 test "an agent learns what to do next in every state of a lease" {

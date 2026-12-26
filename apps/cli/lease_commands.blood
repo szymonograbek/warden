@@ -5,7 +5,7 @@ pub fn lease_line(lease: leases.Lease, now: u64) -> str {
         .Run => "run commands"
         .Read => "read values"
         .SignOnce => "sign once"
-        .UseSshKeys => "use SSH keys"
+        .UseSshKeys { .. } => "use SSH keys"
         .Connect => "sign in a browser"
     }
     "${lease.id}  ${lease_state_text(lease.state, now)}  $access  ${leases.on_one_line(lease.item_names(), 200)}"
@@ -31,7 +31,7 @@ pub fn approval_text(lease: leases.Lease) -> str {
         .Run => "Use in commands. The values go to the command, not to the requester's output."
         .Read => "READ. The requester sees the values themselves."
         .SignOnce => "One SSH signature."
-        .UseSshKeys => "Every SSH key, for ${leases.on_one_line(lease.app ?? "this app", 400)} and the programs it starts."
+        .UseSshKeys { app } => "Every SSH key, for ${leases.on_one_line(app, 400)} and the programs it starts."
         .Connect => "The browser's Warden extension signs in to your account and opens the whole vault."
     }
     let lines = [
