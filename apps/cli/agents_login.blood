@@ -22,7 +22,7 @@ pub fn log_agents_in(home: leases.Home, login: AgentsLogin) needs { std.sys.Fs, 
         let folder = AgentsFolder.signed_in(live, unix_now())?
         folder.save(home)?
         connect_browsers(login.browser_folders)
-        await_folder(mut folder)?
+        await_folder(mut folder, login.email)?
         folder.save(home)?
     }
     say("Agents on this machine can now use `warden ask`. Restart Chrome if it is open.")
@@ -30,10 +30,10 @@ pub fn log_agents_in(home: leases.Home, login: AgentsLogin) needs { std.sys.Fs, 
 
 fn agents_certificate(home: leases.Home) -> str needs { std.sys.Fs } { if std.sys.Fs.exists(home.agents_certificate_file()) ?? false { home.agents_certificate_file() } else { "" } }
 
-priv fn await_folder(mut folder: AgentsFolder) needs { session.Server, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { leases.Trouble } {
+priv fn await_folder(mut folder: AgentsFolder, email: str) needs { session.Server, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { leases.Trouble } {
     folder.read()?
     if (try folder.place()) is .Ok(_) { return }
-    say("Signed in. Open Warden on your Mac or iPhone, so that it lets this account in. Waiting for up to 10 minutes.")
+    say("Signed in. Open Warden on your Mac or iPhone, so that it lets this account in. If $email got an invitation mail, also open its link and then sign in as $email on the server's web page in the same tab. Waiting for up to 10 minutes.")
     let gives_up_at = unix_now() + LET_IN_SECONDS
     while unix_now() < gives_up_at {
         std.sys.Clock.sleep(std.time.seconds(LOOK_AGAIN_SECONDS))
@@ -45,7 +45,7 @@ priv fn await_folder(mut folder: AgentsFolder) needs { session.Server, std.sys.R
 
 priv fn signed_in_or_registered(server: str, email: str, password: str, device: session.Device) -> session.Session needs { session.Server, std.sys.Stdio, std.sys.Tty, std.sys.Process, std.sys.Random } fails { leases.Trouble } {
     if signed_in(server, email, password, device)? is .Some(live) { return live }
-    let again = type_secret("The server knows no such account and password. To make the account now, type the password again: ")?
+    let again = type_secret("The server knows no such account and password. If $email got an invitation mail, press Ctrl-C, make the account through its link and run this again. Otherwise type the password again to make the account now: ")?
     defer std.text.zeroize(mut again)
     if again != password { fail leases.trouble(.Other, "The two passwords are different. Nothing was made.") }
     register(email, password)?

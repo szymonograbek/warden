@@ -132,7 +132,7 @@ priv fn draw_setup(mut v: ui.View<Msg>, folder: AgentsFolder, p: Page) {
             words(mut v, "text", "Agents on any machine can ask here for a login or a key. They get their own account on your server, and it sees only the Agents folder.", s.words(13.0, s.muted))
             v.row("go", ui.Box { justify: .End }) { mut v => button(mut v, "button", "Set up", .Plain, s, .Agents(.OpenSetup)) }
         }
-        .WaitingForMachine { command } => draw_command(mut v, "Run this once on the machine where the agents are. It waits for this app to let it in.", .Some(command.clone()), p)
+        .WaitingForMachine { command } => draw_command(mut v, "Run this once on the machine where the agents are. It waits for this app to let it in. If your server sends mail, open the invitation first and make the account there.", .Some(command.clone()), p)
         .Ready { command } => draw_command(mut v, READY, .Some(command.clone()), p)
     }
 }

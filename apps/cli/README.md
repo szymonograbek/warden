@@ -39,7 +39,7 @@ An agent on any Linux or Mac computer can ask for a login or a key. The request 
 You share one "Agents" folder with an account made for the agents. **Always allow** puts a copy of the login or key in that folder, and it then works on every agent machine, also when none of your devices is on. **Take back** removes it. Requests and what you allow once go through the same folder, so nothing else has to run on your server.
 
 1. In Warden, open **Agent access**, press **Set up** and choose an email for the agents' account. It must not have an account yet.
-2. Warden shows a `warden login SERVER EMAIL --agents` command. Run it once on each agent machine, with Warden open on a device. It needs `openssl` the first time, when it makes the account. If your server sends mail, the account first gets an invitation. Open its link, make the account there, and then run the command.
+2. Warden shows a `warden login SERVER EMAIL --agents` command. Run it once on each agent machine, with Warden open on a device. It needs `openssl` the first time, when it makes the account. If your server sends mail, the account first gets an invitation. Open its link, make the account there, and then run the command. If you ran the command first, open the link and then sign in on the web page in the same tab.
 
 Then an agent needs one command. It asks, waits up to 10 minutes and goes on by itself:
 
