@@ -64,6 +64,7 @@ fn Session.hear(mut s: Session, move msg: HostMsg, now: i64) -> Vec<Effect> {
         .AgentsChanged(agents) => s.agents = move agents
         .FolderChanged(folder) => {
             s.picked_items = [picked.clone() for picked in s.picked_items if folder.request(picked.request_id).is_some()]
+            if s.item_search is .Some(search) && folder.request(search.request_id).is_none() { s.item_search = .None }
             s.shared = move folder
         }
         .FolderSetUp => s.setup_form = .None
@@ -218,6 +219,7 @@ priv fn Session.go(mut s: Session, move leave: Leave) -> Vec<Effect> {
             s.query = ""
             s.list_offset = 0.0
             s.pane = .List
+            s.item_search = .None
             s.select(.None)
         }
         .Select(id) => {
@@ -431,9 +433,30 @@ fn Session.answer_agent(mut s: Session, move msg: AgentMsg, now: i64) -> Vec<Eff
             s.agents.leases = [l.clone() for l in s.agents.leases if l.id != id]
             [.Revoke(move id)]
         }
+        .OpenItemSearch(request_id) => {
+            s.item_search = .Some(ItemSearch { request_id })
+            [.Focus(.ItemSearch)]
+        }
+        .SearchItems(query) => {
+            if s.item_search is .Some(search) { s.item_search = .Some(ItemSearch { request_id: search.request_id.clone(), query }) }
+            []
+        }
+        .StepFound(by) => {
+            s.step_found(by)
+            []
+        }
+        .PickFound => {
+            let search = s.item_search.clone() ?? return []
+            let found = s.found_items()
+            if search.chosen < found.len() { s.pick(search.request_id, s.catalog.items[found[search.chosen]].id.clone()) }
+            []
+        }
+        .CloseItemSearch => {
+            s.item_search = .None
+            []
+        }
         .PickItem { request_id, item_id } => {
-            s.picked_items = [picked.clone() for picked in s.picked_items if picked.request_id != request_id]
-            s.picked_items.push(PickedItem { request_id, item_id })
+            s.pick(request_id, item_id)
             []
         }
         .Allow { request_id, always } => s.allow(request_id, always, now)
@@ -489,19 +512,6 @@ priv fn Session.allow(mut s: Session, request_id: str, always: bool, now: i64) -
     s.drop_request(request_id)
     s.say(if always { "Always allowed" } else { "Allowed once" }, "", .Done, now)
     [.Allow { request_id: request_id.clone(), item_id, always }]
-}
-
-pub fn Session.picked_item(s: Session, request: ItemRequest) -> Option<str> {
-    for picked in s.picked_items {
-        if picked.request_id != request.id { continue }
-        for choice in request.choices { if choice.item_id == picked.item_id { return .Some(choice.item_id.clone()) } }
-    }
-    if request.choices.len() == 1 { .Some(request.choices[0].item_id.clone()) } else { .None }
-}
-
-pub fn AgentsFolder.request(folder: AgentsFolder, id: str) -> Option<ItemRequest> {
-    for request in folder.requests { if request.id == id { return .Some(request.clone()) } }
-    .None
 }
 
 fn Session.prove(mut s: Session, move msg: ProofMsg) -> Vec<Effect> {

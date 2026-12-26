@@ -164,6 +164,10 @@ pub fn agents_folder(now: i64) -> screens.AgentsFolder {
     }
 }
 
+pub fn unmatched_request(now: i64) -> screens.ItemRequest {
+    screens.ItemRequest { id: "u1", machine: "Studio server", query: "orders.quartz.example", reason: "Read yesterday's orders.", asked_at: now - 8, purpose: .Fill, choices: [] }
+}
+
 pub fn hard_folder(now: i64) -> screens.AgentsFolder {
     let long = "Ein außergewöhnlich langer Name für eine Maschine, die ganz hinten steht"
     let unbroken = "averyveryveryverylongsubdomainwithoutanyplacetobreaktheline.anotherveryverylongpart.example"

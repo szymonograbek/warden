@@ -56,7 +56,7 @@ priv fn draw_quick_search(mut v: ui.View<Msg>, m: Session, quick: Quick, s: Skin
             }
             return
         }
-        let first = if quick.chosen >= QUICK_ROWS { quick.chosen + 1 - QUICK_ROWS } else { 0 }
+        let first = first_shown(quick.chosen, QUICK_ROWS)
         v.col("rows", ui.Box { h: .Fill, pad: ui.Insets { top: 4.0, bottom: 4.0 } }) { mut v =>
             for r in first..std.num.min(items.len(), first + QUICK_ROWS) {
                 v.row_ix(r, ui.Box { h: px(QUICK_ROW_HEIGHT), pad: pad(8.0, 1.0) }) { mut v =>

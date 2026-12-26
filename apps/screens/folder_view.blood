@@ -1,8 +1,8 @@
 namespace screens
 
-fn draw_item_request(mut v: ui.View<Msg>, r: ItemRequest, picked: Option<str>, p: Page) {
+fn draw_item_request(mut v: ui.View<Msg>, m: Session, r: ItemRequest, p: Page) {
     let s = p.s
-    question_box(mut v, r.id, r.title(), "On ${r.machine}, asked ${ago(r.asked_at, p.now)}", s, { mut v =>
+    question_box(mut v, r.id, r.title(), r.origin(p.now), s, { mut v =>
         exactly(mut v, "query", "It asks for", r.query, p)
         if !r.reason.is_empty() { exactly(mut v, "reason", "Reason it gave", r.reason, p) }
         match r.purpose {
@@ -13,10 +13,10 @@ fn draw_item_request(mut v: ui.View<Msg>, r: ItemRequest, picked: Option<str>, p
                 draw_warning(mut v, "print", "The agent will see the value itself. Warden then marks it as exposed, so that you can change it.", s)
             }
         }
-        draw_item_choices(mut v, r.id, r.choices, picked, p)
+        draw_item_answer(mut v, m, r, p)
     }, { mut v =>
         button(mut v, "deny", "Deny", .Plain, s, .Agents(.DenyItem(r.id.clone())))
-        if picked.is_some() {
+        if m.picked_item(r).is_some() {
             button(mut v, "always", "Always allow", .Plain, s, .Agents(.Allow { request_id: r.id.clone(), always: true }))
             button(mut v, "once", "Allow once", .Primary, s, .Agents(.Allow { request_id: r.id.clone(), always: false }))
         }
@@ -31,6 +31,8 @@ fn ItemRequest.title(r: ItemRequest) -> str {
     }
 }
 
+priv fn ItemRequest.origin(r: ItemRequest, now: i64) -> str { "On ${r.machine}, asked ${ago(r.asked_at, now)}" }
+
 priv fn exactly(mut v: ui.View<Msg>, key: str, label: str, text: str, p: Page) {
     v.col(key, ui.Box { gap: 2.0 }) { mut v =>
         words(mut v, "label", label, p.s.words(11.5, p.s.muted))
@@ -38,12 +40,54 @@ priv fn exactly(mut v: ui.View<Msg>, key: str, label: str, text: str, p: Page) {
     }
 }
 
-priv fn draw_item_choices(mut v: ui.View<Msg>, request_id: str, choices: Vec<ItemChoice>, picked: Option<str>, p: Page) {
+priv fn draw_item_answer(mut v: ui.View<Msg>, m: Session, r: ItemRequest, p: Page) {
     let s = p.s
-    if choices.is_empty() {
-        draw_warning(mut v, "none", "Nothing in your vault matches this. Add the item, or deny this.", s)
+    let offered = m.offered_items(r)
+    if offered.is_empty() {
+        draw_warning(mut v, "none", "Nothing in your vault matches this. Find the item it gets, or deny this.", s)
+        button(mut v, "find", "Search your vault", .Plain, s, .Agents(.OpenItemSearch(r.id.clone())), .Fill)
         return
     }
+    draw_item_choices(mut v, r.id, offered, m.picked_item(r), p)
+    if m.fill_warning(r) is .Some(warning) { draw_warning(mut v, "site", warning, s) }
+    button(mut v, "find", "Search for another item", .Link, s, .Agents(.OpenItemSearch(r.id.clone())))
+}
+
+
+fn draw_item_search(mut v: ui.View<Msg>, m: Session, r: ItemRequest, search: ItemSearch, p: Page) {
+    let s = p.s
+    v.key(.Down, ui.Mods {}, .Agents(.StepFound(1)))
+    v.key(.Up, ui.Mods {}, .Agents(.StepFound(-1)))
+    request_box(mut v, "request", r.title(), r.origin(p.now), s) { mut v =>
+        exactly(mut v, "query", "It asks for", r.query, p)
+        v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            search_field(mut v, "search", "Search your vault", search.query, s, { move t => .Agents(.SearchItems(move t)) }, .Agents(.PickFound), .Agents(.CloseItemSearch))
+            button(mut v, "close", "Cancel", .Quiet, s, .Agents(.CloseItemSearch))
+        }
+        if !search.query.trim().is_empty() { draw_found_items(mut v, m, search, s) }
+    }
+}
+
+priv fn draw_found_items(mut v: ui.View<Msg>, m: Session, search: ItemSearch, s: Skin) {
+    let input: InputStyle = if s.touch { .Touch } else { .Pointer }
+    let found = m.found_items()
+    let rows: u64 = if s.touch { 20 } else { 8 }
+    let first = first_shown(search.chosen, rows)
+    let shown = std.num.min(found.len(), rows)
+    group_box(mut v, "found", s) { mut v =>
+        if found.is_empty() { draw_row_text(mut v, "none", "Nothing matches “${search.query.trim()}”", s) }
+        for i in first..first + shown {
+            let item = m.catalog.items[found[i]].clone()
+            v.row_ix(i, ui.Box { h: px(item_height(input)), pad: pad(4.0, 1.0) }) { mut v =>
+                draw_item(mut v, item, i == search.chosen, s, input, .Agents(.PickItem { request_id: search.request_id.clone(), item_id: item.id.clone() }))
+            }
+        }
+        if found.len() > shown { draw_row_text(mut v, "more", "${found.len() - shown} more. Type more to narrow this down.", s) }
+    }
+}
+
+priv fn draw_item_choices(mut v: ui.View<Msg>, request_id: str, choices: Vec<ItemChoice>, picked: Option<str>, p: Page) {
+    let s = p.s
     if choices.len() == 1 {
         exactly(mut v, "item", "Item it gets", choices[0].label(), p)
         return

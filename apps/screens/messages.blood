@@ -145,6 +145,11 @@ pub enum AgentMsg {
     Approve(str)
     Deny(str)
     Revoke(str)
+    OpenItemSearch(str)
+    SearchItems(str)
+    StepFound(i64)
+    PickFound
+    CloseItemSearch
     PickItem { request_id: str, item_id: str }
     Allow { request_id: str, always: bool }
     DenyItem(str)
@@ -197,7 +202,7 @@ pub enum Effect {
 }
 
 @derive(Copy, Eq)
-pub enum FocusTarget { Server, Password, TwoFactorCode, Search, ItemName, ProofPassword, QuickSearch, AgentsEmail }
+pub enum FocusTarget { Server, Password, TwoFactorCode, Search, ItemName, ProofPassword, QuickSearch, AgentsEmail, ItemSearch }
 
 @derive(Eq)
 pub enum Proof {

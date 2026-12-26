@@ -7,7 +7,11 @@ pub fn draw_agents(mut v: ui.View<Msg>, m: Session, p: Page, b: ui.Box) {
         v.row("actions", ui.Box { h: px(if p.shape == .Wide { 24.0 } else { BAR_HEIGHT }), align: .Center, pad: pad(12.0, 0.0) }) { mut v =>
             if p.shape != .Wide { icon_button(mut v, "places", "Show sidebar", "sidebar.left", s, s.muted, .Browse(.ShowSidebar)) }
         }
-        v.scroll("page", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, right: 24.0, bottom: 32.0 + p.s.foot } }) { mut v =>
+        if m.item_search is .Some(search) && m.searched_request() is .Some(request) {
+            v.scroll("item search", page_box(s)) { mut v => draw_item_search(mut v, m, request, search, p) }
+            return
+        }
+        v.scroll("page", page_box(s)) { mut v =>
             v.col("content", ui.Box { max_w: PAGE_WIDTH, gap: 18.0 }) { mut v =>
                 v.col("title", ui.Box { gap: 4.0 }) { mut v =>
                     words(mut v, "name", "Agent access", s.words(20.0, s.text, ui.FACE_SEMIBOLD))
@@ -15,7 +19,7 @@ pub fn draw_agents(mut v: ui.View<Msg>, m: Session, p: Page, b: ui.Box) {
                 }
                 if m.waiting().is_empty() { draw_quiet(mut v, "none", "No agent is waiting for an answer.", s) }
                 for request in a.requests { if request.access == .ConnectBrowser { draw_connection(mut v, request, p) } else { draw_request(mut v, request, p) } }
-                for request in m.shared.requests { draw_item_request(mut v, request, m.picked_item(request), p) }
+                for request in m.shared.requests { draw_item_request(mut v, m, request, p) }
                 if !m.shared.exposed.is_empty() { draw_exposed(mut v, m.shared.exposed, p) }
                 if !a.leases.is_empty() || m.shared.allowed.is_empty() {
                     titled_group(mut v, "leases", "Can use items now", s) { mut v =>
@@ -39,6 +43,8 @@ pub fn draw_agents(mut v: ui.View<Msg>, m: Session, p: Page, b: ui.Box) {
         }
     }
 }
+
+priv fn page_box(s: Skin) -> ui.Box { ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, right: 24.0, bottom: 32.0 + s.foot } } }
 
 pub struct Waiting {
     pub id: str
@@ -88,15 +94,23 @@ priv fn draw_answers(mut v: ui.View<Msg>, id: str, yes: str, s: Skin) {
     button(mut v, "approve", yes, .Primary, s, .Agents(.Approve(id.clone())))
 }
 
+@inline
 fn question_box(mut v: ui.View<Msg>, id: str, title: str, origin: str, s: Skin, details: (mut ui.View<Msg>) -> (), answers: (mut ui.View<Msg>) -> ()) {
+    request_box(mut v, "request $id", title, origin, s) { mut v =>
+        details(mut v)
+        v.row("answer", ui.Box { gap: 8.0, justify: .End }) { mut v => answers(mut v) }
+    }
+}
+
+@inline
+fn request_box(mut v: ui.View<Msg>, key: str, title: str, origin: str, s: Skin, body: (mut ui.View<Msg>) -> ()) {
     let style = v.style(ui.Style { bg: .Some(s.accent_wash), border_w: 1.0, border: .Some(s.accent.with_alpha(0.45)), radius: 12.0 })
-    v.col("request $id", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0), style }) { mut v =>
+    v.col(key, ui.Box { max_w: PAGE_WIDTH, gap: 12.0, pad: ui.Insets.all(16.0), style }) { mut v =>
         v.col("who", ui.Box { gap: 3.0 }) { mut v =>
             words(mut v, "title", title, s.words(15.0, s.text, ui.FACE_SEMIBOLD))
             words(mut v, "origin", origin, s.words(12.0, s.muted))
         }
-        details(mut v)
-        v.row("answer", ui.Box { gap: 8.0, justify: .End }) { mut v => answers(mut v) }
+        body(mut v)
     }
 }
 

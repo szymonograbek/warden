@@ -85,6 +85,7 @@ pub struct Session {
     pub shared: AgentsFolder = AgentsFolder {}
     pub setup_form: Option<SetupForm> = .None
     pub picked_items: Vec<PickedItem> = []
+    pub item_search: Option<ItemSearch> = .None
     pub place: Place = .All
     pub query: str = ""
     pub selected: Option<str> = .None
@@ -276,6 +277,13 @@ pub struct ItemChoice {
 pub struct PickedItem {
     pub request_id: str
     pub item_id: str
+}
+
+@derive(Eq)
+pub struct ItemSearch {
+    pub request_id: str
+    pub query: str = ""
+    pub chosen: u64 = 0
 }
 
 @derive(Eq)

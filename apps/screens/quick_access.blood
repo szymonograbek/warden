@@ -61,11 +61,16 @@ pub fn Session.quick_items(s: Session, query: str) -> Vec<u64> {
 
 priv fn Model.quick_step(m: Model, quick: Quick, by: i64) -> u64 {
     let .Open(session) = m.stage else { return 0 }
-    let count = session.quick_items(quick.query).len()
-    if count == 0 { return 0 }
-    if by < 0 { return if quick.chosen == 0 { count - 1 } else { quick.chosen - 1 } }
-    if quick.chosen + 1 >= count { 0 } else { quick.chosen + 1 }
+    stepped(quick.chosen, by, session.quick_items(quick.query).len())
 }
+
+fn stepped(chosen: u64, by: i64, count: u64) -> u64 {
+    if count == 0 { return 0 }
+    if by < 0 { return if chosen == 0 { count - 1 } else { chosen - 1 } }
+    if chosen + 1 >= count { 0 } else { chosen + 1 }
+}
+
+fn first_shown(chosen: u64, rows: u64) -> u64 { if chosen >= rows { chosen + 1 - rows } else { 0 } }
 
 fn main_part(item: vault.Item) -> Option<Part> { .Some(.Slot(main_slot(kind_of(item.content)))) }
 

@@ -45,14 +45,112 @@ test "one press answers a request, and it leaves the screen at once" {
     assert session(m).waiting().len() == 0
 }
 
-test "one of several items must be picked first, and again when it is no longer there" {
-    let m = hearing([item_request("two", [choice("b"), choice("c")])])
+test "one of several items must be picked first, and again when it is no longer in the vault" {
+    let m = hearing([item_request("two", [choice("b"), choice("gone")])])
     assert update(mut m, .Agents(.Allow { request_id: "two", always: false })).is_empty()
-    let _ = update(mut m, .Agents(.PickItem { request_id: "two", item_id: "c" }))
+    let _ = update(mut m, .Agents(.PickItem { request_id: "two", item_id: "gone" }))
     let _ = update(mut m, .Host(.FolderChanged(AgentsFolder { requests: [item_request("two", [choice("a"), choice("b")])] })))
     assert update(mut m, .Agents(.Allow { request_id: "two", always: false })).is_empty()
     let _ = update(mut m, .Agents(.PickItem { request_id: "two", item_id: "b" }))
     assert update(mut m, .Agents(.Allow { request_id: "two", always: false })) == [.Allow { request_id: "two", item_id: "b", always: false }]
+}
+
+priv fn picked(m: Model, id: str) -> str { session(m).picked_item(session(m).shared.request(id) ?? item_request("missing", [])) ?? "" }
+
+priv fn found(mut m: Model, id: str, query: str) -> Vec<str> {
+    let _ = update(mut m, .Agents(.OpenItemSearch(id.clone())))
+    let _ = update(mut m, .Agents(.SearchItems(query.clone())))
+    let s = session(m)
+    [s.catalog.items[ix].id.clone() for ix in s.found_items()]
+}
+
+test "when nothing matches, any item of the vault can be found and given" {
+    let m = hearing([item_request("one", [])])
+    assert update(mut m, .Agents(.OpenItemSearch("one"))) == [.Focus(.ItemSearch)]
+    assert found(mut m, "one", " ").is_empty()
+    assert found(mut m, "one", "ced") == ["c"]
+    assert update(mut m, .Agents(.Allow { request_id: "one", always: false })).is_empty()
+    let _ = update(mut m, .Agents(.PickItem { request_id: "one", item_id: "c" }))
+    assert picked(m, "one") == "c"
+    assert update(mut m, .Agents(.Allow { request_id: "one", always: true })) == [.Allow { request_id: "one", item_id: "c", always: true }]
+}
+
+test "a wrong match is replaced by what the person finds, and closing the search or leaving the page keeps the match" {
+    let m = hearing([item_request("one", [choice("b")])])
+    let _ = found(mut m, "one", "ced")
+    let _ = update(mut m, .Agents(.CloseItemSearch))
+    assert picked(m, "one") == "b"
+    let _ = found(mut m, "one", "ced")
+    let _ = update(mut m, .Browse(.Show(.Agents)))
+    assert session(m).item_search.is_none() && picked(m, "one") == "b"
+    let _ = found(mut m, "one", "ced")
+    let _ = update(mut m, .Agents(.PickFound))
+    assert session(m).item_search.is_none() && picked(m, "one") == "c"
+    let _ = update(mut m, .Host(.FolderChanged(AgentsFolder { requests: [item_request("one", [choice("b")])] })))
+    assert picked(m, "one") == "c"
+    let _ = update(mut m, .Agents(.PickItem { request_id: "one", item_id: "b" }))
+    assert picked(m, "one") == "b"
+}
+
+test "Up and Down move through everything found, a new query starts at the top, and Enter picks where they stopped" {
+    let m = hearing([item_request("one", [])])
+    let all = found(mut m, "one", "e")
+    assert all.len() > 1
+    let _ = update(mut m, .Agents(.StepFound(1)))
+    let _ = update(mut m, .Agents(.PickFound))
+    assert picked(m, "one") == all[1]
+    let _ = found(mut m, "one", "e")
+    let _ = update(mut m, .Agents(.StepFound(-1)))
+    let _ = update(mut m, .Agents(.PickFound))
+    assert picked(m, "one") == all[all.len() - 1]
+    let _ = found(mut m, "one", "e")
+    let _ = update(mut m, .Agents(.StepFound(1)))
+    let _ = update(mut m, .Agents(.SearchItems("ced")))
+    let _ = update(mut m, .Agents(.PickFound))
+    assert picked(m, "one") == "c"
+}
+
+test "the search ends when its request is gone, and goes on when another one arrives" {
+    let m = hearing([item_request("one", [])])
+    let _ = found(mut m, "one", "ced")
+    let _ = update(mut m, .Host(.FolderChanged(AgentsFolder { requests: [item_request("one", []), item_request("two", [])] })))
+    assert session(m).item_search is .Some(search) && search.query == "ced"
+    let _ = update(mut m, .Host(.FolderChanged(AgentsFolder { requests: [item_request("two", [])] })))
+    assert session(m).item_search.is_none()
+}
+
+test "a sign-in finds only logins, a command finds every kind, and neither finds the trash or the archive" {
+    let note = vault.Item { id: "n", content: .Note, ..login("n", "Birch note", "") }
+    let trashed = vault.Item { deleted_at: .Some("2026-01-01T00:00:00Z"), ..login("t", "Birch trashed", "x") }
+    let archived = vault.Item { archived_at: .Some("2026-01-01T00:00:00Z"), ..login("r", "Birch archived", "x") }
+    let m = opened([login("b", "Birch", "one"), note, trashed, archived])
+    let command = ItemRequest { purpose: .Run { command: "gh" }, ..item_request("run", []) }
+    let _ = update(mut m, .Host(.FolderChanged(AgentsFolder { requests: [item_request("fill", []), command] })))
+    assert found(mut m, "fill", "birch") == ["b"]
+    assert found(mut m, "run", "birch") == ["b", "n"]
+}
+
+test "a picked item that goes to the trash is not given" {
+    let m = hearing([item_request("one", [])])
+    let _ = update(mut m, .Agents(.PickItem { request_id: "one", item_id: "c" }))
+    let _ = update(mut m, .Browse(.Open("c")))
+    let _ = update(mut m, .Browse(.Trash))
+    assert picked(m, "one").is_empty()
+    assert update(mut m, .Agents(.Allow { request_id: "one", always: false })).is_empty()
+}
+
+test "the person hears where a login is filled when that is not where the agent asked" {
+    let elsewhere = login("e", "Elsewhere", "x")
+    if elsewhere.content is .Login(l) { elsewhere.content = .Login(vault.Login { sites: [vault.Site { uri: "https://shop.cedar.example/in", matching: .None }], ..l.clone() }) }
+    let bare = login("w", "Without a website", "x")
+    if bare.content is .Login(l) { bare.content = .Login(vault.Login { sites: [], ..l.clone() }) }
+    let m = opened([elsewhere, bare])
+    let named = ItemRequest { query: "cedar", ..item_request("named", [choice("e")]) }
+    let _ = update(mut m, .Host(.FolderChanged(AgentsFolder { requests: [item_request("other", [choice("e")]), ItemRequest { query: "cedar.example", ..item_request("same", [choice("e")]) }, named, item_request("bare", [choice("w")]), ItemRequest { query: "birch", ..item_request("nowhere", [choice("w")]) }] })))
+    let s = session(m)
+    let warned = [r.id.clone() for r in s.shared.requests if s.fill_warning(r).is_some()]
+    assert warned == ["other", "nowhere"]
+    assert (s.fill_warning(s.shared.requests[0]) ?? "").contains("https://cedar.example")
 }
 
 test "a refused setup keeps the address, and an accepted one closes the form" {

@@ -20,6 +20,7 @@ priv fn editing(id: str) -> Vec<screens.Msg> { [.Browse(.Open(id.clone())), .Bro
 
 priv const PHONE_W: f32 = 393.0
 priv const PHONE_H: f32 = 852.0
+priv const KEYBOARD_H: f32 = 336.0
 
 priv fn gate_shots() -> Vec<Shot> {
     let credentials: Vec<screens.Msg> = [
@@ -127,6 +128,33 @@ priv fn agent_shots() -> Vec<Shot> {
     ]
 }
 
+priv fn unmatched_msgs() -> Vec<screens.Msg> { folder_msgs(screens.AgentsFolder { requests: [unmatched_request(SAMPLE_NOW)], ..agents_folder(SAMPLE_NOW) }) }
+
+priv fn searching(query: str) -> Vec<screens.Msg> {
+    let msgs = unmatched_msgs()
+    msgs.push(.Agents(.OpenItemSearch("u1")))
+    msgs.push(.Agents(.SearchItems(query.clone())))
+    msgs
+}
+
+priv fn search_shots() -> Vec<Shot> {
+    let picked = searching("canvas")
+    picked.push(.Agents(.PickItem { request_id: "u1", item_id: "larch" }))
+    let replacing = folder_msgs(agents_folder(SAMPLE_NOW))
+    replacing.push(.Agents(.OpenItemSearch("m2")))
+    replacing.push(.Agents(.SearchItems("l")))
+    let replaced = replacing.clone()
+    replaced.push(.Agents(.PickItem { request_id: "m2", item_id: "wordy" }))
+    [
+        Shot { name: "84-phone-nothing-matches", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: unmatched_msgs() }
+        Shot { name: "85-phone-item-search", w: PHONE_W, h: PHONE_H - KEYBOARD_H, input: .Touch, msgs: searching("l") }
+        Shot { name: "86-phone-item-not-found", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: searching("averyveryveryverylongsubdomainwithoutanyplacetobreaktheline") }
+        Shot { name: "87-phone-item-picked", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: move picked }
+        Shot { name: "88-item-replacing", h: 1100.0, msgs: move replacing }
+        Shot { name: "89-item-replaced", h: 1100.0, msgs: move replaced }
+    ]
+}
+
 priv fn small_shots() -> Vec<Shot> {
     let phone_picked = folder_msgs(hard_folder(SAMPLE_NOW))
     phone_picked.push(.Agents(.PickItem { request_id: "h1", item_id: "c1" }))
@@ -156,7 +184,7 @@ fn render_all() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Ra
     let only = if args.len() > 2 { args[2].clone() } else { "" }
     std.sys.Fs.make_dir_all(out) catch { std.sys.IoError { .. } => return 2 }
     let failed: u8 = 0
-    for shots in [gate_shots(), browse_shots(), edit_shots(), agent_shots(), small_shots()] {
+    for shots in [gate_shots(), browse_shots(), edit_shots(), agent_shots(), search_shots(), small_shots()] {
         for shot in shots {
             if !shot.name.contains(only) { continue }
             for theme in [ui.tokens.Theme.Light, .Dark] {

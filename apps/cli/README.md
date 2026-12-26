@@ -55,6 +55,10 @@ warden ask --print GitHub/token --reason "why the agent has to see it"
 
 When a command is cut off, the agent runs it again and gets the same answer. The person isn't asked twice.
 
+When nothing matches a request, or the wrong item does, press **Search your vault** or **Search for another item** in the request and pick the item it gets. The search stays on your device. The agent gets that one item and never learns the names of the others. With **Always allow**, the item also answers the name the agent used, until you take it back.
+
+A login that has websites saved is filled only at those, and the request says so when you pick a login of another site. A login with no website is filled at the site the agent asked for.
+
 To tell an agent about it, put this in its instructions: "For a login or an API key, use `warden ask --help`. Never ask for a password in the chat."
 
 ### Exposed values

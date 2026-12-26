@@ -30,13 +30,7 @@ pub fn draw_list(mut v: ui.View<Msg>, m: Session, s: Skin, input: InputStyle, sh
 priv fn draw_bar(mut v: ui.View<Msg>, m: Session, s: Skin, shape: Shape) {
     v.row("bar", ui.Box { h: px(BAR_HEIGHT), align: .Center, gap: 4.0, pad: pad(10.0, 0.0) }) { mut v =>
         if shape != .Wide { icon_button(mut v, "places", "Show sidebar", "sidebar.left", s, s.muted, .Browse(.ShowSidebar)) }
-        well(mut v, "search", s, s.control_height()) { mut v =>
-            symbol(mut v, "icon", "magnifyingglass", s.pt(16.0), s.pt(12.0), s.faint)
-            v.field("input", "Search", m.query, input_spec(mut v, s, Blank.of(m.query.is_empty()), s.control_height()), { move t => .Browse(.Search(move t)) })
-            v.on_key(.Enter, ui.Mods {}, .Browse(.OpenSelected))
-            v.on_key(.Escape, ui.Mods {}, .Browse(.Search("")))
-            if !m.query.is_empty() { icon_button(mut v, "clear", "Clear search", "xmark.circle.fill", s, s.faint, .Browse(.Search(""))) }
-        }
+        search_field(mut v, "search", "Search", m.query, s, { move t => .Browse(.Search(move t)) }, .Browse(.OpenSelected), .Browse(.Search("")))
         icon_button(mut v, "new", "New item", "plus", s, s.accent, .Browse(.PickType))
     }
 }
