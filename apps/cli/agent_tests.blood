@@ -319,7 +319,7 @@ test "a time chosen in the terminal ends the unlock even while the vault is used
 priv const TERMINAL: str = "/System/Applications/Utilities/Terminal.app"
 priv const T3_CODE: str = "/Applications/T3 Code.app"
 
-priv fn from_app(app: str) -> Requester { Requester { chain: "ssh (8) < git (7)", name: "git", app: .Some(app.clone()) } }
+priv fn from_app(app: str) -> Requester { Requester { chain: "ssh (8) < git (7)", name: "git", origin: .App(app.clone()) } }
 
 priv fn Agent.ssh_asks(mut agent: Agent, connection: u64, app: str, seed: u8, now: u64) {
     agent.ask_ssh(connection, from_app(app), .Sign(login_request(ssh.Ed25519Key.from_seed([seed; 32]))), now, "ssh-$connection-$now")
@@ -374,6 +374,32 @@ test "a request from another computer asks every time, also from an allowed app"
     assert agent.only_ssh_reply()? == signature_of(3)
     agent.ssh_asks(10, TERMINAL, 3, NOW + 1)
     assert agent.take_answers().is_empty()
+}
+
+priv fn Agent.remote_login_asks(mut agent: Agent, connection: u64, now: u64) {
+    agent.ask_ssh(connection, Requester { chain: "ssh (8) < git (7) < zsh (6) < sshd-session (5)", name: "git", origin: .RemoteLogin }, .Sign(login_request(ssh.Ed25519Key.from_seed([3; 32]))), now, "remote")
+}
+
+test "someone logged in over SSH is refused at once, whatever is allowed, and Agent access shows it once" {
+    let agent = agent_with_two_keys()?
+    agent.ssh_asks(9, T3_CODE, 3, NOW)
+    agent.click_allow("ssh-9-1000", NOW)
+    agent.asked(PROGRAM, .RequestLease { items: ["Laptop"], may_read: false, reason: "deploy", seconds: 600 })
+    agent.approve("lease-1000", .ProofIsRight)
+    let _ = agent.take_answers()
+    let _ = agent.take_audit(NOW)
+    for minute in 0..3 {
+        agent.remote_login_asks(20 + minute, NOW + minute * 60)
+        assert agent.only_ssh_reply()? is .Failure
+        let _ = agent.take_audit(NOW + minute * 60)
+    }
+    agent.asked_at(PERSON, .Overview, NOW + 200)
+    let .Overview { overview } = agent.only_reply()? else { fail NotFound {} }
+    assert overview.status.waiting_leases == 0 && !agent.take_wants_app(NOW + 200)
+    let refused = [(done.agent.clone(), done.items.clone(), done.at) for done in overview.activity if done.event is .Refused]
+    assert refused == [("An SSH login to this Mac", ["Laptop"], NOW + 120)]
+    agent.ssh_asks(30, T3_CODE, 3, NOW + 200)
+    assert agent.only_ssh_reply()? == signature_of(3)
 }
 
 test "after a refusal ssh's next key is refused too, and a new ssh may ask again" {
@@ -494,9 +520,9 @@ test "an app that signs again and again is one line in the activity" {
 }
 
 @derive(Copy, Eq)
-priv enum Step { Allow, Refuse, Lock, Restart, AskFromAnotherComputer, AskAgain }
+priv enum Step { Allow, Refuse, Lock, Restart, AskFromAnotherComputer, AskFromRemoteLogin, AskAgain }
 
-priv const STEPS: [Step; 8] = [.Allow, .Allow, .Allow, .Refuse, .Lock, .Restart, .AskFromAnotherComputer, .AskAgain]
+priv const STEPS: [Step; 8] = [.Allow, .Allow, .AskFromRemoteLogin, .Refuse, .Lock, .Restart, .AskFromAnotherComputer, .AskAgain]
 
 priv fn Agent.signed_for(mut agent: Agent, connection: u64) -> bool {
     [answer.connection for answer in agent.take_answers() if answer.reply is .Ssh(.Signature(_))].contains(connection)
@@ -549,6 +575,10 @@ test "whatever happens, an app signs without asking only when it was allowed sin
                     agent.ask_ssh(connection + 1, from_app(app), .BindSession(ssh.SessionBind { host_key: host, session_id: b"id".to_vec(), signature: [], is_forwarding: true }), NOW, "")
                     agent.ssh_asks(connection + 1, app, key_seed, NOW)
                     assert !agent.signed_for(connection + 1)
+                }
+                .AskFromRemoteLogin => {
+                    agent.remote_login_asks(connection + 1, NOW)
+                    assert agent.only_ssh_reply()? is .Failure
                 }
                 .AskAgain => {}
             }

@@ -95,6 +95,7 @@ The first time an app needs a key, Warden comes to the front and names the app. 
 - A request that nobody answers fails after 60 seconds.
 - Keys come from the copy of the vault on this computer, so no connection to the server is needed.
 - A request that another computer sends through `ssh -A` is asked for each time, for one signature.
+- On a Mac, a request from someone who is logged in to that Mac over SSH is refused at once, also when an app is allowed or a lease covers the key. Agent access shows it as "An SSH login to this Mac was refused".
 
 ## Files
 
@@ -116,6 +117,10 @@ The first time an app needs a key, Warden comes to the front and names the app. 
 - Other Bitwarden apps show the copies in the Agents folder as second items.
 - An app is known by its path, as the operating system tells it. Allowing Terminal or an editor allows everything that runs in it, also an AI agent.
 - A program that no longer has its app as a parent, such as one in `tmux`, counts as an app of its own.
+- Warden recognises an SSH login by `sshd` or `sshd-session` above the program that asks. It prevents a wrong click and doesn't stop a program that hides where it came from. These look like local apps, and Warden asks for them as usual:
+  - `tmux`, `screen` and `mosh`, and anything else that goes on in the background without the login, such as a remote editor's server. If you allow `tmux`, that also covers whoever attaches to it over SSH.
+  - An app or job that the login starts through macOS, with `open` or `launchctl`.
+  - A login through a server that isn't OpenSSH, such as Tailscale SSH.
 - Each signature counts as use of the vault. An app that fetches in the background keeps the vault open past the 2 days, until you lock it.
 - If the server can't be reached at all, the app may show a request some seconds late.
 - For SSH, the purpose is what ssh says. Warden does not verify the host key's signature.

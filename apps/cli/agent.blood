@@ -5,6 +5,7 @@ priv const MOST_ACTIVITIES: u64 = 50
 priv const LONGEST_WAIT_SECONDS_FOR_LEASE: u64 = 10 * 60
 priv const UNWATCHED_AFTER_SECONDS: u64 = 5
 
+priv const REMOTE_LOGIN: str = "An SSH login to this Mac"
 priv const UNKNOWN_BROWSER: str = "Only a browser that Warden knows may ask for this."
 
 pub struct Agent {
@@ -110,7 +111,7 @@ pub fn Agent.take_audit(mut agent: Agent, now: u64) -> Vec<AuditEntry> {
 priv fn newest(activity: [leases.Activity]) -> Vec<leases.Activity> {
     let kept: Vec<leases.Activity> = []
     for done in activity {
-        let repeats = done.event is .Used && kept.len() > 0 && kept[kept.len() - 1] == leases.Activity { at: kept[kept.len() - 1].at, ..done.clone() }
+        let repeats = done.event is .Used | .Refused && kept.len() > 0 && kept[kept.len() - 1] == leases.Activity { at: kept[kept.len() - 1].at, ..done.clone() }
         if repeats { let _ = try kept.pop() }
         kept.push(done.clone())
     }
@@ -712,8 +713,12 @@ priv fn Agent.sign_or_wait(mut agent: Agent, connection: u64, requester: Request
     let .Some(identity) = identity_for(items_in(items, false), wanted.key_blob) else { return .Some(.Failure) }
     let sessions = agent.sessions_of(connection)
     let reason = signing_reason(wanted, sessions)
+    if requester.origin is .RemoteLogin {
+        agent.audit.push(AuditEntry { event: .Refused, requester: requester.chain.clone(), agent: REMOTE_LOGIN, items: [identity.item.name], detail: reason })
+        return .Some(.Failure)
+    }
     if agent.leases.signing_lease(identity.item.id) is .Some(lease) { return .Some(agent.signed_under(lease, identity, wanted, requester, reason, now)) }
-    let app = if is_forwarded(sessions) { Option<str>.None } else { requester.app.clone() }
+    let app = if requester.origin is .App(path) && !is_forwarded(sessions) { Option<str>.Some(path.clone()) } else { Option<str>.None }
     let asked = if app is .Some(path) { agent.leases.app_lease(path) } else { Option<leases.Lease>.None }
     if asked is .Some(lease) && lease.state is .Active { .. } { return .Some(agent.signed_under(lease.id, identity, wanted, requester, reason, now)) }
     if agent.refused_connections.contains(connection) { return .Some(.Failure) }

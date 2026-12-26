@@ -16,15 +16,25 @@ pub struct ProcessInfo {
     pub parent: i32
 }
 
+@derive(Eq, Show)
+pub enum Origin {
+    App(str)
+    RemoteLogin
+    Unknown
+}
+
 pub struct Requester {
     pub chain: str
     pub name: str
-    pub app: Option<str> = .None
+    pub origin: Origin = .Unknown
     pub is_browser: bool = false
 }
 
 /// On Linux these start every app of the person, so they stand for none of them. On a Mac that is process 1.
 priv const SESSION_MANAGERS: [str; 4] = ["systemd", "gnome-shell", "plasmashell", "kwin_wayland"]
+
+/// OpenSSH 9.8 moved each login from `sshd` to `sshd-session`: https://www.openssh.com/txt/release-9.8
+priv const LOGIN_SERVERS: [str; 2] = ["sshd", "sshd-session"]
 
 priv const STEPPING_STONES: [str; 12] = ["warden", "sh", "bash", "zsh", "fish", "dash", "env", "login", "ssh", "ssh-keygen", "git", "sudo"]
 
@@ -79,6 +89,7 @@ pub fn is_started_by_trusted_browser(pid: Option<i32>) -> bool needs { std.sys.F
 pub fn describe_process(pid: Option<i32>) -> Requester needs { std.sys.Fs, DarwinProcesses } {
     let .Some(first) = pid else { return Requester { chain: "an unknown process", name: "An unknown program" } }
     let found: Vec<(str, i32)> = []
+    let is_remote_login = false
     let current = first
     let outermost = first
     for _ in 0..MAX_DEPTH {
@@ -86,13 +97,16 @@ pub fn describe_process(pid: Option<i32>) -> Requester needs { std.sys.Fs, Darwi
         let .Some(info) = process_info(current) else { break }
         if found.len() > 0 && SESSION_MANAGERS.to_vec().contains(info.name) { break }
         if found.len() < MAX_ANCESTORS { found.push((leases.on_one_line(info.name, 40), current)) }
+        if std.os.target() is .MacOs && is_login_server(info.name) { is_remote_login = true }
         outermost = current
         current = info.parent
     }
     if found.is_empty() { return Requester { chain: "process $first", name: "Process $first" } }
-    let program = program_path(outermost)
-    Requester { app: if program is .Some(path) { .Some(app_of(path)) } else { .None }, ..requester_from(found) }
+    let origin: Origin = if is_remote_login { .RemoteLogin } else if program_path(outermost) is .Some(path) { .App(app_of(path)) } else { .Unknown }
+    Requester { origin, ..requester_from(found) }
 }
+
+pub fn is_login_server(name: str) -> bool { LOGIN_SERVERS.to_vec().contains(name) }
 
 pub fn app_of(program: str) -> str {
     let end = program.find(".app/") catch { NotFound {} => return program.clone() }

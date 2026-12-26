@@ -11,6 +11,11 @@ test "the agent behind a request is named, not the shells it went through" {
     assert requester_from([("warden", 9), ("zsh", 8)]).name == "warden"
 }
 
+test "the ssh server is a login server, and what connects to other computers is not" {
+    assert is_login_server("sshd") && is_login_server("sshd-session")
+    for name in ["ssh", "ssh-agent", "ssh-keygen", "tmux", "Terminal", ""] { assert !is_login_server(name) }
+}
+
 test "everything inside a bundle is that app, and a program without one is itself" {
     assert app_of("/Applications/T3 Code.app/Contents/Frameworks/T3 Code Helper.app/Contents/MacOS/T3 Code Helper") == "/Applications/T3 Code.app"
     assert app_of("/opt/homebrew/bin/tmux") == "/opt/homebrew/bin/tmux"
