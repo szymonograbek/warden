@@ -10,3 +10,9 @@ test "the agent behind a request is named, not the shells it went through" {
     assert requester.chain == "warden (9) < -zsh (8) < claude (7) < zsh (6)" && requester.name == "claude"
     assert requester_from([("warden", 9), ("zsh", 8)]).name == "warden"
 }
+
+test "everything inside a bundle is that app, and a program without one is itself" {
+    assert app_of("/Applications/T3 Code.app/Contents/Frameworks/T3 Code Helper.app/Contents/MacOS/T3 Code Helper") == "/Applications/T3 Code.app"
+    assert app_of("/opt/homebrew/bin/tmux") == "/opt/homebrew/bin/tmux"
+    assert app_name("/Applications/T3 Code.app") == "T3 Code" && app_name("/opt/homebrew/bin/tmux") == "tmux" && app_name("/odd/.app") == ".app"
+}
