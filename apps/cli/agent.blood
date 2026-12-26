@@ -3,7 +3,6 @@ namespace warden
 priv const SYNC_EVERY_SECONDS: u64 = 10 * 60
 priv const MOST_ACTIVITIES: u64 = 50
 priv const LONGEST_WAIT_SECONDS_FOR_LEASE: u64 = 10 * 60
-/// An open app asks for the overview about every second.
 priv const UNWATCHED_AFTER_SECONDS: u64 = 5
 
 priv const UNKNOWN_BROWSER: str = "Only a browser that Warden knows may ask for this."
@@ -20,7 +19,6 @@ pub struct Agent {
     priv ssh_sessions: Vec<(u64, ssh.SessionBind)>
     /// ssh offers its next key after a refusal, and must not make the person answer again for each.
     priv refused_connections: Vec<u64>
-    /// Sealed apps from before this agent started. They count once the vault opens.
     priv unread_apps: Option<str>
     priv stored_apps: Option<ApprovedApps>
     priv watched_at: u64
@@ -109,7 +107,6 @@ pub fn Agent.take_audit(mut agent: Agent, now: u64) -> Vec<AuditEntry> {
     entries
 }
 
-/// An app that fetches every minute stays one entry, with the time of its last use.
 priv fn newest(activity: [leases.Activity]) -> Vec<leases.Activity> {
     let kept: Vec<leases.Activity> = []
     for done in activity {

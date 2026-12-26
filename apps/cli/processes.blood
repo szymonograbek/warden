@@ -8,7 +8,6 @@ priv const LOCAL_PEERPID: i32 = 2
 priv const PROC_PIDT_SHORTBSDINFO: i32 = 13
 priv const SHORT_BSD_INFO_BYTES: i32 = 64
 priv const MAX_PATH_BYTES: u64 = 4096
-/// Deeper than any real chain, so that a wrong parent can't make the walk endless.
 priv const MAX_DEPTH: u64 = 100
 
 @derive(Eq, Show)
@@ -95,7 +94,6 @@ pub fn describe_process(pid: Option<i32>) -> Requester needs { std.sys.Fs, Darwi
     Requester { app: if program is .Some(path) { .Some(app_of(path)) } else { .None }, ..requester_from(found) }
 }
 
-/// The bundle that a program is in, such as `/Applications/T3 Code.app`, or the program itself.
 pub fn app_of(program: str) -> str {
     let end = program.find(".app/") catch { NotFound {} => return program.clone() }
     program[..end + 4].clone()

@@ -1,12 +1,9 @@
-/// Opens the app again after a restart, so that ssh, agents and Chrome find an open vault.
-///
-/// A file in LaunchAgents works for every way to sign the app. The newer SMAppService refuses an app that is signed
-/// without an Apple account: https://github.com/GaimsDevSoftware/GlazeInstalls/issues/1
+/// A file in LaunchAgents works however the app is signed. Apple's SMAppService refuses an app that is signed without
+/// an Apple account: https://github.com/GaimsDevSoftware/GlazeInstalls/issues/1
 namespace client
 
 priv const LABEL: str = "com.ograbek.warden.login"
 priv const AT_LOGIN: str = "--at-login"
-/// launchd reads this key, so a file that carries it also remembers that the person turned it off.
 priv const TURNED_OFF: str = "<key>Disabled</key>"
 
 pub struct LoginItem {

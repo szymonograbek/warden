@@ -99,7 +99,6 @@ priv fn Client.hand_over(mut client: Client, now: i64) needs { Agent } {
     }
 }
 
-/// The agent opens the vault only after what it is doing, and drops the request when this stops waiting for it.
 priv fn Client.unlock_agent(mut client: Client, key: str, now: i64) -> bool needs { Agent } {
     let asked = try Agent.ask(.Unlock { proof: .UserKey { base64: key.clone() }, seconds: .None })
     if asked is .Err(leases.Trouble { problem: .NoAgent, .. }) { return false }
@@ -107,7 +106,6 @@ priv fn Client.unlock_agent(mut client: Client, key: str, now: i64) -> bool need
     true
 }
 
-/// Approved apps don't count, because the next agent takes them over.
 priv fn can_be_replaced(status: leases.AgentStatus) -> bool { status.is_outdated && status.waiting_leases + status.active_leases == 0 }
 
 priv fn Client.extend_agent(mut client: Client, status: leases.AgentStatus, now: i64) needs { Agent } {

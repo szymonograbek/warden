@@ -63,7 +63,6 @@ priv fn register_with_browsers() needs { apple.NativeSys, std.sys.Env, std.sys.F
     for folder in browser_folders() { let _: Option<()> = try leases.register_with_browser(folder, program) }
 }
 
-/// Only an installed app opens at login. A test build, or one still in its build folder, leaves the person's Mac alone.
 fn login_item() -> Option<client.LoginItem> needs { apple.NativeSys, std.sys.Env, std.sys.Process } {
     if apple.NativeSys.is_debug() { return .None }
     let app: Option<str> = try client.bundled_app()

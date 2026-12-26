@@ -21,7 +21,6 @@ pub fn act_as_ssh_keygen(home: leases.Home, arguments: [str]) -> u8 needs { std.
     NOT_STARTED
 }
 
-/// ssh-keygen then fails by itself, or signs with a key file that needs no agent.
 priv fn why_not_ready(home: leases.Home) -> Option<str> needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     match (try leases.ask_within(home, .Status, std.time.seconds(LONGEST_LOOK_SECONDS))) {
         .Ok(.Status { status }) => if status.locks_at.is_none() { .Some(LOCKED.clone()) } else { .None }
