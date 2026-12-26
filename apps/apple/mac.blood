@@ -71,8 +71,11 @@ fn login_item() -> Option<client.LoginItem> needs { apple.NativeSys, std.sys.Env
 }
 
 priv layer HttpNetwork: apple.Network needs { http.Client } {
-    fn send(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline } {
-        provide { connection.Https(address) } { session.Server.send(request, platform, access_token)? }
+    fn send(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>, patience: apple.Patience) -> session.Response fails { session.Offline } {
+        match patience {
+            .Normal => provide { connection.Https(address) } { session.Server.send(request, platform, access_token)? }
+            .Short => provide { connection.HttpsWithShortTimeout(address) } { session.Server.send(request, platform, access_token)? }
+        }
     }
 }
 

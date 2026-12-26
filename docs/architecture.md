@@ -93,6 +93,7 @@ The Mac app and the agent work as one:
 - A click in the app is enough for SSH keys and for Chrome, and the app sends the user key as proof. Values of items still need Touch ID or the master password.
 - When a request for an SSH key comes and no app has shown it within 5 seconds, the agent opens the app.
 - The app shows requests, leases and the last 50 events from the audit log.
+- The vault's thread in `apps/apple` also asks the server for news of the Agents folder every three seconds. Those requests give up after a few seconds, because requests from agents and clicks on Allow wait for the same thread.
 
 A process that runs as the same user and can debug other processes is outside this protection.
 

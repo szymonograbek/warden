@@ -35,13 +35,16 @@ pub fn ScreenEnd.close(move end: ScreenEnd) {
     std.sync.Channel.release(move done)
 }
 
+@derive(Copy, Eq)
+pub enum Patience { Normal, Short }
+
 pub shareable service Network {
-    fn send(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline };
+    fn send(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>, patience: Patience) -> session.Response fails { session.Offline };
 }
 
-priv layer At(address: str): session.Server needs { Network } {
+priv layer At(address: str, patience: Patience): session.Server needs { Network } {
     fn send(request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline } {
-        Network.send(address, request, platform, access_token)?
+        Network.send(address, request, platform, access_token, patience)?
     }
 }
 
@@ -62,12 +65,11 @@ pub fn keep_vault(jobs: std.sync.Channel<Job>, done: std.sync.Sink<Done>, folder
     report(done, vault, 0, move resumed)
     let lock_count: u64 = 0
     loop {
-        // Before the network, which can take a while to fail: ssh waits for the agent to be unlocked.
         if vault.agents_changed(seconds_now()) is .Some(changed) { tell(done, vault, lock_count, client.Answer { replies: [changed], sync_next: false }) }
         match jobs.recv_timeout(AGENT_CHECK_NS) {
             .Ok(job) => {
                 vault.mark_used(job.used_at)
-                let answer = provide { At(vault.address_for(job.effect)) } { vault.perform(job.effect, job.now) }
+                let answer = provide { At(vault.address_for(job.effect), .Normal) } { vault.perform(job.effect, job.now) }
                 save_identities(answer)
                 lock_count = job.lock_count
                 report(done, vault, lock_count, move answer)
@@ -75,7 +77,7 @@ pub fn keep_vault(jobs: std.sync.Channel<Job>, done: std.sync.Sink<Done>, folder
             .Err(.Timeout) => {}
             .Err(.Closed) => break
         }
-        let news = provide { At(vault.address_for(.Sync)) } { vault.folder_changed(seconds_now()) }
+        let news = provide { At(vault.address_for(.Sync), .Short) } { vault.folder_changed(seconds_now()) }
         if !news.replies.is_empty() || news.sync_next { tell(done, vault, lock_count, move news) }
     }
     vault.lock()
