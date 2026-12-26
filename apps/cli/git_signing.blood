@@ -1,0 +1,70 @@
+/// Git signs with `gpg.ssh.program`, one path without arguments, and calls it like ssh-keygen: `-Y sign`, `-Y verify` and so on.
+/// ssh-keygen finds an agent only through SSH_AUTH_SOCK, which apps don't have. So git calls `warden`, and Warden runs
+/// ssh-keygen with that variable set. https://git-scm.com/docs/git-config#Documentation/git-config.txt-gpgltformatgtprogram
+namespace warden
+
+priv const AGENT_VARIABLE: str = "SSH_AUTH_SOCK"
+priv const LONGEST_LOOK_SECONDS: i64 = 2
+priv const SSH_KEY_KIND: str = "ssh-key"
+
+pub fn is_started_by_git(arguments: [str]) -> bool { arguments.len() > 1 && arguments[0] == "-Y" }
+
+pub fn act_as_ssh_keygen(home: leases.Home, arguments: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.ProcSys } {
+    if arguments[1] == "sign" && why_not_ready(home) is .Some(reason) { say("warden: $reason") }
+    let .Some(program) = std.sys.which("ssh-keygen", .BinaryOnly) else {
+        say("warden: There is no ssh-keygen on this computer.")
+        return NOT_FOUND
+    }
+    let all: Vec<str> = [program.clone()]
+    for argument in arguments { all.push(argument.clone()) }
+    try { std.sys.exec_replace(program, all, std.sys.Env.snapshot().set(AGENT_VARIABLE, home.ssh_socket())?)? } catch { _ => say("warden: $program could not be started.") }
+    NOT_STARTED
+}
+
+/// ssh-keygen then fails by itself, or signs with a key file that needs no agent.
+priv fn why_not_ready(home: leases.Home) -> Option<str> needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    match (try leases.ask_within(home, .Status, std.time.seconds(LONGEST_LOOK_SECONDS))) {
+        .Ok(.Status { status }) => if status.locks_at.is_none() { .Some(LOCKED.clone()) } else { .None }
+        .Ok(_) => .None
+        .Err(trouble) => .Some(trouble.message)
+    }
+}
+
+pub fn print_git_setup(home: leases.Home, wanted: Option<str>) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process } fails { leases.Trouble } {
+    let program = std.sys.Process.self_path() catch { _ => fail leases.trouble(.Other, "Warden cannot find its own program file.") }
+    let key = if wanted is .Some(name) { name.clone() } else { only_ssh_key(home)? }
+    let .Item { fields, .. } = leases.ask(home, .ShowItem { item: key.clone() })? else { return }
+    let public_key = public_key_in(fields)
+    if public_key.is_empty() { fail leases.trouble(.Other, "The item \"${leases.on_one_line(key, 200)}\" holds no public SSH key.") }
+    print(git_setup(program, public_key))?
+    say("Run these lines once. They make git sign every commit with this key, in apps too. Add the same key to GitHub as a signing key.")
+}
+
+pub fn git_setup(program: str, public_key: str) -> str {
+    let settings = [("gpg.format", "ssh"), ("gpg.ssh.program", program.clone()), ("user.signingkey", "key::$public_key"), ("commit.gpgsign", "true")]
+    let lines: Vec<str> = []
+    for (name, value) in settings { lines.push("git config --global $name ${shell_quoted(value)}") }
+    std.text.join(lines, "\n")
+}
+
+priv fn shell_quoted(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+priv fn public_key_in(fields: [leases.ShownField]) -> str {
+    for field in fields {
+        if field.name != "public_key" { continue }
+        let words = (field.value.clone() ?? "").trim().split(" ")
+        if words.len() >= 2 && !words[0].is_empty() { return "${words[0]} ${words[1]}" }
+    }
+    ""
+}
+
+priv fn only_ssh_key(home: leases.Home) -> str needs { std.sys.Unix, std.sys.Net } fails { leases.Trouble } {
+    let .Items { items } = leases.ask(home, .ListItems { query: "", in_trash: false })? else { return "" }
+    let keys = [item.clone() for item in items if item.kind == SSH_KEY_KIND]
+    if keys.is_empty() { fail leases.trouble(.Other, "There is no SSH key in the vault. Make one with `warden add ssh-key NAME`, or add yours in the Warden app.") }
+    if keys.len() > 1 {
+        let names = ["\"${leases.on_one_line(key.name, 200)}\"" for key in keys]
+        fail leases.trouble(.Other, "Name the key to sign with, as in `warden ssh git NAME`: ${std.text.join(names, ", ")}.")
+    }
+    keys[0].id.clone()
+}
