@@ -18,12 +18,12 @@ pub fn draw_list(mut v: ui.View<Msg>, m: Session, s: Skin, input: InputStyle, sh
             v.key(.Up, ui.Mods {}, .Browse(.Step { by: -1, list_height }))
         }
         draw_bar(mut v, m, s, shape)
-        if waiting > 0 { draw_waiting(mut v, waiting, s) }
         draw_title(mut v, m, s, rows)
         if banner { draw_failure(mut v, m, s) }
         if hides_items { draw_unreadable(mut v, m.unreadable, s) }
         if rows.is_empty() { draw_empty(mut v, m, s) }
         else { draw_rows(mut v, m, s, input, rows, list_height) }
+        if waiting > 0 { draw_waiting(mut v, waiting, s) }
     }
 }
 
@@ -51,8 +51,8 @@ priv fn draw_title(mut v: ui.View<Msg>, m: Session, s: Skin, rows: Vec<ListRow>)
 }
 
 priv fn draw_waiting(mut v: ui.View<Msg>, count: u64, s: Skin) {
-    let text = if count == 1 { "An agent waits for your answer" } else { "$count agents wait for your answer" }
-    pressable(mut v, "waiting", text, Press { h: px(WAITING_HEIGHT), gap: 8.0, pad: pad(16.0, 0.0), hover: s.accent_wash, fill: s.accent_wash, radius: 0.0 }, .Browse(.Show(.Agents))) { mut v =>
+    let text = if count == 1 { "An agent waits for your answer" } else { "$count requests wait for your answer" }
+    pressable(mut v, "waiting", text, Press { h: px(WAITING_HEIGHT + s.foot), gap: 8.0, pad: ui.Insets { left: 16.0, right: 16.0, bottom: s.foot }, hover: s.accent_wash, fill: s.accent_wash, radius: 0.0 }, .Browse(.Show(.Agents))) { mut v =>
         symbol(mut v, "icon", Place.Agents.icon(), s.pt(18.0), s.pt(13.0), s.accent)
         line(mut v, "text", text, s.pt(17.0), s.words(13.0, s.text, ui.FACE_MEDIUM))
         symbol(mut v, "go", "chevron.right", s.pt(14.0), s.pt(11.0), s.accent)
