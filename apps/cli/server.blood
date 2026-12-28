@@ -11,7 +11,7 @@ priv const LONGEST_SLEEP_SECONDS: u64 = 30
 priv const READ_BYTES: u64 = 64 * 1024
 priv const SECOND_NS: u64 = 1_000_000_000
 
-priv enum WireKind {
+enum WireKind {
     Client
     Ssh(ssh.AgentRequests)
 }
@@ -40,7 +40,7 @@ pub fn serve(home: leases.Home) needs { std.sys.Fs, std.sys.Process, std.sys.Std
     let lock = std.os.lock_file(home.lock_file()) catch { _ => fail leases.trouble(.Other, "Another Warden agent is already running.") }
     defer std.os.close_quiet(move lock)
     let account = saved_account(home)?
-    try { run_loop(home, Agent.new(account, recent_activity(home)))? } catch { _ => fail leases.trouble(.Other, "The agent could not use its sockets in ${home.directory}.") }
+    try { run_loop(home, Agent.new(account, recent_activity(home), stored_approved_apps(home)))? } catch { _ => fail leases.trouble(.Other, "The agent could not use its sockets in ${home.directory}.") }
 }
 
 fn listen_at(path: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix, std.sys.Net, SystemCalls } fails { std.sys.IoError } {
@@ -108,6 +108,8 @@ priv fn run_loop(home: leases.Home, move agent: Agent) needs { std.sys.Fs, std.s
             deliver(mut agent, mut wires)
             watch_for_writing(mut wires, mut poller)
             write_audit(home, mut agent, now)
+            keep_approved_apps(home, mut agent)
+            if agent.take_wants_app(now) { let _: Option<()> = try launch_app() }
             let sleep = std.num.min((agent.next_deadline() ?? now + LONGEST_SLEEP_SECONDS).saturating_sub(now), LONGEST_SLEEP_SECONDS)
             let waited = try std.sys.Poll.wait(mut poller, mut events, .Some(std.num.max(sleep * SECOND_NS, SECOND_NS / 20)))
             is_stopping = waited.is_err()
@@ -128,7 +130,8 @@ priv fn run_loop(home: leases.Home, move agent: Agent) needs { std.sys.Fs, std.s
             is_stopping = is_stopping || agent.is_stopped
             wires = without_finished(mut agent, move wires, mut poller, woke_at)
         }
-        agent.lock("Warden stopped")
+        keep_approved_apps(home, mut agent)
+        agent.stop("Warden stopped")
         deliver(mut agent, mut wires)
         write_audit(home, mut agent, unix_now())
         remove_if_present(home.agent_socket())
@@ -243,21 +246,27 @@ priv fn ask_from_client(mut agent: Agent, mut wire: Wire, now: u64) -> bool need
 }
 
 priv fn ask_from_ssh(mut agent: Agent, mut wire: Wire, now: u64) -> bool needs { std.sys.Random } {
-    if wire.kind is .Ssh(requests) {
-        requests.push(wire.received)
-        wire.received.clear()
-        let next = requests.next() catch { ssh.BadFrameLength { .. } => {
-            wire.is_finished = true
-            return false
-        } }
-        let .Some(request) = next else { return false }
-        if (try new_lease_id()) is .Ok(lease_id) {
-            agent.ask_ssh(wire.connection, wire.requester, request, now, lease_id)
-            return true
-        }
+    let received = std.mem.replace(mut wire.received, std.bytes.Bytes.new())
+    let next = wire.kind.next_ssh_request(received) catch { ssh.BadFrameLength { .. } => {
         wire.is_finished = true
+        return false
+    } }
+    let .Some(request) = next else { return false }
+    let .Ok(lease_id) = (try new_lease_id()) else {
+        wire.is_finished = true
+        return false
     }
-    false
+    agent.ask_ssh(wire.connection, wire.requester, request, now, lease_id)
+    true
+}
+
+/// ssh writes the length of a request and the request itself separately, so the first part has to be kept.
+fn WireKind.next_ssh_request(mut kind: WireKind, received: [u8]) -> Option<ssh.AgentRequest> fails { ssh.BadFrameLength } {
+    let .Ssh(requests) = std.mem.replace(mut kind, .Client) else { return .None }
+    requests.push(received)
+    let next = requests.next()?
+    kind = .Ssh(move requests)
+    next
 }
 
 priv fn deliver(mut agent: Agent, mut wires: Vec<Wire>) needs { std.sys.Net } {
@@ -307,6 +316,21 @@ priv fn close_wire(move wire: Wire) needs { std.sys.Net } {
     received.zeroize()
     to_send.zeroize()
     std.sys.Net.close_quiet(move socket)
+}
+
+priv fn keep_approved_apps(home: leases.Home, mut agent: Agent) needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.os.Libc } {
+    let .Some(change) = agent.approved_apps_change() else { return }
+    try {
+        match change {
+            .Keep(approved) => std.os.save_atomic(home.approved_apps_file(), agent.seal(approved)?)?
+            .Forget => remove_file(home.approved_apps_file())?
+        }
+        agent.approved_apps_stored(change)
+    } catch { leases.Trouble { .. } | std.os.Errno { .. } | std.sys.IoError { .. } => std.sys.Stdio.eprintln("Warden could not change ${home.approved_apps_file()}.") }
+}
+
+fn remove_file(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove(path) catch { error => if !(error.kind is .NotFound) { fail error } }
 }
 
 priv fn write_audit(home: leases.Home, mut agent: Agent, now: u64) needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {

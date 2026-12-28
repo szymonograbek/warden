@@ -105,7 +105,7 @@ priv fn Demo.perform(mut d: Demo, effect: screens.Effect) needs { std.sys.Random
         .CheckProof(proof) => d.answer_proof(proof)
         .Approve { proof, .. } => d.answer_proof(proof)
         .SetUpFolder { .. } => d.reply(.FolderSetUp)
-        .ConnectBrowser(_) | .Deny(_) | .Revoke(_) | .Allow { .. } | .DenyItem(_) | .TakeBack(_) => {}
+        .ApproveByClick(_) | .Deny(_) | .Revoke(_) | .Allow { .. } | .DenyItem(_) | .TakeBack(_) => {}
         .Focus(target) => d.focus = .Some(target)
         .ShowApp | .KeepSidebarWidth(_) => {}
     }

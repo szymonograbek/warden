@@ -6,11 +6,12 @@ pub struct ItemRef {
     pub name: str
 }
 
-@derive(Copy, Eq, Show, std.Json)
+@derive(Eq, Show, std.Json)
 pub enum Access {
     Run
     Read
     SignOnce
+    UseSshKeys { app: str }
     Connect
 }
 
@@ -24,7 +25,7 @@ pub enum Purpose {
 @derive(Copy, Eq, Show, std.Json)
 pub enum LeaseState {
     Waiting { until: u64 }
-    Active { until: u64 }
+    Active { until: Option<u64> }
     Denied
     Revoked
     Expired
@@ -43,17 +44,18 @@ pub struct Lease {
     /// The one program in `requester` that most likely wants the items.
     pub agent: str
     pub asked_at: u64
-    pub seconds: u64
+    pub seconds: Option<u64>
     pub state: LeaseState
 }
 
 pub fn Lease.is_waiting(lease: Lease) -> bool { lease.state is .Waiting { .. } }
 
-pub fn Lease.is_live(lease: Lease) -> bool { lease.state.deadline().is_some() }
+pub fn Lease.is_live(lease: Lease) -> bool { lease.state is .Waiting { .. } | .Active { .. } }
 
 pub fn LeaseState.deadline(state: LeaseState) -> Option<u64> {
     match state {
-        .Waiting { until } | .Active { until } => .Some(until)
+        .Waiting { until } => .Some(until)
+        .Active { until } => until
         .Denied | .Revoked | .Expired | .Unanswered | .Used => .None
     }
 }
@@ -63,8 +65,11 @@ pub fn Lease.item_names(lease: Lease) -> str {
 }
 
 pub fn Lease.shown_items(lease: Lease) -> Vec<str> {
-    if lease.access is .Connect { return ["Whole vault"] }
-    [item.name.clone() for item in lease.items]
+    match lease.access {
+        .Connect => ["Whole vault"]
+        .UseSshKeys { .. } => ["SSH keys"]
+        .Run | .Read | .SignOnce => [item.name.clone() for item in lease.items]
+    }
 }
 
 pub fn LeaseState.describe(state: LeaseState) -> str {

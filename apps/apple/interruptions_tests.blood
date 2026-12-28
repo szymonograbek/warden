@@ -1,0 +1,35 @@
+namespace apple
+
+priv fn asking(id: str, notice: screens.Notice = .ToFrontUnlessIgnored) -> screens.Waiting { screens.Waiting { id: id.clone(), title: "Terminal wants to use your SSH keys", notice } }
+
+test "each request interrupts once the last one was allowed" {
+    let past = Interruptions.new()
+    assert past.may_interrupt(asking("a"), NOW)
+    past.answered("a")
+    assert past.may_interrupt(asking("b"), NOW + 1)
+}
+
+test "an app that keeps asking without being allowed interrupts every ten minutes" {
+    let past = Interruptions.new()
+    let came = [minute for minute in 0i64..=20 if past.may_interrupt(asking("r$minute"), NOW + minute * 60)]
+    assert came == [0, 10, 20]
+}
+
+test "another app interrupts while the first one is ignored, and a quiet request never does" {
+    let past = Interruptions.new()
+    assert past.may_interrupt(asking("a"), NOW)
+    let other = asking("b")
+    other.title = "T3 Code wants to use your SSH keys"
+    assert past.may_interrupt(other, NOW)
+    assert !past.may_interrupt(asking("c", .Quiet), NOW + 3_600)
+    assert past.may_interrupt(asking("d", .ToFront), NOW) && past.may_interrupt(asking("e", .ToFront), NOW)
+}
+
+test "an app opened at login shows its window only when it starts locked, and locking later doesn't bring it up" {
+    let locked = App.start(screens.Environment {}, NOW)
+    assert Opening.Undecided.decided_by(locked.model.stage) == .Undecided
+    let _ = locked.hear(answered(locked, [.NeedsUnlock(account())]))
+    assert Opening.Undecided.decided_by(locked.model.stage) == .InFront
+    assert Opening.Undecided.decided_by(open().model.stage) == .Hidden
+    assert Opening.Hidden.decided_by(locked.model.stage) == .Hidden
+}

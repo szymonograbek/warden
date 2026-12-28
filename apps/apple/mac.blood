@@ -3,6 +3,8 @@ namespace apple.mac
 pub shareable extern service NativeMac {
     fn add_menu_item(menu: [u8], title: [u8], key: u32, mods: u32, needs: u32, command: u32) = "warden_add_menu_item"
     fn set_menus(standing: u32) = "warden_set_menus"
+    fn check_menu_item(command: u32, is_on: bool) = "warden_check_menu_item"
+    fn is_opened_at_login() -> bool = "warden_is_opened_at_login"
     fn next_command() -> u32 = "warden_next_command"
     fn keep_frame(title: [u8]) = "warden_keep_frame"
     fn sidebar_width() -> f32 = "warden_sidebar_width"
@@ -34,6 +36,8 @@ struct Desk {
     quick_had_key: bool = false
     quit_by: Option<i64> = .None
     announced: Vec<str> = []
+    interruptions: apple.Interruptions = apple.Interruptions.new()
+    opening: apple.Opening = .InFront
     share_screen: bool = false
 }
 
@@ -59,9 +63,18 @@ priv fn register_with_browsers() needs { apple.NativeSys, std.sys.Env, std.sys.F
     for folder in browser_folders() { let _: Option<()> = try leases.register_with_browser(folder, program) }
 }
 
+fn login_item() -> Option<client.LoginItem> needs { apple.NativeSys, std.sys.Env, std.sys.Process } {
+    if apple.NativeSys.is_debug() { return .None }
+    let app: Option<str> = try client.bundled_app()
+    client.LoginItem.for_installed(app?, std.sys.Env.var("HOME")?)
+}
+
 priv layer HttpNetwork: apple.Network needs { http.Client } {
-    fn send(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline } {
-        provide { connection.Https(address) } { session.Server.send(request, platform, access_token)? }
+    fn send(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>, patience: apple.Patience) -> session.Response fails { session.Offline } {
+        match patience {
+            .Normal => provide { connection.Https(address) } { session.Server.send(request, platform, access_token)? }
+            .Short => provide { connection.HttpsWithShortTimeout(address) } { session.Server.send(request, platform, access_token)? }
+        }
     }
 }
 
@@ -87,9 +100,10 @@ priv fn environment() -> screens.Environment needs { apple.NativeSys, NativeMac,
 priv fn run() needs { std.sys.Host, std.tasks.Tasks, ui.WindowHost, apple.NativeSys, NativeMac } {
     let folder = debug_setting("WARDEN_FOLDER") ?? apple.folder()
     let certificate = debug_setting("WARDEN_CA_FILE")
-    let desk = Desk { app: apple.App.start(environment(), apple.seconds_now()), share_screen: debug_setting("WARDEN_SHARE_SCREEN") is .Some(_) }
+    let desk = Desk { app: apple.App.start(environment(), apple.seconds_now()), share_screen: debug_setting("WARDEN_SHARE_SCREEN") is .Some(_), opening: if NativeMac.is_opened_at_login() { .Undecided } else { .InFront } }
     let agent_home = leases.Home.find() ?? leases.Home { directory: "" }
     let _: Option<()> = try register_with_browsers()
+    if login_item() is .Some(item) { let _: Option<()> = try item.add_when_missing() }
     let (jobs, done, screen_end) = apple.connect()
     scope {
         let vault = fork { keep_vault(jobs, done, folder, certificate, agent_home) }
@@ -109,7 +123,7 @@ priv fn Desk.main_spec(d: Desk) -> ui.app.WindowSpec {
             initial_size: ui.app.Size { w: 1120.0, h: 720.0 }
             min: .Some(ui.app.Size { w: 380.0, h: 480.0 })
             close: .Hide
-            visible: !d.reappearing
+            visible: !d.reappearing && d.opening == .InFront
         }
         theme: d.app.model.environment.theme, screen_share_private: !d.share_screen, capacity: 4096
     }
@@ -122,7 +136,7 @@ priv fn Desk.quick_spec(d: Desk) -> ui.app.WindowSpec {
     }
 }
 
-priv fn show(mut desk: Desk, end: apple.ScreenEnd) needs { std.sys.Clock, ui.WindowHost, apple.NativeSys, NativeMac } {
+priv fn show(mut desk: Desk, end: apple.ScreenEnd) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, apple.NativeSys, NativeMac } {
     let runner = ui.app.Runner.open<Window, screens.Msg>()
     defer runner.close()
     runner.set_quit_policy(.Explicit)
@@ -144,6 +158,7 @@ priv fn show(mut desk: Desk, end: apple.ScreenEnd) needs { std.sys.Clock, ui.Win
             settled = true
             NativeMac.keep_frame(TITLE)
             add_menus()
+            show_login_item()
             let _ = runner.with_window(.Main) { mut w => let _ = w.register_hotkey(screens.QUICK_HOTKEY, SPACE_KEY, ui.Mods { cmd: true, shift: true }) }
         }
         desk.focus_wanted(mut runner)
@@ -153,6 +168,7 @@ priv fn show(mut desk: Desk, end: apple.ScreenEnd) needs { std.sys.Clock, ui.Win
             desk.act(desk.app.hear(move done))
             changed = true
         }
+        desk.opening = desk.opening.decided_by(desk.app.model.stage)
         let code = NativeMac.next_command()
         while code != 0 {
             if command_for(code) is .Some(command) { desk.obey(command) }
@@ -175,6 +191,7 @@ priv fn show(mut desk: Desk, end: apple.ScreenEnd) needs { std.sys.Clock, ui.Win
 fn Desk.act(mut d: Desk, move acts: Vec<apple.Act>) { for act in move acts { d.acts.push(move act) } }
 
 priv fn Desk.hear(mut d: Desk, move msg: screens.Msg) needs { std.sys.Clock } {
+    if msg is .Agents(.Approve(id)) { d.interruptions.answered(id) }
     if msg is .Host(.Clock(_)) { d.act(d.app.tick(apple.seconds_now())) } else { d.act(d.app.send(move msg)) }
 }
 
@@ -197,6 +214,7 @@ priv fn Desk.carry_out(mut d: Desk, act: apple.Act, end: apple.ScreenEnd, mut ru
         .Focus(target) => d.focus = .Some(target)
         .KeepSidebarWidth(width) => NativeMac.keep_sidebar_width(width)
         .ShowApp => {
+            d.opening = .InFront
             if NativeMac.is_visible(TITLE) { let _ = runner.with_window(.Main) { mut w => w.set_visible(true) } } else { d.reappearing = true }
         }
     }
@@ -218,7 +236,9 @@ priv fn Desk.announce_requests(mut d: Desk) needs { NativeMac } {
     if ids == d.announced { return }
     for request in waiting {
         if d.announced.contains(request.id) { continue }
-        if request.is_connection { d.act(d.app.show_agents()) } else { NativeMac.notify(request.id, request.title, "Open Agent access in Warden to approve or deny it.") }
+        if d.interruptions.may_interrupt(request, d.app.model.now) {
+            d.act(d.app.show_agents())
+        } else { NativeMac.notify(request.id, request.title, "Open Agent access in Warden to approve or deny it.") }
     }
     for id in d.announced { if !ids.contains(id) { NativeMac.withdraw(id) } }
     NativeMac.set_waiting(ids.len().to_u32())

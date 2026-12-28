@@ -1,0 +1,38 @@
+namespace client
+
+priv const FILE: str = "/Users/ada/Library/LaunchAgents/com.ograbek.warden.login.plist"
+
+priv fn installed(app: str) -> LoginItem fails { NotFound } {
+    let .Some(item) = LoginItem.for_installed(app, "/Users/ada") else { fail NotFound {} }
+    item
+}
+
+test "only an installed app opens at login" {
+    assert LoginItem.for_installed("/Applications/Warden.app", "/Users/ada").is_some()
+    assert LoginItem.for_installed("/Users/ada/Applications/Warden.app", "/Users/ada").is_some()
+    assert LoginItem.for_installed("/Users/ada/warden/build/Warden.app", "/Users/ada").is_none()
+    assert LoginItem.for_installed("/usr/local/bin", "/Users/ada").is_none()
+}
+
+test "the app opens at login from its first start, until the person turns that off" {
+    provide { std.sys.MemFs } {
+        let item = installed("/Applications/Warden.app")?
+        assert !item.is_on()
+        item.add_when_missing()?
+        assert item.is_on() && std.sys.Fs.read_text(FILE)?.contains("<string>/Applications/Warden.app</string>")
+        item.set_on(false)?
+        item.add_when_missing()?
+        assert !item.is_on()
+        item.set_on(true)?
+        assert item.is_on()
+    }
+}
+
+test "the choice follows an app that moved" {
+    provide { std.sys.MemFs } {
+        installed("/Applications/Warden.app")?.set_on(false)?
+        let moved = installed("/Users/ada/Applications/R&D/Warden.app")?
+        moved.add_when_missing()?
+        assert !moved.is_on() && std.sys.Fs.read_text(FILE)?.contains("/Users/ada/Applications/R&amp;D/Warden.app")
+    }
+}

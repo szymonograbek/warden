@@ -1,0 +1,45 @@
+namespace apple
+
+const IGNORED_SECONDS: i64 = 10 * 60
+
+struct Interruption {
+    request: str
+    title: str
+    at: i64
+}
+
+struct Interruptions {
+    priv ignored: Vec<Interruption>
+}
+
+fn Interruptions.new() -> Interruptions { Interruptions { ignored: [] } }
+
+fn Interruptions.may_interrupt(mut past: Interruptions, request: screens.Waiting, now: i64) -> bool {
+    past.ignored.retain { ignored => now - ignored.at < IGNORED_SECONDS && ignored.at <= now }
+    let is_repeated = [ignored.title.clone() for ignored in past.ignored].contains(request.title)
+    let may = match request.notice {
+        .ToFront => true
+        .ToFrontUnlessIgnored => !is_repeated
+        .Quiet => false
+    }
+    if may { past.ignored.push(Interruption { request: request.id.clone(), title: request.title.clone(), at: now }) }
+    may
+}
+
+fn Interruptions.answered(mut past: Interruptions, request: str) { past.ignored.retain { ignored => ignored.request != request } }
+
+@derive(Copy, Eq)
+enum Opening {
+    Undecided
+    Hidden
+    InFront
+}
+
+fn Opening.decided_by(opening: Opening, stage: screens.Stage) -> Opening {
+    if opening != .Undecided { return opening }
+    match stage {
+        .Starting => .Undecided
+        .Open(_) => .Hidden
+        .SignIn(_) | .Locked(_) => .InFront
+    }
+}

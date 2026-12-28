@@ -6,7 +6,37 @@ test "a process and its parent are read from its status line, whatever its name 
 }
 
 test "the agent behind a request is named, not the shells it went through" {
-    let requester = requester_from([("warden", 9), ("-zsh", 8), ("claude", 7), ("zsh", 6)])
+    let requester = requester_from([("warden", 9), ("-zsh", 8), ("claude", 7), ("zsh", 6)], .None, .MacOs)
     assert requester.chain == "warden (9) < -zsh (8) < claude (7) < zsh (6)" && requester.name == "claude"
-    assert requester_from([("warden", 9), ("zsh", 8)]).name == "warden"
+    assert requester_from([("warden", 9), ("zsh", 8)], .None, .MacOs).name == "warden"
+}
+
+test "on a Mac whatever runs below the ssh server is a remote login, however deep, and Linux asks for it as an app" {
+    let program: Option<str> = .Some("/usr/sbin/sshd")
+    for server in ["sshd", "sshd-session"] {
+        let below: Vec<(str, i32)> = [("ssh", 900)]
+        for shells in 0..20 {
+            let ancestors = below.clone()
+            ancestors.push((server.clone(), 20))
+            assert requester_from(ancestors, program, .MacOs).origin == .RemoteLogin
+            ancestors.push(("sshd-keygen-wrapper", 10))
+            assert requester_from(ancestors, program, .MacOs).origin == .RemoteLogin
+            assert requester_from(ancestors, program, .Linux).origin == .App("/usr/sbin/sshd")
+            below.push(("zsh", 899 - shells.to_i32()))
+        }
+    }
+}
+
+test "a request that no ssh server is above comes from the outermost app" {
+    let terminal: Option<str> = .Some("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal")
+    for name in ["ssh", "ssh-agent", "ssh-keygen", "sshd-helper", "tmux"] {
+        assert requester_from([(name.clone(), 9), ("zsh", 8), ("login", 7), ("Terminal", 6)], terminal, .MacOs).origin == .App("/System/Applications/Utilities/Terminal.app")
+    }
+    assert requester_from([("ssh", 9)], .None, .MacOs).origin == .Unknown
+}
+
+test "everything inside a bundle is that app, and a program without one is itself" {
+    assert app_of("/Applications/T3 Code.app/Contents/Frameworks/T3 Code Helper.app/Contents/MacOS/T3 Code Helper") == "/Applications/T3 Code.app"
+    assert app_of("/opt/homebrew/bin/tmux") == "/opt/homebrew/bin/tmux"
+    assert app_name("/Applications/T3 Code.app") == "T3 Code" && app_name("/opt/homebrew/bin/tmux") == "tmux" && app_name("/odd/.app") == ".app"
 }

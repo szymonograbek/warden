@@ -14,3 +14,9 @@ test "the status of an agent from an earlier version still reads" {
     let status = std.json.decode<AgentStatus>(old)?
     assert status.is_outdated && status.used_at.is_none()
 }
+
+test "a lease of an agent from an earlier version still reads" {
+    let old = "{\"id\":\"a\",\"items\":[],\"access\":\"Run\",\"reason\":\"deploy\",\"requester\":\"claude (7)\",\"agent\":\"claude\",\"asked_at\":1,\"seconds\":600,\"state\":\"Denied\"}"
+    let lease = std.json.decode<Lease>(old)?
+    assert lease.access == .Run && lease.seconds == .Some(600)
+}

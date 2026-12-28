@@ -140,6 +140,15 @@ void warden_add_menu_item(const uint8_t *menu_name, size_t menu_length, const ui
     item.keyEquivalentModifierMask = NSEventModifierFlagCommand | (mods & 1 ? NSEventModifierFlagShift : 0) | (mods & 2 ? NSEventModifierFlagOption : 0);
 }
 
+void warden_check_menu_item(uint32_t command, bool is_on) {
+    for (NSMenuItem *top in NSApp.mainMenu.itemArray)
+        for (NSMenuItem *item in top.submenu.itemArray)
+            if (item.target == delegate && item.action == @selector(choose:) && item.tag == (NSInteger)command) item.state = is_on ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+/// The file in LaunchAgents passes this word.
+bool warden_is_opened_at_login(void) { return [NSProcessInfo.processInfo.arguments containsObject:@"--at-login"]; }
+
 void warden_set_waiting(uint32_t count) {
     status_item.button.title = count ? [NSString stringWithFormat:@" %u", count] : @"";
     status_item.button.imagePosition = count ? NSImageLeading : NSImageOnly;

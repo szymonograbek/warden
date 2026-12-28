@@ -5,6 +5,7 @@ pub fn lease_line(lease: leases.Lease, now: u64) -> str {
         .Run => "run commands"
         .Read => "read values"
         .SignOnce => "sign once"
+        .UseSshKeys { .. } => "use SSH keys"
         .Connect => "sign in a browser"
     }
     "${lease.id}  ${lease_state_text(lease.state, now)}  $access  ${leases.on_one_line(lease.item_names(), 200)}"
@@ -13,7 +14,8 @@ pub fn lease_line(lease: leases.Lease, now: u64) -> str {
 pub fn lease_state_text(state: leases.LeaseState, now: u64) -> str {
     match state {
         .Waiting { .. } => "waiting for approval"
-        .Active { until } => "active for ${describe_seconds(until.saturating_sub(now))}"
+        .Active { until: .Some(until) } => "active for ${describe_seconds(until.saturating_sub(now))}"
+        .Active { until: .None } => "active until the vault locks"
         .Denied => "denied"
         .Revoked => "revoked"
         .Expired => "expired"
@@ -29,6 +31,7 @@ pub fn approval_text(lease: leases.Lease) -> str {
         .Run => "Use in commands. The values go to the command, not to the requester's output."
         .Read => "READ. The requester sees the values themselves."
         .SignOnce => "One SSH signature."
+        .UseSshKeys { app } => "Every SSH key, for ${leases.on_one_line(app, 400)} and the programs it starts."
         .Connect => "The browser's Warden extension signs in to your account and opens the whole vault."
     }
     let lines = [
@@ -36,12 +39,17 @@ pub fn approval_text(lease: leases.Lease) -> str {
         "Requested by: ${leases.on_one_line(lease.requester, 400)}",
         "Reason given: ${leases.on_one_line(lease.reason, 500)}",
         "Access:       $access",
-        "Duration:     ${if lease.access is .SignOnce | .Connect { "once" } else { describe_seconds(lease.seconds) }}",
+        "Duration:     ${duration_text(lease)}",
         "Items:",
     ].to_vec()
-    if lease.access is .Connect { lines.push("  Whole vault") }
+    if lease.items.is_empty() { lines.push("  ${lease.item_names()}") }
     for name in names { lines.push(name.clone()) }
     std.text.join(lines, "\n")
+}
+
+fn duration_text(lease: leases.Lease) -> str {
+    if lease.access is .SignOnce | .Connect { return "once" }
+    if lease.seconds is .Some(seconds) { "for ${describe_seconds(seconds)}" } else { "until the vault locks" }
 }
 
 pub struct LeaseWish {
@@ -87,7 +95,7 @@ pub fn approve_lease(home: leases.Home, chosen: Option<str>) needs { std.sys.Std
     say(approval_text(lease))
     let password = type_secret("Master password to approve, Ctrl-C to leave it waiting: ")?
     let .Lease { lease: approved } = leases.ask(home, .ApproveLease { lease: lease.id, proof: .Password { text: password } })? else { return }
-    say(if approved.access is .SignOnce | .Connect { "Approved." } else { "Approved for ${describe_seconds(approved.seconds)}." })
+    say("Approved ${duration_text(approved)}.")
 }
 
 pub fn waiting_lease(all: [leases.Lease], chosen: Option<str>) -> leases.Lease fails { leases.Trouble } {

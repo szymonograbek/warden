@@ -3,8 +3,12 @@ namespace warden
 priv const MAX_ANCESTORS: u64 = 5
 priv const SOL_LOCAL: i32 = 0
 priv const LOCAL_PEERPID: i32 = 2
-priv const PROC_PIDTBSDINFO: i32 = 3
-priv const BSD_INFO_BYTES: i32 = 136
+/// The longer PROC_PIDTBSDINFO is refused for processes of another user, and Terminal starts each shell through root's `login`.
+/// https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/proc_info.c
+priv const PROC_PIDT_SHORTBSDINFO: i32 = 13
+priv const SHORT_BSD_INFO_BYTES: i32 = 64
+priv const MAX_PATH_BYTES: u64 = 4096
+priv const MAX_DEPTH: u64 = 100
 
 @derive(Eq, Show)
 pub struct ProcessInfo {
@@ -12,35 +16,47 @@ pub struct ProcessInfo {
     pub parent: i32
 }
 
+@derive(Eq, Show)
+pub enum Origin {
+    App(str)
+    RemoteLogin
+    Unknown
+}
+
 pub struct Requester {
     pub chain: str
     pub name: str
+    pub origin: Origin = .Unknown
     pub is_browser: bool = false
 }
+
+/// On Linux these start every app of the person, so they stand for none of them. On a Mac that is process 1.
+priv const SESSION_MANAGERS: [str; 4] = ["systemd", "gnome-shell", "plasmashell", "kwin_wayland"]
+
+/// OpenSSH 9.8 moved each login from `sshd` to `sshd-session`: https://www.openssh.com/txt/release-9.8
+priv const LOGIN_SERVERS: [str; 2] = ["sshd", "sshd-session"]
 
 priv const STEPPING_STONES: [str; 12] = ["warden", "sh", "bash", "zsh", "fish", "dash", "env", "login", "ssh", "ssh-keygen", "git", "sudo"]
 
 @repr(C)
-priv struct BsdInfo {
-    flags: u32
-    status: u32
-    exit_status: u32
+priv struct ShortBsdInfo {
     pid: u32
     parent: u32
-    ids: [u32; 7]
+    group: u32
+    status: u32
     command: [u8; 16]
-    name: [u8; 32]
-    counts: [u32; 5]
-    nice: i32
-    started_seconds: u64
-    started_microseconds: u64
+    flags: u32
+    ids: [u32; 6]
+    reserved: u32
 }
 
 pub extern service DarwinProcesses {
     @target(os: "macos")
     fn getsockopt(fd: i32, level: i32, name: i32, mut value: i32, mut length: u32) -> i32 fails { std.os.Errno } = "getsockopt";
     @target(os: "macos")
-    fn proc_pidinfo(pid: i32, flavor: i32, argument: u64, mut info: BsdInfo, size: i32) -> i32 = "proc_pidinfo";
+    fn proc_pidinfo(pid: i32, flavor: i32, argument: u64, mut info: ShortBsdInfo, size: i32) -> i32 = "proc_pidinfo";
+    @target(os: "macos")
+    fn proc_pidpath(pid: i32, mut path: [u8]) -> i32 = "proc_pidpath";
 }
 
 pub fn peer_process(connection: std.os.Fd) -> Option<i32> needs { std.sys.Unix, DarwinProcesses } {
@@ -72,20 +88,46 @@ pub fn is_started_by_trusted_browser(pid: Option<i32>) -> bool needs { std.sys.F
 
 pub fn describe_process(pid: Option<i32>) -> Requester needs { std.sys.Fs, DarwinProcesses } {
     let .Some(first) = pid else { return Requester { chain: "an unknown process", name: "An unknown program" } }
-    let found: Vec<(str, i32)> = []
+    let ancestors: Vec<(str, i32)> = []
     let current = first
-    while current > 1 && found.len() < MAX_ANCESTORS {
+    for _ in 0..MAX_DEPTH {
+        if current <= 1 { break }
         let .Some(info) = process_info(current) else { break }
-        found.push((leases.on_one_line(info.name, 40), current))
+        if ancestors.len() > 0 && SESSION_MANAGERS.to_vec().contains(info.name) { break }
+        ancestors.push((info.name.clone(), current))
         current = info.parent
     }
-    if found.is_empty() { return Requester { chain: "process $first", name: "Process $first" } }
-    requester_from(found)
+    if ancestors.is_empty() { return Requester { chain: "process $first", name: "Process $first" } }
+    let (_, outermost) = ancestors[ancestors.len() - 1]
+    requester_from(ancestors, program_path(outermost), std.os.target())
 }
 
-pub fn requester_from(callers: [(str, i32)]) -> Requester {
-    let chain: Vec<str> = []
-    for (name, pid) in callers { chain.push("$name ($pid)") }
+pub fn app_of(program: str) -> str {
+    let end = program.find(".app/") catch { NotFound {} => return program.clone() }
+    program[..end + 4].clone()
+}
+
+pub fn app_name(app: str) -> str {
+    let parts = app.split("/")
+    let file = parts[parts.len() - 1].clone()
+    leases.on_one_line(if file.ends_with(".app") && file.len() > 4 { file[..file.len() - 4] } else { file[..] }, 40)
+}
+
+priv fn program_path(pid: i32) -> Option<str> needs { std.sys.Fs, DarwinProcesses } {
+    if std.os.target() is .MacOs {
+        let path = std.bytes.Bytes.new()
+        for _ in 0..MAX_PATH_BYTES { path.push_byte(0) }
+        let written: i32 = 0
+        if std.os.target() is .MacOs { written = DarwinProcesses.proc_pidpath(pid, mut path.slice_mut(0, MAX_PATH_BYTES)) }
+        if written <= 0 { return .None }
+        return try std.text.from_utf8_slice(path.view_of()[..written.to_u64()])
+    }
+    try std.sys.Fs.read_link("/proc/$pid/exe")
+}
+
+pub fn requester_from(ancestors: [(str, i32)], outermost_program: Option<str>, os: std.os.Os) -> Requester {
+    let callers = [(leases.on_one_line(name, 40), pid) for (name, pid) in ancestors[..std.num.min(ancestors.len(), MAX_ANCESTORS)]]
+    let chain = ["$name ($pid)" for (name, pid) in callers]
     let name = callers[0].0.clone()
     for (candidate, _) in callers {
         let bare = if candidate.starts_with("-") { candidate[1..] } else { candidate[..] }
@@ -94,7 +136,14 @@ pub fn requester_from(callers: [(str, i32)]) -> Requester {
             break
         }
     }
-    Requester { chain: std.text.join(chain, " < "), name }
+    Requester { chain: std.text.join(chain, " < "), name, origin: origin_of(ancestors, outermost_program, os) }
+}
+
+priv fn origin_of(ancestors: [(str, i32)], outermost_program: Option<str>, os: std.os.Os) -> Origin {
+    if os is .MacOs {
+        for (name, _) in ancestors { if LOGIN_SERVERS.to_vec().contains(name) { return .RemoteLogin } }
+    }
+    if outermost_program is .Some(program) { .App(app_of(program)) } else { .Unknown }
 }
 
 priv fn process_info(pid: i32) -> Option<ProcessInfo> needs { std.sys.Fs, DarwinProcesses } {
@@ -116,12 +165,11 @@ pub fn parse_process_stat(stat: str) -> Option<ProcessInfo> {
 }
 
 priv fn darwin_process_info(pid: i32) -> Option<ProcessInfo> needs { DarwinProcesses } {
-    let info = BsdInfo { flags: 0, status: 0, exit_status: 0, pid: 0, parent: 0, ids: [0; 7], command: [0; 16], name: [0; 32], counts: [0; 5], nice: 0, started_seconds: 0, started_microseconds: 0 }
+    let info = ShortBsdInfo { pid: 0, parent: 0, group: 0, status: 0, command: [0; 16], flags: 0, ids: [0; 6], reserved: 0 }
     let written: i32 = 0
-    if std.os.target() is .MacOs { written = DarwinProcesses.proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, mut info, BSD_INFO_BYTES) }
-    if written != BSD_INFO_BYTES { return .None }
-    let name = if info.name[0] == 0 { text_before_zero(info.command[..]) } else { text_before_zero(info.name[..]) }
-    .Some(ProcessInfo { name, parent: info.parent.to_i32() })
+    if std.os.target() is .MacOs { written = DarwinProcesses.proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, mut info, SHORT_BSD_INFO_BYTES) }
+    if written != SHORT_BSD_INFO_BYTES { return .None }
+    .Some(ProcessInfo { name: text_before_zero(info.command[..]), parent: info.parent.to_i32() })
 }
 
 priv fn text_before_zero(bytes: [u8]) -> str {

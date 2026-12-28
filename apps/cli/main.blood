@@ -242,15 +242,20 @@ pub enum EnvWords {
 }
 
 /// Use the vault's keys with ssh and git
-@derive(Copy, cli.Command)
+@derive(cli.Command)
 pub enum SshWords {
     /// Print the lines to put in ~/.ssh/config
     Setup
+    /// Print the commands that make git sign commits with a key in the vault
+    Git {
+        @cli.Command(positional: true, value_name: "ITEM", help: "Name or id of the SSH key. The default is the only one in the vault")
+        key: Option<str>,
+    }
 }
 
 priv fn print_ssh_setup(home: leases.Home) needs { std.sys.Stdio } fails { leases.Trouble } {
     print("Host *\n    IdentityAgent \"${home.ssh_socket()}\"")?
-    say("Put these lines in ~/.ssh/config. When ssh or git needs a key, approve it in the Warden app, or with `warden lease approve` in another terminal, within 60 seconds. A lease on the key's item covers it without asking each time.")
+    say("Put these lines at the top of ~/.ssh/config, and remove another IdentityAgent, because ssh uses the first one. The first time an app uses a key, allow it in the Warden app, or with `warden lease approve` in another terminal, within 60 seconds. Warden then remembers the app until it locks. To sign commits too, run `warden ssh git`.")
 }
 
 priv fn obey(home: leases.Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, pty.PtySys, std.os.Libc, SystemCalls, DarwinProcesses } fails { leases.Trouble } {
@@ -265,6 +270,7 @@ priv fn obey(home: leases.Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.
             say("Locked. Every lease has ended.")
         }
         .Stop => {
+            let _ = leases.ask(home, .Lock)?
             let _ = leases.ask(home, .Stop)?
             say("Stopped.")
         }
@@ -307,7 +313,10 @@ priv fn obey(home: leases.Home, words: Words) -> u8 needs { std.sys.Fs, std.sys.
             .Add { name, field, file } => add_to_env_file(home, file, name, field)?
             .Import { names, item, file } => import_env_file(home, file, item, names)?
         }
-        .Ssh { .. } => print_ssh_setup(home)?
+        .Ssh { action } => match action {
+            .Setup => print_ssh_setup(home)?
+            .Git { key } => print_git_setup(home, key)?
+        }
         .Mcp => serve_mcp(home)?
         .Agent => serve(home)?
     }
@@ -333,10 +342,11 @@ priv fn obey_lease(home: leases.Home, action: LeaseWords) -> u8 needs { std.sys.
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, pty.PtySys, SystemCalls, DarwinProcesses } {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, pty.PtySys, SystemCalls, DarwinProcesses } {
         if (try forbid_core_dumps()).is_err() { say("warden: this computer did not let Warden turn off core dumps.") }
         let arguments = std.os.args()
         if is_started_by_browser(arguments) { return if (try leases.Home.find()) is .Ok(home) { answer_browser(home, arguments[0]) } else { 1 } }
+        if is_started_by_git(arguments) { return if (try leases.Home.find()) is .Ok(home) { act_as_ssh_keygen(home, arguments) } else { NOT_STARTED } }
         cli.run_as<Words>("warden", VERSION) { words =>
             try { obey(leases.Home.find()?, words)? } catch { problem => {
                 say("warden: ${problem.message}")
