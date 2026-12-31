@@ -1,39 +1,11 @@
 namespace warden
 
-priv fn ssh_wire(move socket: std.os.Fd) -> Wire {
-    Wire {
-        connection: 9
-        socket: move socket
-        kind: .Ssh(ssh.AgentRequests.new())
-        peer: .None
-        requester: Requester { chain: "ssh (8) < git (7)", name: "git" }
-        received: std.bytes.Bytes.new()
-        to_send: std.bytes.Bytes.new()
-        sent: 0
-        is_waiting_for_answer: false
-        is_finished: false
-        is_watched_for_writing: false
-        last_heard_at: 0
+test "a request that ssh sends in pieces is read as one, wherever it is cut" {
+    let list_identities: [u8; 5] = [0, 0, 0, 1, 11]
+    for cut in 0..=5 {
+        let kind = WireKind.Ssh(ssh.AgentRequests.new())
+        let first = kind.next_ssh_request(list_identities[..cut])?
+        let second = kind.next_ssh_request(list_identities[cut..])?
+        assert first.is_some() == (cut == 5) && second.is_some() == (cut < 5)
     }
-}
-
-test "an SSH request that arrives in pieces is answered once it is whole" {
-    let agent = Agent.new(.None, [])
-    provide { std.sys.Host, DarwinProcesses } {
-        let (client, server) = std.sys.Unix.pair_nonblocking()?
-        defer std.sys.Net.close_quiet(move client)
-        let wire = ssh_wire(move server)
-        defer close_wire(move wire)
-        for piece in [b"\x00\x00", b"\x00\x01"] {
-            std.sys.Net.send(client, piece)?
-            wire.read(0)
-            answer_next(mut agent, mut wire, 0)
-            assert agent.take_answers().is_empty()
-        }
-        std.sys.Net.send(client, b"\x0b")?
-        wire.read(0)
-        answer_next(mut agent, mut wire, 0)
-    }
-    let answers = agent.take_answers()
-    assert answers.len() == 1 && answers[0].connection == 9 && answers[0].reply is .Ssh(.Identities(_))
 }

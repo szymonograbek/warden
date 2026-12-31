@@ -1,4 +1,4 @@
-namespace warden
+namespace lookup
 
 pub const NOTES_FIELD: str = "notes"
 pub const CODE_FIELD: str = "code"

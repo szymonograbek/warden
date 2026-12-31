@@ -60,7 +60,7 @@ pub fn warden_keep_vault(jobs_handle: u64, done_handle: u64) {
 
 /// Blood can't read the iPhone's trusted certificates, so the system makes the requests there.
 pub layer SystemNetwork: apple.Network needs { NativePhone } {
-    fn send(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline } {
+    fn send(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>, _patience: apple.Patience) -> session.Response fails { session.Offline } {
         let headers = ""
         for (name, value) in request.headers(platform, access_token) { headers.push("$name\n$value\n") }
         let method = match request.method {

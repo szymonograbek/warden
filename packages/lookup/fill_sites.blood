@@ -1,0 +1,17 @@
+namespace lookup
+
+pub fn sites_to_fill(login: vault.Login, asked_for: str) -> Vec<str> {
+    let sites: Vec<str> = []
+    for saved in login.sites { if saved.matching != Option<vault.SiteMatch>.Some(.Never) && site_at(saved.uri) is .Some(found) && !sites.contains(found) { sites.push(found) } }
+    if sites.is_empty() && asked_site(asked_for) is .Some(asked) { sites.push(asked) }
+    sites
+}
+
+pub fn asked_site(asked_for: str) -> Option<str> { if asked_for.contains(".") { site_at(asked_for) } else { .None } }
+
+priv fn site_at(address: str) -> Option<str> {
+    let parsed: Option<std.url.Url> = try std.url.parse(if address.contains("://") { address.clone() } else { "https://$address" })
+    let url = parsed?
+    if url.host.is_empty() || (url.scheme != "https" && url.scheme != "http") { return .None }
+    .Some("${url.scheme}://${site.registrable_domain(url.host) ?? url.host}")
+}

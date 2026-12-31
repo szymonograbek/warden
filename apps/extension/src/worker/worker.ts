@@ -1,6 +1,7 @@
 import { CommandFailed } from '../bridge.ts';
 import { contentRequests, type ContentReplies, type ContentRequests, type OverlayRequests, type Reply, type VaultChanged } from '../shared/messages.ts';
 import { BadMessage, type Parser } from '../shared/parse.ts';
+import { AgentFills } from './agent_fills.ts';
 import { offerToSaveInOnePlace } from './browser_passwords.ts';
 import { CLIPBOARD_ALARM, clearClipboard } from './clipboard.ts';
 import { frameOf, ownPage, type Frame } from './frames.ts';
@@ -31,6 +32,7 @@ const restored: Promise<Vault> = Vault.restore(vaultChanged);
 const ASKED_BY_PERSON: string[] = ['open_menu', 'passkey_get', 'passkey_create'] satisfies (keyof ContentRequests)[];
 const saves = new PendingSaves();
 const popupFill = new PopupFill();
+const agentFills = new AgentFills();
 
 type ContentHandlers = { [Kind in keyof ContentRequests]: (vault: Vault, frame: Frame, input: ContentRequests[Kind]) => Promise<ContentReplies[Kind]> };
 
@@ -119,6 +121,7 @@ chrome.runtime.onMessage.addListener((message: { kind: string; input: unknown },
 
 chrome.alarms.onAlarm.addListener(async ({ name }) => {
   if (name === CLIPBOARD_ALARM) return clearClipboard();
+  agentFills.listen();
   const vault = await restored;
   await lockWhenUnused(vault);
   await vault.sync();
@@ -134,6 +137,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 async function start(): Promise<void> {
+  agentFills.listen();
   if (!(await chrome.alarms.get(SYNC_ALARM))) await chrome.alarms.create(SYNC_ALARM, { periodInMinutes: SYNC_MINUTES });
   await showEverywhere(await restored);
 }

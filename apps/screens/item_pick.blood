@@ -1,0 +1,71 @@
+namespace screens
+
+pub fn AgentsFolder.request(folder: AgentsFolder, id: str) -> Option<ItemRequest> {
+    for request in folder.requests { if request.id == id { return .Some(request.clone()) } }
+    .None
+}
+
+fn Session.pick(mut s: Session, request_id: str, item_id: str) {
+    s.picked_items = [picked.clone() for picked in s.picked_items if picked.request_id != request_id]
+    s.picked_items.push(PickedItem { request_id: request_id.clone(), item_id: item_id.clone() })
+    s.item_search = .None
+}
+
+pub fn Session.picked_item(s: Session, request: ItemRequest) -> Option<str> {
+    let offered = s.offered_items(request)
+    for picked in s.picked_items {
+        if picked.request_id != request.id { continue }
+        for choice in offered { if choice.item_id == picked.item_id { return .Some(choice.item_id.clone()) } }
+    }
+    if offered.len() == 1 { .Some(offered[0].item_id.clone()) } else { .None }
+}
+
+fn Session.searched_request(s: Session) -> Option<ItemRequest> { s.shared.request(s.item_search.clone()?.request_id) }
+
+fn Session.offered_items(s: Session, request: ItemRequest) -> Vec<ItemChoice> {
+    let offered = request.choices.clone()
+    for picked in s.picked_items {
+        if picked.request_id != request.id || holds(offered, picked.item_id) { continue }
+        let ix = s.catalog.find(picked.item_id) ?? continue
+        let item = s.catalog.items[ix].clone()
+        if belongs(item, request.purpose.searched_place()) { offered.push(ItemChoice { item_id: item.id.clone(), name: title_of(item), username: subtitle_of(item) }) }
+    }
+    offered
+}
+
+priv fn holds(choices: Vec<ItemChoice>, item_id: str) -> bool {
+    for choice in choices { if choice.item_id == item_id { return true } }
+    false
+}
+
+fn RequestPurpose.searched_place(purpose: RequestPurpose) -> Place {
+    match purpose {
+        .Fill => .Type(.Login)
+        .Run { .. } | .Print { .. } => .All
+    }
+}
+
+fn Session.found_items(s: Session) -> Vec<u64> {
+    let search = s.item_search.clone() ?? return []
+    let request = s.searched_request() ?? return []
+    if search.query.trim().is_empty() { return [] }
+    let found: Vec<u64> = []
+    for row in s.catalog.rows(request.purpose.searched_place(), search.query) { if row is .Item(ix) { found.push(ix) } }
+    found
+}
+
+fn Session.step_found(mut s: Session, by: i64) {
+    let search = s.item_search.clone() ?? return
+    s.item_search = .Some(ItemSearch { chosen: stepped(search.chosen, by, s.found_items().len()), ..search.clone() })
+}
+
+fn Session.fill_warning(s: Session, request: ItemRequest) -> Option<str> {
+    if !(request.purpose is .Fill) { return .None }
+    let ix = s.catalog.find(s.picked_item(request)?)?
+    let .Login(login) = s.catalog.items[ix].content else { return .None }
+    let sites = lookup.sites_to_fill(login, request.query)
+    if sites.is_empty() { return .Some("This login has no website, so Warden can't fill it for this request. Add the website to the login first.") }
+    let asked = lookup.asked_site(request.query)?
+    if sites.contains(asked) { return .None }
+    .Some("Warden fills this login only at ${std.text.join(sites, " or ")}, not at $asked.")
+}

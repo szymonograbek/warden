@@ -1,0 +1,38 @@
+namespace screens
+
+priv const MONO_ADVANCE: f32 = 0.64
+
+/// Every character of `text`, on lines cut here. Text that wraps by itself can lose its last line without a sign:
+/// https://github.com/anomalyco/blood/issues/3865
+fn exact_text(mut v: ui.View<Msg>, key: str, text: str, width: f32, size: f32, colour: ui.Color, s: Skin) {
+    let columns = std.num.max(width / (s.pt(size) * MONO_ADVANCE), 1.0).to_u64()
+    let lines = cut_to_columns(text, columns)
+    v.col(key, ui.Box { gap: 1.0 }) { mut v =>
+        for i in 0..lines.len() { line(mut v, "line $i", lines[i], s.pt(size * 1.3), s.words(size, colour, ui.FACE_MONO)) }
+    }
+}
+
+fn cut_to_columns(text: str, columns: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    let from: u64 = 0
+    while from < text.len() {
+        let end = line_end(text, from, columns)
+        lines.push(text[from..end].clone())
+        from = end
+    }
+    lines
+}
+
+priv fn line_end(text: str, from: u64, columns: u64) -> u64 {
+    let at = from
+    let used: u64 = 0
+    let after_space = from
+    while at < text.len() {
+        let next = std.text.next_grapheme(text, at)
+        used += if next - at == 1 { 1 } else { 2 }
+        if used > columns && at > from { return if after_space > from { after_space } else { at } }
+        at = next
+        if text.byte(at - 1) == ' ' { after_space = at }
+    }
+    at
+}

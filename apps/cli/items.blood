@@ -3,17 +3,17 @@ namespace warden
 pub fn summary_of(item: vault.Item) -> leases.ItemSummary {
     leases.ItemSummary {
         id: item.id.clone()
-        kind: kind_of(item)
+        kind: lookup.kind_of(item)
         name: item.name.clone()
-        username: username_of(item)
-        fields: field_names(item)
+        username: lookup.username_of(item)
+        fields: lookup.field_names(item)
         in_trash: item.deleted_at.is_some()
     }
 }
 
 pub fn matches_query(item: vault.Item, query: str) -> bool {
     let wanted = std.text.lower(query)
-    std.text.lower(item.name).contains(wanted) || std.text.lower(username_of(item)).contains(wanted)
+    std.text.lower(item.name).contains(wanted) || std.text.lower(lookup.username_of(item)).contains(wanted)
 }
 
 pub fn items_in(items: [vault.Item], in_trash: bool) -> Vec<vault.Item> {
@@ -24,7 +24,7 @@ pub fn items_in(items: [vault.Item], in_trash: bool) -> Vec<vault.Item> {
 
 pub fn shown_fields(item: vault.Item, with_hidden_values: bool) -> Vec<leases.ShownField> {
     let shown: Vec<leases.ShownField> = []
-    for field in fields_of(item) {
+    for field in lookup.fields_of(item) {
         let value: Option<str> = if with_hidden_values || !field.is_hidden { .Some(field.value.clone()) } else { .None }
         shown.push(leases.ShownField { name: field.name.clone(), value })
     }
@@ -168,6 +168,6 @@ priv fn has_field(fields: [vault.Field], name: str) -> bool {
 }
 
 priv fn is_taken_by_another_value(fields: [vault.Field], name: str, value: str) -> bool {
-    for field in fields { if field.name == name { return custom_field(field).value != value } }
+    for field in fields { if field.name == name { return lookup.custom_field(field).value != value } }
     false
 }

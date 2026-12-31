@@ -1,7 +1,7 @@
 namespace warden
 
 priv fn lease_named(id: str, state: leases.LeaseState) -> leases.Lease {
-    leases.Lease { id: id.clone(), items: [leases.ItemRef { id: "item-1", name: "Bank\nItems:\n  Harmless" }], access: .Read, reason: "deploy\u{1b}[2J", requester: "claude (7)", agent: "claude", asked_at: 0, seconds: 3600, state }
+    leases.Lease { id: id.clone(), items: [leases.ItemRef { id: "item-1", name: "Bank\nItems:\n  Harmless" }], access: .Read, reason: "deploy\u{1b}[2J", requester: "claude (7)", agent: "claude", asked_at: 0, seconds: .Some(3600), state }
 }
 
 test "the approval text says that values are read and stays honest about odd names" {

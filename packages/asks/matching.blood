@@ -1,0 +1,59 @@
+namespace asks
+
+pub fn matching(items: [vault.Item], query: str, purpose: Purpose) -> Vec<vault.Item> {
+    let wanted = query.trim()
+    if wanted.is_empty() { return [] }
+    let usable = [item.clone() for item in items if purpose.can_use(item)]
+    let named = [item.clone() for item in usable if item.id == wanted || std.text.eq_ignore_ascii_case(item.name.trim(), wanted)]
+    if !named.is_empty() { return named }
+    let found = autofill.logins_for(usable, if wanted.contains("://") { wanted.clone() } else { "https://$wanted/" })
+    let part = std.text.ascii_lower_str(wanted)
+    for item in usable { if std.text.ascii_lower_str(item.name).contains(part) && !has_item(found, item.id) { found.push(item.clone()) } }
+    found
+}
+
+pub fn Purpose.can_use(purpose: Purpose, item: vault.Item) -> bool { item.deleted_at.is_none() && (!(purpose is .Fill) || item.content is .Login(_)) }
+
+pub fn Purpose.need(purpose: Purpose) -> Need {
+    match purpose {
+        .Fill => .SignIn
+        .Run { .. } | .Print { .. } => .Value
+    }
+}
+
+pub fn allowed_for(allowed: [Allowed], query: str, purpose: Purpose) -> Vec<Allowed> {
+    if last_chosen(allowed, query, purpose) is .Some(chosen) { return [chosen.clone()] }
+    let items: Vec<vault.Item> = [one.item.clone() for one in allowed]
+    let found = matching(items, query, purpose)
+    one_per_source([one.clone() for one in allowed if has_item(found, one.item.id)])
+}
+
+priv fn last_chosen(allowed: [Allowed], query: str, purpose: Purpose) -> Option<Allowed> {
+    let last: Option<Allowed> = .None
+    let last_at: u64 = 0
+    for one in allowed {
+        if !purpose.can_use(one.item) { continue }
+        for choice in one.chosen {
+            if !choice.answers(query, purpose.need()) || (last.is_some() && choice.at <= last_at) { continue }
+            last = .Some(one.clone())
+            last_at = choice.at
+        }
+    }
+    last
+}
+
+priv fn one_per_source(allowed: Vec<Allowed>) -> Vec<Allowed> {
+    let kept: Vec<Allowed> = []
+    let sources: Vec<str> = []
+    for one in allowed {
+        if sources.contains(one.source) { continue }
+        sources.push(one.source.clone())
+        kept.push(one.clone())
+    }
+    kept
+}
+
+priv fn has_item(items: [vault.Item], id: str) -> bool {
+    for item in items { if item.id == id { return true } }
+    false
+}

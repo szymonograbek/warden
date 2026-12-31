@@ -1,9 +1,7 @@
 namespace warden
 
 pub fn login(home: leases.Home, server: str, email: str, certificate_file: Option<str>) needs { std.sys.Stdio, std.sys.Tty, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } fails { leases.Trouble } {
-    let address = if server.contains("://") { server.clone() } else { "https://$server" }
-    if !address.starts_with("https://") { fail leases.trouble(.Other, "Use an https:// address. Over plain HTTP anyone on the network could read the vault's sign-in.") }
-    while address.ends_with("/") { address = address[..address.len() - 1].clone() }
+    let address = https_address(server)?
     let certificate = if certificate_file is .Some(path) { read_text_file(path)? } else { "" }
     let password = type_master_password()?
     defer std.text.zeroize(mut password)
@@ -15,6 +13,13 @@ pub fn login(home: leases.Home, server: str, email: str, certificate_file: Optio
     }
     let .Status { status } = reply else { fail leases.trouble(.Other, "The server did not accept this code.") }
     say("Signed in to ${status.server} as ${status.email}. ${unlocked_text(status, unix_now())}")
+}
+
+fn https_address(server: str) -> str fails { leases.Trouble } {
+    let address = if server.contains("://") { server.clone() } else { "https://$server" }
+    if !address.starts_with("https://") { fail leases.trouble(.Other, "Use an https:// address. Over plain HTTP anyone on the network could read the vault's sign-in.") }
+    while address.ends_with("/") { address = address[..address.len() - 1].clone() }
+    address
 }
 
 priv fn leases.StepKind.prompt(step: leases.StepKind) -> str {

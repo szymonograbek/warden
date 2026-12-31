@@ -7,12 +7,25 @@ pub struct UnreadableItem {
     pub reason: bitwarden.Error
 }
 
+/// An organization's first collection, which is where its shared items go.
+@derive(Eq)
+pub struct SharedFolder {
+    pub organization: str
+    pub collection: str
+    pub name: str
+    pub is_owned: bool
+}
+
 pub struct OpenVault {
+    pub shared_folders: Vec<SharedFolder>
     pub items: Vec<vault.Item>
+    /// Items that Warden keeps for its own use.
+    pub internal: Vec<vault.Item>
     pub folders: Vec<vault.Folder>
     pub unreadable: Vec<UnreadableItem>
     priv keys: bitwarden.Keys
     priv stored: Map<str, std.json.Value>
+    priv wrapped_private_key: Option<str>
 }
 
 pub fn sync_request() -> Request { request(.Get, "/api/sync?excludeDomains=true", .Empty) }
@@ -36,6 +49,23 @@ priv fn wrapped_private_key(profile: std.json.Value) -> Option<str> {
     let account_keys = profile.get_view("accountKeys")?
     let pair = account_keys.get_view("publicKeyEncryptionKeyPair")?
     text_in(pair, "wrappedPrivateKey")
+}
+
+priv const OWNER: u64 = 0
+
+priv fn shared_folders(profile: std.json.Value, collections: [std.json.Value]) -> Vec<SharedFolder> {
+    let folders: Vec<SharedFolder> = []
+    for entry in list_in(profile, "organizations") {
+        let (.Some(organization), .Some(name)) = (text_in(entry, "id"), text_in(entry, "name")) else { continue }
+        let .Some(collection) = first_collection(collections, organization) else { continue }
+        folders.push(SharedFolder { organization, collection, name, is_owned: number_in(entry, "type") == Option<u64>.Some(OWNER) })
+    }
+    folders
+}
+
+priv fn first_collection(collections: [std.json.Value], organization: str) -> Option<str> {
+    for collection in collections { if text_in(collection, "organizationId") == Option<str>.Some(organization.clone()) { return text_in(collection, "id") } }
+    .None
 }
 
 /// Items of an organization whose key cannot be opened are reported as unreadable one by one.
@@ -62,17 +92,18 @@ pub fn OpenVault.read(move user_key: bitwarden.SymmetricKey, sync: str) -> OpenV
         if (try keys.open_folder(folder)) is .Ok(opened) { folders.push(opened) }
     }
     let items: Vec<vault.Item> = []
+    let internal: Vec<vault.Item> = []
     let unreadable: Vec<UnreadableItem> = []
     let stored: Map<str, std.json.Value> = Map.new()
     for entry in list_in(json, "ciphers") {
         let .Some(id) = text_in(entry, "id") else { fail .Unreadable }
         match (try keys.open_item(entry)) {
-            .Ok(item) => items.push(item)
+            .Ok(item) => if item.internal_kind().is_some() { internal.push(item) } else { items.push(item) }
             .Err(reason) => unreadable.push(UnreadableItem { id: id.clone(), reason })
         }
         stored.insert(id, entry.clone())
     }
-    OpenVault { items, folders, unreadable, keys, stored }
+    OpenVault { shared_folders: shared_folders(profile, list_in(json, "collections")), items, internal, folders, unreadable, keys, stored, wrapped_private_key: wrapped_private_key(profile) }
 }
 
 /// Takes the server's answer to `create_item` or `update_item` into this vault and returns the item as stored.
@@ -82,8 +113,13 @@ pub fn OpenVault.accept(mut open: OpenVault, response: Response) -> vault.Item f
     let .Some(id) = text_in(entry, "id") else { fail .Unreadable }
     let item = try { open.keys.open_item(entry)? } catch { _ => fail .Unreadable }
     open.stored.insert(id.clone(), move entry)
-    open.items = [kept.clone() for kept in open.items if kept.id != id]
-    open.items.push(item.clone())
+    if item.internal_kind().is_some() {
+        open.internal = [kept.clone() for kept in open.internal if kept.id != id]
+        open.internal.push(item.clone())
+    } else {
+        open.items = [kept.clone() for kept in open.items if kept.id != id]
+        open.items.push(item.clone())
+    }
     item
 }
 

@@ -28,6 +28,9 @@ pub enum HostMsg {
     SaveFailed(str)
     ChangeFailed { reason: str, item: vault.Item }
     AgentsChanged(AgentAccess)
+    FolderChanged(AgentsFolder)
+    FolderSetUp
+    FolderFailed(str)
     ProofAccepted
     ProofRefused(str)
     Pasted { slot: Slot, text: str }
@@ -142,6 +145,21 @@ pub enum AgentMsg {
     Approve(str)
     Deny(str)
     Revoke(str)
+    OpenItemSearch(str)
+    SearchItems(str)
+    StepFound(i64)
+    PickFound
+    CloseItemSearch
+    PickItem { request_id: str, item_id: str }
+    Allow { request_id: str, always: bool }
+    DenyItem(str)
+    TakeBack(str)
+    ShowItem(str)
+    OpenSetup
+    TypeEmail(str)
+    SubmitSetup
+    CloseSetup
+    CopyCommand(str)
 }
 
 pub enum ProofMsg {
@@ -171,16 +189,20 @@ pub enum Effect {
     OpenSite(str)
     CheckProof(Proof)
     Approve { request_id: str, proof: Proof }
-    ConnectBrowser(str)
+    ApproveByClick(str)
     Deny(str)
     Revoke(str)
+    Allow { request_id: str, item_id: str, always: bool }
+    DenyItem(str)
+    TakeBack(str)
+    SetUpFolder { email: str }
     Focus(FocusTarget)
     ShowApp
     KeepSidebarWidth(f32)
 }
 
 @derive(Copy, Eq)
-pub enum FocusTarget { Server, Password, TwoFactorCode, Search, ItemName, ProofPassword, QuickSearch }
+pub enum FocusTarget { Server, Password, TwoFactorCode, Search, ItemName, ProofPassword, QuickSearch, AgentsEmail, ItemSearch }
 
 @derive(Eq)
 pub enum Proof {

@@ -1,0 +1,89 @@
+namespace cipher
+
+pub struct RsaPublicKey {
+    priv modulus: Vec<u8>
+    priv exponent: Vec<u8>
+}
+
+/// Reads SubjectPublicKeyInfo DER, the form Bitwarden publishes.
+pub fn RsaPublicKey.from_spki(der: [u8]) -> RsaPublicKey fails { UnsupportedKey } {
+    let file = Der { at: 0, end: der.len }
+    let info = der_enter(mut file, der, 0x30)?
+    enter_rsa_algorithm(mut info, der)?
+    let wrapped = der_enter(mut info, der, 0x03)?
+    if wrapped.end - wrapped.at < 1 || der[wrapped.at] != 0 { fail UnsupportedKey {} }
+    wrapped.at += 1
+    let numbers = der_enter(mut wrapped, der, 0x30)?
+    let n = der_enter(mut numbers, der, 0x02)?
+    let e = der_enter(mut numbers, der, 0x02)?
+    let modulus = supported_modulus(der[n.at..n.end])?
+    let exponent = supported_public_exponent(der[e.at..e.end])?
+    RsaPublicKey { modulus, exponent }
+}
+
+pub fn RsaPrivateKey.public_key(key: RsaPrivateKey) -> RsaPublicKey {
+    RsaPublicKey { modulus: key.modulus.clone(), exponent: key.public_exponent.clone() }
+}
+
+priv fn der_wrap(tag: u8, content: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [tag]
+    if content.len < 0x80 {
+        out.push(content.len.to_u8())
+    } else {
+        out.push(0x82)
+        out.push((content.len >> 8).to_u8())
+        out.push((content.len & 0xff).to_u8())
+    }
+    out.append_copy(content.to_vec())
+    out
+}
+
+priv fn der_unsigned(number: [u8]) -> Vec<u8> {
+    let content: Vec<u8> = if number[0] >= 0x80 { [0] } else { [] }
+    content.append_copy(number.to_vec())
+    der_wrap(0x02, content)
+}
+
+pub fn RsaPublicKey.to_spki(key: RsaPublicKey) -> Vec<u8> {
+    let numbers = der_unsigned(key.modulus)
+    numbers.append_copy(der_unsigned(key.exponent))
+    let bits: Vec<u8> = [0]
+    bits.append_copy(der_wrap(0x30, numbers))
+    let algorithm = der_wrap(0x06, RSA_ENCRYPTION)
+    algorithm.append_copy([0x05, 0x00])
+    let info = der_wrap(0x30, algorithm)
+    info.append_copy(der_wrap(0x03, bits))
+    der_wrap(0x30, info)
+}
+
+@derive(Copy, Eq, Show)
+pub struct TooLong {}
+
+pub fn OaepHash.width(hash: OaepHash) -> u64 {
+    match hash {
+        .Sha1 => 20
+        .Sha256 => 32
+    }
+}
+
+/// Encrypts with RSAES-OAEP and an empty label, using `hash` for both the label and MGF1.
+/// `seed` is random bytes used for this message only.
+pub fn RsaPublicKey.encrypt_oaep(key: RsaPublicKey, hash: OaepHash, seed: [u8], message: [u8]) -> Vec<u8> fails { TooLong } requires seed.len == hash.width() {
+    let size = key.modulus.len()
+    let label = hash_with(hash, "")
+    let width = hash.width()
+    if message.len + 2 * width + 2 > size { fail TooLong {} }
+    let data = Vec.filled(size - width - 1, 0u8)
+    defer std.mem.volatile_zero_slice(mut data)
+    for i in 0..width { data[i] = label[i] }
+    let start = data.len() - message.len
+    data[start - 1] = 1
+    for i in 0..message.len { data[start + i] = message[i] }
+    mask_with(hash, seed, mut data)
+    let masked_seed = seed.to_vec()
+    mask_with(hash, data, mut masked_seed)
+    let block: Vec<u8> = [0]
+    block.append_copy(masked_seed)
+    block.append_copy(data)
+    power(block, key.exponent, key.modulus)
+}

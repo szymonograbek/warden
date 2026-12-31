@@ -46,6 +46,16 @@ test "every kind of item survives being saved in both formats" {
     }
 }
 
+test "an SSH key saved in the classic format has the names that Bitwarden's API gives its parts" {
+    provide { std.sys.Random.Live } {
+        let keys = unlocked()?
+        let ssh_key = item("Laptop", "", .SshKey(vault.SshKey { private_key: "private", public_key: "public", fingerprint: "SHA256:print" }))
+        let saved = stored(keys.create_item_request(ssh_key, .Classic)?, ssh_key)?
+        for name in ["privateKey", "publicKey", "keyFingerprint"] { assert saved.get("sshKey")?.get_view(name).is_some() }
+        assert keys.open_item(saved)? == ssh_key
+    }
+}
+
 test "editing keeps the item's key and format" {
     provide { std.sys.Random.Live } {
         let keys = unlocked()?

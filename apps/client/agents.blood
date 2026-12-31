@@ -3,11 +3,13 @@ namespace client
 pub shareable service Agent {
     fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble };
     fn start();
+    fn forget_approved_apps();
 }
 
 pub layer NoAgent: Agent {
     fn ask(request: leases.Request) -> leases.Reply fails { leases.Trouble } { fail leases.trouble(.NoAgent, "This device has no agent.") }
     fn start() {}
+    fn forget_approved_apps() {}
 }
 
 /// The agent of the `warden` command. The app brings its own copy in `Warden.app/Contents/Helpers`:
@@ -19,28 +21,22 @@ pub layer LocalAgent(home: leases.Home): Agent needs { std.sys.Fs, std.sys.Net, 
     fn start() {
         let _: Option<()> = try start_bundled(home)
     }
+    fn forget_approved_apps() {
+        let _: Option<()> = try std.sys.Fs.remove(home.approved_apps_file())
+    }
 }
 
 pub fn bundled_program() -> str needs { std.sys.Process } fails { std.sys.IoError, NotFound } {
-    let contents = std.path.parent(std.path.parent(std.sys.Process.self_path()?)?)?
-    std.path.join(contents, "Helpers/warden")
+    std.path.join(bundled_app()?, "Contents/Helpers/warden")
 }
 
-pub fn register_with_browser(profiles_folder: str, program: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !std.sys.Fs.exists(profiles_folder)? { return }
-    let folder = std.path.join(profiles_folder, "NativeMessagingHosts")
-    let file = std.path.join(folder, leases.BROWSER_HOST_FILE)
-    let wanted = leases.browser_host(program)
-    let current: Option<str> = try std.sys.Fs.read_text(file)
-    if current is .Some(text) && text == wanted { return }
-    std.sys.Fs.make_dir_all(folder)?
-    std.sys.Fs.write_atomic(file, std.bytes.of_str(wanted))?
+pub fn bundled_app() -> str needs { std.sys.Process } fails { std.sys.IoError, NotFound } {
+    std.path.parent(std.path.parent(std.path.parent(std.sys.Process.self_path()?)?)?)?
 }
 
-priv fn start_bundled(home: leases.Home) needs { std.sys.Fs, std.sys.Net, std.sys.Process } fails { std.sys.IoError, NotFound, leases.Trouble } {
+priv fn start_bundled(home: leases.Home) needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, NotFound, leases.Trouble } {
     let program = bundled_program()?
-    let is_running = provide { std.sys.Unix.Live } { leases.is_agent_running(home) }
-    if !is_running && std.sys.Fs.exists(program)? { leases.launch_agent(home, program)? }
+    provide { std.sys.Unix.Live } { if !leases.is_agent_running(home) && std.sys.Fs.exists(program)? { leases.start_agent(home, program)? } }
 }
 
 @derive(Copy, Eq)
@@ -87,12 +83,12 @@ priv fn Client.hand_over(mut client: Client, now: i64) needs { Agent } {
     match (try Agent.ask(.Status)) {
         .Ok(.Status { status }) => {
             if !is_same_account(status, open.live.account) { return }
-            if status.is_outdated && status.waiting_leases + status.active_leases == 0 {
+            if can_be_replaced(status) {
                 let _ = try Agent.ask(.Stop)
                 client.handover = .Due
                 return
             }
-            client.unlock_agent(key, now)
+            if !client.unlock_agent(key, now) { client.handover = .WaitingForAgent }
         }
         .Err(leases.Trouble { problem: .NotSignedIn, .. }) => {
             let _ = try Agent.ask(.UseAccount { account: open.live.account.without_items().to_text(), key: key.clone() })
@@ -103,19 +99,28 @@ priv fn Client.hand_over(mut client: Client, now: i64) needs { Agent } {
     }
 }
 
-priv fn Client.unlock_agent(mut client: Client, key: str, now: i64) needs { Agent } {
-    let _ = try Agent.ask(.Unlock { proof: .UserKey { base64: key.clone() }, seconds: .None })
+priv fn Client.unlock_agent(mut client: Client, key: str, now: i64) -> bool needs { Agent } {
+    let asked = try Agent.ask(.Unlock { proof: .UserKey { base64: key.clone() }, seconds: .None })
+    if asked is .Err(leases.Trouble { problem: .NoAgent, .. }) { return false }
     client.agent_until = now + UNLOCKED_SECONDS
+    true
 }
+
+priv fn can_be_replaced(status: leases.AgentStatus) -> bool { status.is_outdated && status.waiting_leases + status.active_leases == 0 }
 
 priv fn Client.extend_agent(mut client: Client, status: leases.AgentStatus, now: i64) needs { Agent } {
     let .Some(open) = client.open else { return }
     let .Some(locks_at) = status.locks_at else { return }
     let was_shortened = locks_at.to_i64() + CLOCK_SLACK_SECONDS < client.agent_until
-    if was_shortened || client.open_until < client.agent_until + DEADLINE_STEP_SECONDS { return }
+    if was_shortened { return }
+    if can_be_replaced(status) {
+        client.handover = .Due
+        return
+    }
+    if client.open_until < client.agent_until + DEADLINE_STEP_SECONDS { return }
     let key = encoded_key(open.live.user_key)
     defer std.text.zeroize(mut key)
-    client.unlock_agent(key, now)
+    let _ = client.unlock_agent(key, now)
 }
 
 priv const CLOCK_SLACK_SECONDS: i64 = 60
@@ -128,7 +133,11 @@ priv fn encoded_key(user_key: bitwarden.SymmetricKey) -> str {
 
 fn Client.lock_agent(client: Client) needs { Agent } {
     let .Some(open) = client.open else { return }
-    if (try Agent.ask(.Status)) is .Ok(.Status { status }) && is_same_account(status, open.live.account) { let _ = try Agent.ask(.Lock) }
+    match (try Agent.ask(.Status)) {
+        .Ok(.Status { status }) => if is_same_account(status, open.live.account) { let _ = try Agent.ask(.Lock) }
+        .Err(leases.Trouble { problem: .NoAgent, .. }) => Agent.forget_approved_apps()
+        _ => {}
+    }
 }
 
 /// Approves with the key that the proof itself opened, so the agent does not have to trust this app's word.
@@ -148,7 +157,7 @@ fn Client.approve(mut client: Client, request_id: str, proof: screens.Proof, now
 }
 
 /// The click itself is the proof: only this app holds the key of the vault it shows.
-fn Client.connect_browser(mut client: Client, request_id: str, now: i64) -> Answer needs { Agent, KeyStore } {
+fn Client.approve_by_click(mut client: Client, request_id: str, now: i64) -> Answer needs { Agent, KeyStore } {
     let .Some(open) = client.open else { return nothing() }
     let key = encoded_key(open.live.user_key)
     defer std.text.zeroize(mut key)
@@ -188,8 +197,8 @@ priv fn access_in(overview: leases.Overview) -> screens.AgentAccess {
         let agent = leases.on_one_line(lease.agent, 60)
         let items = [leases.on_one_line(name, 200) for name in lease.shown_items()]
         match lease.state {
-            .Waiting { .. } => access.requests.push(screens.AgentRequest { id, agent, items, reason: leases.on_one_line(lease.reason, 500), seconds: lease.seconds.to_i64(), access: requested_access(lease.access), asked_at: lease.asked_at.to_i64() })
-            .Active { until } => access.leases.push(screens.Lease { id, agent, items, reads_values: lease.access == .Read, expires_at: until.to_i64() })
+            .Waiting { .. } => access.requests.push(screens.AgentRequest { id, agent, items, reason: leases.on_one_line(lease.reason, 500), seconds: if lease.seconds is .Some(seconds) { .Some(seconds.to_i64()) } else { .None }, access: requested_access(lease.access), asked_at: lease.asked_at.to_i64() })
+            .Active { until } => access.leases.push(screens.Lease { id, agent, items, reads_values: lease.access == .Read, expires_at: if until is .Some(at) { .Some(at.to_i64()) } else { .None } })
             _ => {}
         }
     }
@@ -203,7 +212,9 @@ priv fn access_in(overview: leases.Overview) -> screens.AgentAccess {
 priv fn requested_access(access: leases.Access) -> screens.RequestedAccess {
     match access {
         .Read => .ReadValues
-        .Run | .SignOnce => .UseItems
+        .Run => .UseItems
+        .SignOnce => .SignOnce
+        .UseSshKeys { app } => .UseSshKeys { app: leases.on_one_line(app, 300) }
         .Connect => .ConnectBrowser
     }
 }

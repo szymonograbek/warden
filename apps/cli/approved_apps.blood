@@ -1,0 +1,30 @@
+namespace warden
+
+priv const DEADLINE_STEP_SECONDS: u64 = 60 * 60
+
+@derive(Eq, std.Json)
+pub struct ApprovedApps {
+    pub leases: Vec<leases.Lease>
+    pub locks_at: u64
+}
+
+pub enum ApprovedAppsChange {
+    Keep(ApprovedApps)
+    Forget
+}
+
+pub fn ApprovedApps.seal(approved: ApprovedApps, key: bitwarden.SymmetricKey) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    key.seal_text(std.json.encode(approved))?
+}
+
+pub fn ApprovedApps.open(sealed: str, key: bitwarden.SymmetricKey, now: u64) -> Option<ApprovedApps> {
+    let text: Option<str> = try key.open_text(sealed)
+    let decoded: Option<ApprovedApps> = try std.json.decode<ApprovedApps>(text?)
+    let approved = decoded?
+    if approved.locks_at <= now || approved.locks_at > now + leases.UNLOCKED_SECONDS { return .None }
+    .Some(approved)
+}
+
+pub fn ApprovedApps.is_covered_by(approved: ApprovedApps, stored: ApprovedApps) -> bool {
+    approved.leases == stored.leases && stored.locks_at <= approved.locks_at && approved.locks_at < stored.locks_at + DEADLINE_STEP_SECONDS
+}

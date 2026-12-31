@@ -2,12 +2,12 @@ namespace ssh
 
 priv const PEM_COLUMNS: u64 = 70
 
-priv struct PemBlock {
-    label: str
-    contents: Vec<u8>
+pub struct PemBlock {
+    pub label: str
+    pub contents: Vec<u8>
 }
 
-priv fn parse_pem(text: str) -> PemBlock fails { KeyError } {
+pub fn parse_pem(text: str) -> PemBlock fails { KeyError } {
     let lines = [line.trim().clone() for line in text.trim().lines()]
     if lines.len() < 2 { fail .Malformed }
     let first = lines[0].clone()

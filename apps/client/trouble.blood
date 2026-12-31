@@ -1,14 +1,14 @@
 namespace client
 
 @derive(Eq)
-priv enum Trouble {
+enum Trouble {
     Offline
     SignedOut
     OutOfDate
     Said(str)
 }
 
-priv fn trouble_from(refusal: session.Refusal) -> Trouble {
+fn trouble_from(refusal: session.Refusal) -> Trouble {
     match refusal {
         .SignedOut => .SignedOut
         .OutOfDate => .OutOfDate
@@ -17,7 +17,7 @@ priv fn trouble_from(refusal: session.Refusal) -> Trouble {
     }
 }
 
-priv fn explain(trouble: Trouble) -> str {
+fn explain(trouble: Trouble) -> str {
     match trouble {
         .Offline => "The server can't be reached. Check your connection and try again."
         .SignedOut => "The server has ended this sign-in. Lock Warden, choose another account and sign in again."

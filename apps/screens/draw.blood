@@ -29,7 +29,9 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
 priv fn draw_session(mut v: ui.View<Msg>, m: Session, model: Model, s: Skin) {
     let environment = model.environment
     let shape = shape_for(v.width())
-    let page = Page { s, shape, now: model.now, utc_offset_seconds: environment.utc_offset_seconds, sidebar: sidebar_width(environment.sidebar_width, v.width()) }
+    let sidebar = sidebar_width(environment.sidebar_width, v.width())
+    let room = if shape == .Narrow { v.width() } else { v.width() - std.num.max(sidebar, LIST_WIDTH) }
+    let page = Page { s, shape, now: model.now, utc_offset_seconds: environment.utc_offset_seconds, sidebar, text_width: std.num.min(room - 48.0, PAGE_WIDTH) }
     if shape == .Narrow { draw_panes(mut v, m, environment, page) } else { draw_columns(mut v, m, environment, page) }
     if shape == .Wide { draw_grip(mut v, page.sidebar, model.drags_sidebar, v.width(), s) }
     draw_overlay(mut v, m, environment.biometrics, s)

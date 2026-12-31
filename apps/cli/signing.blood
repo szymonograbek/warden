@@ -58,6 +58,11 @@ pub fn signing_reason(request: ssh.SignRequest, sessions: [ssh.SessionBind]) -> 
     }
 }
 
+pub fn is_forwarded(sessions: [ssh.SessionBind]) -> bool {
+    for session in sessions { if session.is_forwarding { return true } }
+    false
+}
+
 priv fn login_reason(user: str, service: str) -> str {
     let shown_user = leases.on_one_line(user, 60)
     if service == "ssh-connection" { "Log in over SSH as \"$shown_user\"" } else { "Log in as \"$shown_user\" to the service \"${leases.on_one_line(service, 60)}\"" }

@@ -1,0 +1,13 @@
+namespace warden
+
+test "only git's calls are taken for ssh-keygen" {
+    assert is_started_by_git(["-Y", "sign", "-n", "git"])
+    assert !is_started_by_git(["-Y"]) && !is_started_by_git(["run", "-Y"]) && !is_started_by_git([])
+}
+
+test "git's settings survive the shell, whatever the path holds" {
+    let lines = git_setup("/Users/ada/My 'own' apps/warden", "ssh-ed25519 AAAA").split("\n")
+    assert lines.len() == 4
+    assert lines[1] == "git config --global gpg.ssh.program '/Users/ada/My '\\''own'\\'' apps/warden'"
+    assert lines[2] == "git config --global user.signingkey 'key::ssh-ed25519 AAAA'"
+}

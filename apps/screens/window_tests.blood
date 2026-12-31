@@ -91,6 +91,44 @@ test "every focus target is a field on its screen" {
     assert asking.shows(.ProofPassword)
 }
 
+test "an item for an agent is found by typing in the request, and the page is where it was after Enter picks it" {
+    let r = Rig.open(three(), 393.0)
+    r.send(.Browse(.Show(.Agents)))
+    let first = ItemRequest { id: "one", machine: "lab", query: "quartz.example", reason: std.text.repeat("long reason ", 40), asked_at: NOW, purpose: .Fill, choices: [] }
+    r.send(.Host(.FolderChanged(AgentsFolder { requests: [first.clone(), ItemRequest { id: "two", reason: "", ..first.clone() }] })))
+    r.input(.Wheel { x: 200.0, y: 400.0, dy: 200.0 })
+    let request = id_of(["root", "body", "agents", "page", "content", "request two"])
+    let answer = request.child("answer")
+    let before = r.scene.rect_of(request)
+    assert before.is_some() && r.scene.rect_of(answer.child("once")).is_none()
+    r.click(request.child("find"))
+    assert r.probe.effects.contains(.Focus(.ItemSearch)) && r.shows(.ItemSearch) && r.scene.rect_of(request).is_none()
+    r.input(.Focus { id: FocusTarget.ItemSearch.id() })
+    r.input(.Commit { text: "ced" })
+    r.key(.Enter)
+    assert !r.shows(.ItemSearch)
+    let after = r.scene.rect_of(request)
+    assert before is .Some(was) && after is .Some(at) && at.y == was.y
+    r.input(.Wheel { x: 200.0, y: 400.0, dy: 300.0 })
+    r.probe.effects.clear()
+    r.click(answer.child("once"))
+    assert r.probe.effects == [.Allow { request_id: "two", item_id: "c", always: false }]
+}
+
+test "arrows move through the items found for an agent while the search field has the focus" {
+    let r = Rig.open(three())
+    r.send(.Browse(.Show(.Agents)))
+    r.send(.Host(.FolderChanged(AgentsFolder { requests: [ItemRequest { id: "one", machine: "lab", query: "quartz.example", reason: "", asked_at: NOW, purpose: .Fill, choices: [] }] })))
+    r.send(.Agents(.OpenItemSearch("one")))
+    r.input(.Focus { id: FocusTarget.ItemSearch.id() })
+    r.input(.Commit { text: "e" })
+    r.key(.Down)
+    r.key(.Down)
+    assert session(r.probe.model).item_search is .Some(search) && search.chosen == 2
+    r.key(.Up)
+    assert session(r.probe.model).item_search is .Some(search) && search.chosen == 1
+}
+
 test "typing a master password and pressing Enter unlocks" {
     let r = Rig.open(locked())
     r.input(.Focus { id: FocusTarget.Password.id() })

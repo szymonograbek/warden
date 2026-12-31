@@ -14,7 +14,7 @@ pub fn init_env_file(path: str) needs { std.sys.Stdio, std.sys.Fs, std.os.Libc }
 pub fn add_to_env_file(home: leases.Home, path: str, name: str, field: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.os.Libc } fails { leases.Trouble } {
     let wanted = field_from_argument(field)?
     let .Item { item, .. } = leases.ask(home, .ShowItem { item: wanted.item.clone() })? else { return }
-    if !item.fields.contains(wanted.field) { fail leases.trouble(.Other, LookupProblem.NoField { item: item.name, wanted: wanted.field.clone(), names: item.fields }.explain()) }
+    if !item.fields.contains(wanted.field) { fail leases.trouble(.Other, lookup.LookupProblem.NoField { item: item.name, wanted: wanted.field.clone(), names: item.fields }.explain()) }
     let document = if std.sys.Fs.exists(path) ?? false { read_env_text(read_text_file(path)?, path)? } else { dotenv.Document.new() }
     let reference = dotenv.Reference { item: wanted.item, field: wanted.field }.to_text(REFERENCE_SCHEME)
     document.set(name, reference) catch { dotenv.InvalidKey {} => fail leases.trouble(.Other, "\"$name\" is not a valid variable name.") }

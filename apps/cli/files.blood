@@ -7,6 +7,8 @@ pub fn saved_account(home: leases.Home) -> Option<session.SavedAccount> needs { 
     } catch { _ => fail leases.trouble(.Other, "The saved account in ${home.account_file()} cannot be read. Run `warden login` again.") }
 }
 
+pub fn stored_approved_apps(home: leases.Home) -> Option<str> needs { std.sys.Fs } { try std.sys.Fs.read_text(home.approved_apps_file()) }
+
 pub fn append_audit(home: leases.Home, line: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let path = home.audit_file()
     if !std.sys.Fs.exists(path)? { std.os.save_atomic(path, "")? }

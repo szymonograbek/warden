@@ -31,3 +31,11 @@ pub fn OpenVault.rename_folder(open: OpenVault, folder: vault.Folder) -> Request
 }
 
 pub fn delete_folder(folder_id: str) -> Request { request(.Delete, "/api/folders/$folder_id", .Empty) }
+
+/// A cheap question whether anything changed since the last sync, on any device or in a shared folder.
+pub fn revision_request() -> Request { request(.Get, "/api/accounts/revision-date", .Empty) }
+
+pub fn read_revision(response: Response) -> str fails { Refusal } {
+    if response.refusal() is .Some(refusal) { fail move refusal }
+    response.body.clone()
+}

@@ -21,10 +21,12 @@ Generic packages know nothing about Warden, so other projects can use them.
 | `packages/session` | sign-in, sync, changes and the encrypted account file | yes, for any Bitwarden server |
 | `packages/connection` | sends `session` requests over HTTPS | yes, for any Bitwarden server |
 | `packages/leases` | the protocol, types and socket client for the `warden` agent | no |
+| `packages/lookup` | finds an item by name and one of its fields | no |
+| `packages/asks` | what is in the Agents folder: requests, answers, copies and marks of exposed values | no |
 | `apps/bridge` | the vault behind JSON commands, for the Chrome extension and the Apple AutoFill extensions | no |
 | `apps/extension` | the Chrome extension, thin TypeScript around `apps/bridge` | no |
 | `apps/client` | carries out what the screens ask for, on the account kept on this device | no |
-| `apps/cli` | `warden`: vault commands, background agent, MCP server | no |
+| `apps/cli` | `warden`: vault commands, background agent, MCP server, and `warden ask` for agents on any machine | no |
 | `apps/screens` | the UI shared by Mac and iPhone | no |
 | `apps/apple` | the Mac app, the iPhone app and their AutoFill extensions | no |
 | `apps/desktop` | the screens with sample data and no vault, to look at a design or take pictures | no |
@@ -75,7 +77,9 @@ An item keeps the format it was stored in. New items on an account with a newer 
 
 - An AI agent asks for named items, a reason and a duration. It gets a pending request, never a secret.
 - A person approves with the master password, or in the Warden app with Touch ID or the master password. Another process of the same user can reach the socket, so reaching it is not proof of a person.
-- A lease names its items, expires, can be revoked, and dies when the vault locks.
+- A lease on items names them and expires. A lease for SSH keys names the app instead and has no time limit. Either can be revoked, and both die when the vault locks.
+- An app that asks for an SSH key gets one lease for every SSH key. The app is the outermost process above ssh or git. A forwarded request, or one from an unknown app, gets a lease for one signature. On a Mac, a request below `sshd` is refused before any lease is looked at.
+- The app leases outlive the agent, because a restart doesn't lock the vault. They are in `approved-apps`, sealed with the user key together with the vault's deadline. Locking deletes the file, and the app deletes it when no agent runs. A file past its deadline counts for nothing.
 - The normal way to use a lease is `run`: Warden starts the command with the secrets in its environment and removes their values from the output. Reading a value into the model's context needs a lease that was approved for reading.
 - Every request, approval, use and refusal goes to an audit log that holds item names and never values.
 
@@ -83,12 +87,32 @@ The Mac app and the agent work as one:
 
 - `apps/client` talks to the agent through its `Agent` service. `LocalAgent` is the real one, and `NoAgent` is for the iPhone. A call gives up after two seconds, and a missing agent only means that there is nothing to show.
 - Unlocking the app starts the agent from `Warden.app/Contents/Helpers/warden` and unlocks it. Using the app moves the agent's deadline, and what the agent reads out moves the app's. An agent that a terminal gave less time is left alone. Locking the app locks the agent. Quitting the app leaves the agent as it is.
-- An agent notices when its program file was replaced and says so in its status. At the next unlock the app stops it and starts the new one, unless a lease waits or is active.
+- An agent notices when its program file was replaced and says so in its status. The app stops it and starts the new one, unless a request waits or a lease on items is active.
 - The app proves itself with the vault's user key, which it holds after Touch ID. Whoever has that key can already open the whole vault, so it is worth as much as the master password. The agent compares it in constant time, and wrong keys count as wrong passwords, so guessing either makes both wait.
 - When the agent has no account, the app gives it the saved account and the key, so `warden` needs no second sign-in. An agent that is signed in to another account gets no key.
+- A click in the app is enough for SSH keys and for Chrome, and the app sends the user key as proof. Values of items still need Touch ID or the master password.
+- A request for an SSH key or from Chrome brings the app to the front. An app whose SSH request was not allowed does that again only after ten minutes.
+- When a request for an SSH key comes and no app has shown it within 5 seconds, the agent opens the app.
+- The vault's thread in `apps/apple` also asks the server for news of the Agents folder every three seconds. Those requests give up after a few seconds, because requests from agents and clicks on Allow wait for the same thread.
 - The app shows requests, leases and the last 50 events from the audit log.
 
 A process that runs as the same user and can debug other processes is outside this protection.
+
+## Agents on any machine
+
+A lease works where the vault is open. On any machine, `warden ask` goes through a folder that the person shares with the agents' own account. The vault's server carries everything, and nothing else runs.
+
+- The folder is the organization "Agents" with one collection. The app makes it, invites the account and gives it the organization's key once it has registered. The account can read and write there and sees nothing else.
+- `packages/asks` says [what is in it](../packages/asks/README.md#what-is-in-the-folder). Nothing is kept beside the folder: no list of machines, agents or programs.
+- An open app asks the server every 3 seconds for the account's revision date, and syncs only when it changed. So does a waiting `warden ask`, every second.
+- After each sync the app settles the folder: copies follow the person's items, and requests, copies and marks that are over go away. Any device can do it, any number of times.
+- The server refuses a change to an item that another device changed more than about a second before. Two answers within that second can both count, which is accepted for one person.
+- Copies are used instead of moving the original, so taking one back leaves the person's item as it was.
+- An exposed value is a mark with a salted HMAC of the value. The person's devices compare it with the item, so a changed value ends the mark by itself.
+
+For a website, `warden ask` hands the login to the extension in Chrome on the same machine, through the socket of the native messaging program that Chrome started. [How it fills](../apps/extension/README.md#filling-for-an-agent).
+
+This prevents accidents, where a secret ends up in a transcript without anyone meaning it to. It is no protection from an agent that sets out to read what is in the folder.
 
 ## Cryptography risk
 

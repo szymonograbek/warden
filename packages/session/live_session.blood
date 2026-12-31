@@ -9,6 +9,13 @@ pub service Server {
     fn send(request: Request, platform: Platform, access_token: Option<str>) -> Response fails { Offline };
 }
 
+/// A gateway error comes from the web server in front of a Bitwarden server that is down or restarting.
+pub fn reach_server(request: Request, platform: Platform, access_token: Option<str>) -> Response needs { Server } fails { Offline } {
+    let response = Server.send(request, platform, access_token)?
+    if response.status >= 502 && response.status <= 504 { fail Offline { detail: "The server isn't running right now. Try again in a moment." } }
+    response
+}
+
 pub struct Session {
     pub account: SavedAccount
     /// Whether `account` has changed since it was last written to disk. The caller writes it and clears this.
@@ -25,17 +32,17 @@ pub enum SignInOutcome {
 
 /// Signs in and reads the vault. When a second step is needed, ask for a code and call again with it.
 pub fn sign_in(address: str, email: str, password: str, device: Device, second_step: Option<SecondStepCode>) -> SignInOutcome needs { Server, std.sys.Random } fails { Offline, Refusal, UnlockError, std.os.Errno } {
-    let rules = read_password_rules(Server.send(password_rules_request(email), device.platform, .None)?, email)?
+    let rules = read_password_rules(reach_server(password_rules_request(email), device.platform, .None)?, email)?
     let master = try { bitwarden.MasterKey.derive(password, rules.salt, rules.kdf)? } catch { _ => fail UnlockError.Unusable }
     defer bitwarden.MasterKey.wipe(mut master)
     let request = sign_in_request(device, email, master.login_hash(password), second_step)
-    let signed_in = match read_sign_in(Server.send(request, device.platform, .None)?)? {
+    let signed_in = match read_sign_in(reach_server(request, device.platform, .None)?)? {
         .NeedsSecondStep(steps) => return .NeedsSecondStep(steps)
         .SignedIn(signed_in) => signed_in
     }
     let user_key = try { master.open_user_key(signed_in.wrapped_user_key)? } catch { _ => fail UnlockError.Unusable }
     let access_token = signed_in.tokens.access.clone()
-    let sync = read_sync(Server.send(sync_request(), device.platform, .Some(access_token.clone()))?)?
+    let sync = read_sync(reach_server(sync_request(), device.platform, .Some(access_token.clone()))?)?
     let account = SavedAccount.new(address, email, device.id, rules, signed_in, user_key, sync)?
     .Done(Session { account, unsaved: true, device: device.clone(), user_key, access_token: .Some(access_token) })
 }
@@ -53,7 +60,7 @@ pub fn Session.unlock_with_key(account: SavedAccount, device: Device, encoded_ke
 
 priv fn renew_access(mut session: Session) -> str needs { Server, std.sys.Random } fails { Offline, Refusal, UnlockError, std.os.Errno } {
     let refresh_token = session.account.refresh_token(session.user_key)?
-    let reply = Server.send(refresh_request(session.device.platform, refresh_token), session.device.platform, .None)?
+    let reply = reach_server(refresh_request(session.device.platform, refresh_token), session.device.platform, .None)?
     let tokens = read_refresh(reply)?
     session.account.set_refresh_token(session.user_key, tokens.refresh)?
     session.access_token = .Some(tokens.access.clone())
@@ -65,7 +72,7 @@ priv fn renew_access(mut session: Session) -> str needs { Server, std.sys.Random
 pub fn Session.perform(mut session: Session, request: Request) -> Response needs { Server, std.sys.Random } fails { Offline, Refusal, UnlockError, std.os.Errno } {
     let platform = session.device.platform
     if session.access_token is .Some(token) {
-        let first = Server.send(request, platform, .Some(token.clone()))?
+        let first = reach_server(request, platform, .Some(token.clone()))?
         match first.refusal() {
             .None => return first
             .Some(.SignedOut) => {}
@@ -73,7 +80,7 @@ pub fn Session.perform(mut session: Session, request: Request) -> Response needs
         }
     }
     let renewed = renew_access(mut session)?
-    let reply = Server.send(request, platform, .Some(renewed))?
+    let reply = reach_server(request, platform, .Some(renewed))?
     if reply.refusal() is .Some(refusal) { fail move refusal }
     reply
 }

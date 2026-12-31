@@ -40,7 +40,7 @@ To use another team, change `DEVELOPMENT_TEAM` in `signing/team.yml`.
 ./install.sh mac
 ```
 
-It builds the app, replaces the one in `/Applications` and opens it. Your vault and settings stay. Without an Apple account macOS takes each build for a new app, so Warden asks for the master password once after an update.
+It builds the app, replaces the one in `/Applications` and opens it. Your vault and settings stay. Without an Apple account macOS takes each build for a new app, so Warden asks for the master password once after an update. Until then the old agent keeps answering `ssh` and `git`, and the new one takes over the apps you allowed.
 
 For Touch ID, sign it with your team. Do this once:
 
@@ -87,9 +87,11 @@ An MCP client can point straight into the app:
 { "mcpServers": { "warden": { "command": "/Applications/Warden.app/Contents/Helpers/warden", "args": ["mcp"] } } }
 ```
 
-Requests show up as a number in the menu bar, as a notification if you allow it, and under Agent access. `apps/cli/README.md` describes the command.
+Requests show up as a number in the menu bar and under Agent access. For SSH keys and Chrome, Warden comes to the front. For anything else, and when an app you didn't allow asks again within ten minutes, you get a notification if macOS may show it. `apps/cli/README.md` describes the command.
 
 "Hide from Menu Bar" in the menu of that icon hides it, and the number with it. "Show in Menu Bar" in the Warden menu brings it back.
+
+Warden opens by itself when you log in, without showing its window, so that `ssh` and agents work after a restart. "Open at Login" in the Warden menu turns that off. It is the file `~/Library/LaunchAgents/com.ograbek.warden.login.plist`, because macOS offers its newer way only to apps signed with an Apple account. A build outside an Applications folder doesn't add it.
 
 ## Test
 

@@ -20,6 +20,7 @@ priv fn editing(id: str) -> Vec<screens.Msg> { [.Browse(.Open(id.clone())), .Bro
 
 priv const PHONE_W: f32 = 393.0
 priv const PHONE_H: f32 = 852.0
+priv const KEYBOARD_H: f32 = 336.0
 
 priv fn gate_shots() -> Vec<Shot> {
     let credentials: Vec<screens.Msg> = [
@@ -102,24 +103,92 @@ priv fn edit_shots() -> Vec<Shot> {
 }
 
 priv fn browser_request() -> screens.AgentRequest {
-    screens.AgentRequest { id: "r3", agent: "Ardia", items: ["Whole vault"], reason: "Sign in to Warden's extension", seconds: 600, access: .ConnectBrowser, asked_at: SAMPLE_NOW - 5 }
+    screens.AgentRequest { id: "r3", agent: "Ardia", items: ["Whole vault"], reason: "Sign in to Warden's extension", seconds: .Some(600), access: .ConnectBrowser, asked_at: SAMPLE_NOW - 5 }
+}
+
+priv const LONG_APP: str = "Weihnachtsbestellungsübersichtsaktualisierungswerkzeug 日本語版"
+
+priv fn ssh_access() -> screens.AgentAccess {
+    let first = screens.AgentRequest { id: "s1", agent: "T3 Code", items: ["SSH keys"], reason: "Log in over SSH as \"git\", to the server that ssh says has host key SHA256:UFl4fpzD2jBGvOBtDBjo3BiFWPEJNEV27v+mVyC3VC0", seconds: .None, access: .UseSshKeys { app: "/Applications/T3 Code.app" }, asked_at: SAMPLE_NOW - 5 }
+    screens.AgentAccess {
+        requests: [
+            screens.AgentRequest { ..first.clone() }
+            screens.AgentRequest { id: "s2", agent: LONG_APP.clone(), reason: "Sign a file or message for \"git\"", access: .UseSshKeys { app: "/Users/juniper/Applications/Werkzeuge und Hilfsprogramme für den Jahresabschluss/$LONG_APP.app" }, ..first.clone() }
+            screens.AgentRequest { id: "s3", agent: "Terminal", items: ["Studio server key"], seconds: .Some(60), access: .SignOnce, ..first.clone() }
+        ]
+        leases: [screens.Lease { id: "l2", agent: "Terminal", items: ["SSH keys"], reads_values: false, expires_at: .None }]
+        activity: [screens.Activity { at: SAMPLE_NOW - 65, agent: "Terminal", event: .Used, items: ["Studio server key"] }]
+    }
+}
+
+priv fn one_ssh_request() -> screens.AgentAccess { screens.AgentAccess { requests: ssh_access().requests[..1].to_vec() } }
+
+priv fn folder_msgs(move folder: screens.AgentsFolder) -> Vec<screens.Msg> {
+    [.Browse(.Show(.Agents)), .Host(.AgentsChanged(screens.AgentAccess {})), .Host(.FolderChanged(move folder))]
 }
 
 priv fn agent_shots() -> Vec<Shot> {
+    let choosing_email = folder_msgs(screens.AgentsFolder { setup: .NotSetUp })
+    choosing_email.push(.Agents(.OpenSetup))
+    choosing_email.push(.Agents(.TypeEmail("agents@fernhill.example")))
+    let refused: Vec<screens.Msg> = [.Agents(.SubmitSetup), .Host(.FolderFailed("Use another address than your own. The agents get their own account."))]
     [
-        Shot { name: "60-agents", h: 1060.0, msgs: [.Browse(.Show(.Agents))] }
+        Shot { name: "60-agents", h: 1900.0, msgs: [.Browse(.Show(.Agents))] }
         Shot { name: "62-connect-browser", msgs: [.Browse(.Show(.Agents)), .Host(.AgentsChanged(screens.AgentAccess { requests: [browser_request()] }))] }
+        Shot { name: "69-ssh", h: 1500.0, msgs: [.Browse(.Show(.Agents)), .Host(.AgentsChanged(ssh_access())), .Host(.FolderChanged(screens.AgentsFolder { setup: .NotSetUp }))] }
+        Shot { name: "69-ssh-narrow", w: 360.0, h: 1700.0, msgs: [.Browse(.Show(.Agents)), .Host(.AgentsChanged(ssh_access())), .Host(.FolderChanged(screens.AgentsFolder { setup: .NotSetUp }))] }
+        Shot { name: "70-ssh-just-allowed", msgs: [.Browse(.Show(.Agents)), .Host(.FolderChanged(screens.AgentsFolder { setup: .NotSetUp })), .Host(.AgentsChanged(one_ssh_request())), .Agents(.Approve("s1"))] }
+        Shot { name: "71-ssh-allowed", msgs: [.Browse(.Show(.Agents)), .Host(.FolderChanged(screens.AgentsFolder { setup: .NotSetUp })), .Host(.AgentsChanged(one_ssh_request())), .Agents(.Approve("s1")), .Host(.AgentsChanged(screens.AgentAccess { leases: [screens.Lease { id: "s1", agent: "T3 Code", items: ["SSH keys"], reads_values: false, expires_at: .None }] }))] }
+        Shot { name: "63-folder-hard", h: 2700.0, msgs: folder_msgs(hard_folder(SAMPLE_NOW)) }
+        Shot { name: "64-folder-not-set-up", msgs: folder_msgs(screens.AgentsFolder { setup: .NotSetUp }) }
+        Shot { name: "67-folder-asking", h: 1900.0, msgs: folder_msgs(screens.AgentsFolder { setup: .Unknown, ..agents_folder(SAMPLE_NOW) }) }
+        Shot { name: "68-folder-asked", h: 1900.0, msgs: folder_msgs(agents_folder(SAMPLE_NOW)) }
+        Shot { name: "65-folder-email", h: 900.0, unanswered: move refused, msgs: move choosing_email }
+        Shot { name: "66-exposed-item", msgs: [.Agents(.ShowItem("larch"))] }
         Shot { name: "61-approve", msgs: [.Browse(.Show(.Agents)), .Agents(.Approve("r1")), .Proof(.Password(typed("wrong"))), .Proof(.Submit)] }
     ]
 }
 
+priv fn unmatched_msgs() -> Vec<screens.Msg> { folder_msgs(screens.AgentsFolder { requests: [unmatched_request(SAMPLE_NOW)], ..agents_folder(SAMPLE_NOW) }) }
+
+priv fn searching(query: str) -> Vec<screens.Msg> {
+    let msgs = unmatched_msgs()
+    msgs.push(.Agents(.OpenItemSearch("u1")))
+    msgs.push(.Agents(.SearchItems(query.clone())))
+    msgs
+}
+
+priv fn search_shots() -> Vec<Shot> {
+    let picked = searching("canvas")
+    picked.push(.Agents(.PickItem { request_id: "u1", item_id: "larch" }))
+    let replacing = folder_msgs(agents_folder(SAMPLE_NOW))
+    replacing.push(.Agents(.OpenItemSearch("m2")))
+    replacing.push(.Agents(.SearchItems("l")))
+    let replaced = replacing.clone()
+    replaced.push(.Agents(.PickItem { request_id: "m2", item_id: "wordy" }))
+    [
+        Shot { name: "84-phone-nothing-matches", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: unmatched_msgs() }
+        Shot { name: "85-phone-item-search", w: PHONE_W, h: PHONE_H - KEYBOARD_H, input: .Touch, msgs: searching("l") }
+        Shot { name: "86-phone-item-not-found", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: searching("averyveryveryverylongsubdomainwithoutanyplacetobreaktheline") }
+        Shot { name: "87-phone-item-picked", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: move picked }
+        Shot { name: "88-item-replacing", h: 1100.0, msgs: move replacing }
+        Shot { name: "89-item-replaced", h: 1100.0, msgs: move replaced }
+    ]
+}
+
 priv fn small_shots() -> Vec<Shot> {
+    let phone_picked = folder_msgs(hard_folder(SAMPLE_NOW))
+    phone_picked.push(.Agents(.PickItem { request_id: "h1", item_id: "c1" }))
     [
         Shot { name: "70-phone-list", w: PHONE_W, h: PHONE_H, input: .Touch }
         Shot { name: "71-phone-login", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: opened("larch") }
         Shot { name: "72-phone-sidebar", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: [.Browse(.ShowSidebar)] }
         Shot { name: "73-phone-edit", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: editing("larch") }
         Shot { name: "74-phone-agents", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: [.Browse(.Show(.Agents))] }
+        Shot { name: "76-phone-folder", w: PHONE_W, h: 1900.0, input: .Touch, msgs: folder_msgs(agents_folder(SAMPLE_NOW)) }
+        Shot { name: "77-phone-folder-hard", w: PHONE_W, h: 4000.0, input: .Touch, msgs: move phone_picked }
+        Shot { name: "78-phone-exposed-item", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: [.Agents(.ShowItem("larch"))] }
+        Shot { name: "79-phone-list-waiting", w: PHONE_W, h: PHONE_H, input: .Touch, msgs: [.Host(.FolderChanged(agents_folder(SAMPLE_NOW))), .Browse(.Show(.All))] }
         Shot { name: "75-phone-locked", w: PHONE_W, h: PHONE_H, input: .Touch, locked: true }
         Shot { name: "80-popup-list", w: 380.0, h: 600.0 }
         Shot { name: "81-popup-login", w: 380.0, h: 600.0, msgs: opened("larch") }
@@ -136,7 +205,7 @@ fn render_all() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Ra
     let only = if args.len() > 2 { args[2].clone() } else { "" }
     std.sys.Fs.make_dir_all(out) catch { std.sys.IoError { .. } => return 2 }
     let failed: u8 = 0
-    for shots in [gate_shots(), browse_shots(), edit_shots(), agent_shots(), small_shots()] {
+    for shots in [gate_shots(), browse_shots(), edit_shots(), agent_shots(), search_shots(), small_shots()] {
         for shot in shots {
             if !shot.name.contains(only) { continue }
             for theme in [ui.tokens.Theme.Light, .Dark] {

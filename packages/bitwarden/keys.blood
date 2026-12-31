@@ -14,6 +14,10 @@ pub fn Keys.add_organization(mut keys: Keys, id: str, wrapped: str, private_key:
     keys.organizations.insert(id.clone(), SymmetricKey.from_encoded(encoded)?)
 }
 
+pub fn Keys.seal_organization_key(keys: Keys, id: str, recipient: cipher.RsaPublicKey) -> str needs { std.sys.Random } fails { Error, std.os.Errno } {
+    owner_key(keys, .Some(id.clone()))?.seal_for(recipient)?
+}
+
 pub fn Keys.wipe(move keys: Keys) {
     let Keys { user, organizations } = move keys
     SymmetricKey.wipe(move user)

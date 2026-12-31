@@ -82,6 +82,10 @@ pub struct Session {
     pub unreadable: u64 = 0
     pub codes: Vec<OneTimeCode> = []
     pub agents: AgentAccess = AgentAccess {}
+    pub shared: AgentsFolder = AgentsFolder {}
+    pub setup_form: Option<SetupForm> = .None
+    pub picked_items: Vec<PickedItem> = []
+    pub item_search: Option<ItemSearch> = .None
     pub place: Place = .All
     pub query: str = ""
     pub selected: Option<str> = .None
@@ -193,8 +197,21 @@ pub struct AgentAccess {
     pub activity: Vec<Activity> = []
 }
 
-@derive(Copy, Eq)
-pub enum RequestedAccess { UseItems, ReadValues, ConnectBrowser }
+@derive(Eq)
+pub enum RequestedAccess {
+    UseItems
+    ReadValues
+    ConnectBrowser
+    UseSshKeys { app: str }
+    SignOnce
+}
+
+pub fn RequestedAccess.takes_one_click(access: RequestedAccess) -> bool {
+    match access {
+        .ConnectBrowser | .UseSshKeys { .. } | .SignOnce => true
+        .UseItems | .ReadValues => false
+    }
+}
 
 @derive(Eq)
 pub struct AgentRequest {
@@ -202,7 +219,7 @@ pub struct AgentRequest {
     pub agent: str
     pub items: Vec<str>
     pub reason: str
-    pub seconds: i64
+    pub seconds: Option<i64>
     pub access: RequestedAccess
     pub asked_at: i64
 }
@@ -213,7 +230,7 @@ pub struct Lease {
     pub agent: str
     pub items: Vec<str>
     pub reads_values: bool
-    pub expires_at: i64
+    pub expires_at: Option<i64>
 }
 
 @derive(Eq)
@@ -226,3 +243,86 @@ pub struct Activity {
 
 @derive(Copy, Eq)
 pub enum AgentEvent { Asked, Approved, Denied, Used, Refused, Revoked, Expired }
+
+/// The folder on the server that agents on every machine read, and what they ask for there.
+@derive(Eq)
+pub struct AgentsFolder {
+    pub setup: FolderSetup = .Unknown
+    pub requests: Vec<ItemRequest> = []
+    pub allowed: Vec<AllowedItem> = []
+    pub exposed: Vec<ExposedValue> = []
+}
+
+@derive(Eq)
+pub enum FolderSetup {
+    Unknown
+    NotSetUp
+    WaitingForMachine { command: str }
+    Ready { command: str }
+}
+
+@derive(Eq)
+pub struct ItemRequest {
+    pub id: str
+    pub machine: str
+    pub query: str
+    pub reason: str
+    pub asked_at: i64
+    pub purpose: RequestPurpose
+    pub choices: Vec<ItemChoice>
+}
+
+@derive(Eq)
+pub enum RequestPurpose {
+    Fill
+    Run { command: str }
+    Print { field: str }
+}
+
+@derive(Eq)
+pub struct ItemChoice {
+    pub item_id: str
+    pub name: str
+    pub username: str
+}
+
+@derive(Eq)
+pub struct PickedItem {
+    pub request_id: str
+    pub item_id: str
+}
+
+@derive(Eq)
+pub struct ItemSearch {
+    pub request_id: str
+    pub query: str = ""
+    pub chosen: u64 = 0
+}
+
+@derive(Eq)
+pub struct AllowedItem {
+    pub id: str
+    pub name: str
+    pub username: str
+    /// False for an item that the person put in the folder themselves.
+    pub can_take_back: bool = true
+}
+
+@derive(Eq)
+pub struct ExposedValue {
+    pub item_id: str
+    pub item_name: str
+    pub field: str
+    pub machine: str
+    pub way: ExposedWay
+    pub seen_at: i64
+}
+
+@derive(Copy, Eq)
+pub enum ExposedWay { Read, Transcript }
+
+@derive(Eq)
+pub struct SetupForm {
+    pub email: str = ""
+    pub progress: Progress = .Idle
+}

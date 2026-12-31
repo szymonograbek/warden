@@ -30,7 +30,7 @@ fn Session.update(mut s: Session, move msg: Msg, now: i64, input: InputStyle) ->
         .Host(h) => s.hear(move h, now)
         .Browse(b) => s.browse(move b, now, input)
         .Edit(e) => s.edit(move e, now)
-        .Agents(a) => s.answer_agent(move a)
+        .Agents(a) => s.answer_agent(move a, now)
         .Proof(p) => s.prove(move p)
         .Gate(_) | .Quick(_) | .DragSidebar(_) | .DropSidebar(_) => []
     }
@@ -62,6 +62,13 @@ fn Session.hear(mut s: Session, move msg: HostMsg, now: i64) -> Vec<Effect> {
             s.say(reason, "", .Problem, now)
         }
         .AgentsChanged(agents) => s.agents = move agents
+        .FolderChanged(folder) => {
+            s.picked_items = [picked.clone() for picked in s.picked_items if folder.request(picked.request_id).is_some()]
+            if s.item_search is .Some(search) && folder.request(search.request_id).is_none() { s.item_search = .None }
+            s.shared = move folder
+        }
+        .FolderSetUp => s.setup_form = .None
+        .FolderFailed(reason) => if s.setup_form is .Some(form) && form.progress is .Working { s.setup_form = .Some(SetupForm { progress: .Refused(reason), ..form.clone() }) } else { s.say(reason, "", .Problem, now) }
         .ProofAccepted => return s.proof_accepted(now)
         .ProofRefused(reason) => {
             s.with_prompt { mut p => p.progress = .Refused(reason.clone()) }
@@ -212,6 +219,7 @@ priv fn Session.go(mut s: Session, move leave: Leave) -> Vec<Effect> {
             s.query = ""
             s.list_offset = 0.0
             s.pane = .List
+            s.item_search = .None
             s.select(.None)
         }
         .Select(id) => {
@@ -402,14 +410,14 @@ fn Session.copy_part(mut s: Session, item: vault.Item, part: Part, now: i64) -> 
     [.Copy { text: move text, clear_after_seconds: if secret { .Some(CLIPBOARD_SECONDS) } else { .None } }]
 }
 
-fn Session.answer_agent(mut s: Session, move msg: AgentMsg) -> Vec<Effect> {
+fn Session.answer_agent(mut s: Session, move msg: AgentMsg, now: i64) -> Vec<Effect> {
     match move msg {
         .Approve(id) => {
             for request in s.agents.requests {
                 if request.id == id {
-                    if request.access == .ConnectBrowser {
+                    if request.access.takes_one_click() {
                         s.agents.requests = [r.clone() for r in s.agents.requests if r.id != id]
-                        return [.ConnectBrowser(move id)]
+                        return [.ApproveByClick(move id)]
                     }
                     s.overlay = .Proof(ProofPrompt { purpose: .Approve { request_id: request.id.clone(), agent: request.agent.clone() } })
                     return [.Focus(.ProofPassword)]
@@ -425,7 +433,85 @@ fn Session.answer_agent(mut s: Session, move msg: AgentMsg) -> Vec<Effect> {
             s.agents.leases = [l.clone() for l in s.agents.leases if l.id != id]
             [.Revoke(move id)]
         }
+        .OpenItemSearch(request_id) => {
+            s.item_search = .Some(ItemSearch { request_id })
+            [.Focus(.ItemSearch)]
+        }
+        .SearchItems(query) => {
+            if s.item_search is .Some(search) { s.item_search = .Some(ItemSearch { request_id: search.request_id.clone(), query }) }
+            []
+        }
+        .StepFound(by) => {
+            s.step_found(by)
+            []
+        }
+        .PickFound => {
+            let search = s.item_search.clone() ?? return []
+            let found = s.found_items()
+            if search.chosen < found.len() { s.pick(search.request_id, s.catalog.items[found[search.chosen]].id.clone()) }
+            []
+        }
+        .CloseItemSearch => {
+            s.item_search = .None
+            []
+        }
+        .PickItem { request_id, item_id } => {
+            s.pick(request_id, item_id)
+            []
+        }
+        .Allow { request_id, always } => s.allow(request_id, always, now)
+        .DenyItem(id) => {
+            s.drop_request(id)
+            [.DenyItem(move id)]
+        }
+        .TakeBack(id) => {
+            s.shared.allowed = [allowed.clone() for allowed in s.shared.allowed if allowed.id != id]
+            [.TakeBack(move id)]
+        }
+        .ShowItem(id) => {
+            s.place = if s.catalog.find(id) is .Some(ix) { place_of(s.catalog.items[ix]) } else { return [] }
+            s.query = ""
+            s.list_offset = 0.0
+            s.leave(.Select(move id))
+        }
+        .OpenSetup => {
+            s.setup_form = .Some(SetupForm {})
+            [.Focus(.AgentsEmail)]
+        }
+        .CloseSetup => {
+            s.setup_form = .None
+            []
+        }
+        .TypeEmail(email) => {
+            if s.setup_form is .Some(form) && !(form.progress is .Working) { s.setup_form = .Some(SetupForm { email }) }
+            []
+        }
+        .SubmitSetup => {
+            let .Some(form) = s.setup_form.clone() else { return [] }
+            if form.progress is .Working || form.email.trim().is_empty() { return [] }
+            s.setup_form = .Some(SetupForm { progress: .Working, ..form.clone() })
+            [.SetUpFolder { email: form.email.trim().clone() }]
+        }
+        .CopyCommand(text) => {
+            s.say("Command copied", "", .Done, now)
+            [.Copy { text, clear_after_seconds: .None }]
+        }
     }
+}
+
+priv fn place_of(item: vault.Item) -> Place {
+    if item.deleted_at.is_some() { return .Trash }
+    if item.archived_at.is_some() { .Archive } else { .All }
+}
+
+priv fn Session.drop_request(mut s: Session, id: str) { s.shared.requests = [request.clone() for request in s.shared.requests if request.id != id] }
+
+priv fn Session.allow(mut s: Session, request_id: str, always: bool, now: i64) -> Vec<Effect> {
+    let request = s.shared.request(request_id) ?? return []
+    let item_id = s.picked_item(request) ?? return []
+    s.drop_request(request_id)
+    s.say(if always { "Always allowed" } else { "Allowed once" }, "", .Done, now)
+    [.Allow { request_id: request_id.clone(), item_id, always }]
 }
 
 fn Session.prove(mut s: Session, move msg: ProofMsg) -> Vec<Effect> {

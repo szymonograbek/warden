@@ -12,7 +12,7 @@ pub struct LeaseRequest {
     pub access: leases.Access
     pub reason: str
     pub requester: Requester
-    pub seconds: u64
+    pub seconds: Option<u64>
 }
 
 @derive(Eq, Show)
@@ -38,16 +38,16 @@ pub fn LeaseBook.new() -> LeaseBook { LeaseBook { leases: [] } }
 pub fn LeaseBook.leases(book: LeaseBook) -> [leases.Lease] from { book } { book.leases.view_of() }
 
 pub fn LeaseBook.request(mut book: LeaseBook, request: LeaseRequest, id: str, now: u64) -> leases.Lease fails { LeaseRefusal } {
-    if request.items.is_empty() && !(request.access is .Connect) { fail .NoItems }
+    if request.items.is_empty() && !(request.access is .Connect | .UseSshKeys { .. }) { fail .NoItems }
     if request.reason.trim().is_empty() { fail .NoReason }
     if request.reason.len() > MAX_REASON_BYTES { fail .ReasonTooLong }
-    if request.seconds == 0 || request.seconds > MAX_LEASE_SECONDS { fail .BadDuration }
+    if request.seconds is .Some(seconds) && (seconds == 0 || seconds > MAX_LEASE_SECONDS) { fail .BadDuration }
     if book.waiting_count() >= MAX_WAITING_LEASES { fail .TooManyWaiting }
-    let answer_within = if request.access is .SignOnce { SIGNATURE_SECONDS } else { APPROVAL_SECONDS }
+    let answer_within = if request.access is .SignOnce | .UseSshKeys { .. } { SIGNATURE_SECONDS } else { APPROVAL_SECONDS }
     let lease = leases.Lease {
         id: id.clone()
         items: request.items.clone()
-        access: request.access
+        access: request.access.clone()
         reason: request.reason.trim()
         requester: request.requester.chain.clone()
         agent: request.requester.name.clone()
@@ -64,7 +64,8 @@ pub fn LeaseBook.get(book: LeaseBook, id: str) -> leases.Lease fails { LeaseRefu
 
 pub fn LeaseBook.approve(mut book: LeaseBook, id: str, now: u64) -> leases.Lease fails { LeaseRefusal } {
     let at = book.waiting_index(id)?
-    book.leases[at].state = .Active { until: now + book.leases[at].seconds }
+    let until: Option<u64> = if book.leases[at].seconds is .Some(seconds) { .Some(now + seconds) } else { .None }
+    book.leases[at].state = .Active { until }
     book.leases[at].clone()
 }
 
@@ -95,6 +96,19 @@ pub fn LeaseBook.signing_lease(book: LeaseBook, item_id: str) -> Option<str> {
     .None
 }
 
+pub fn LeaseBook.app_lease(book: LeaseBook, app: str) -> Option<leases.Lease> {
+    for lease in book.leases {
+        if lease.access is .UseSshKeys { app: allowed } && allowed == app && lease.is_live() { return .Some(lease.clone()) }
+    }
+    .None
+}
+
+pub fn LeaseBook.approved_apps(book: LeaseBook) -> Vec<leases.Lease> {
+    [lease.clone() for lease in book.leases if lease.access is .UseSshKeys { .. } && lease.state is .Active { .. }]
+}
+
+pub fn LeaseBook.restore(mut book: LeaseBook, approved: [leases.Lease]) { for lease in approved { book.leases.push(lease.clone()) } }
+
 pub fn LeaseBook.mark_used(mut book: LeaseBook, id: str) fails { LeaseRefusal } {
     let at = book.index_of(id)?
     book.leases[at].state = .Used
@@ -105,7 +119,7 @@ pub fn LeaseBook.end_overdue(mut book: LeaseBook, now: u64) -> Vec<leases.Lease>
     for lease in mut book.leases {
         let next: Option<leases.LeaseState> = match lease.state {
             .Waiting { until } if until <= now => .Some(.Unanswered)
-            .Active { until } if until <= now => .Some(.Expired)
+            .Active { until: .Some(until) } if until <= now => .Some(.Expired)
             _ => .None
         }
         if next is .Some(state) {
@@ -142,7 +156,7 @@ priv fn leases.Access.allows(access: leases.Access, purpose: leases.Purpose) -> 
     match access {
         .Read => true
         .Run => purpose != leases.Purpose.Read
-        .SignOnce => purpose == leases.Purpose.Sign
+        .SignOnce | .UseSshKeys { .. } => purpose == leases.Purpose.Sign
         .Connect => false
     }
 }

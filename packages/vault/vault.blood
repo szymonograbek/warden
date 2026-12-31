@@ -18,6 +18,17 @@ pub struct Item {
     pub deleted_at: Option<str>
 }
 
+/// Marks an item that Warden keeps for its own use. The person's lists, searches and AutoFill leave it out.
+/// The value says what kind it is.
+pub const INTERNAL_FIELD: str = "Warden internal"
+
+pub fn Item.internal_kind(item: Item) -> Option<str> { item.hidden_field(INTERNAL_FIELD) }
+
+pub fn Item.hidden_field(item: Item, name: str) -> Option<str> {
+    for field in item.fields { if field.name == name && field.value is .Hidden(text) { return .Some(text.clone()) } }
+    .None
+}
+
 @derive(Eq)
 pub enum Content {
     Login(Login)

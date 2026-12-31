@@ -1,0 +1,83 @@
+namespace asks
+
+priv const COPY_KIND: str = "agent copy"
+
+@derive(Copy, Eq, std.Json)
+pub enum Term {
+    Always
+    Once { until: u64 }
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum Need { SignIn, Value }
+
+@derive(Eq, std.Json)
+pub struct Chosen {
+    pub query: str
+    pub need: Need
+    pub at: u64
+}
+
+@derive(Eq, std.Json)
+priv struct CopyData {
+    source: str
+    term: Term
+    chosen: Vec<Chosen> = []
+}
+
+@derive(Eq)
+pub struct Allowed {
+    pub item: vault.Item
+    pub source: str
+    pub term: Term
+    pub is_copy: bool
+    pub chosen: Vec<Chosen> = []
+}
+
+pub fn Term.once(now: u64) -> Term { .Once { until: now + ANSWER_SECONDS + PICK_UP_SECONDS } }
+
+pub fn copy_of(item: vault.Item, term: Term, chosen: Vec<Chosen> = []) -> vault.Item { with_copy_data(as_copied(item), CopyData { source: item.id.clone(), term, chosen: chosen.clone() }) }
+
+priv fn with_copy_data(item: vault.Item, data: CopyData) -> vault.Item {
+    let fields = item.fields.clone()
+    for field in data_fields<CopyData>(COPY_KIND, data) { fields.push(field.clone()) }
+    vault.Item { fields, ..item.clone() }
+}
+
+pub fn Allowed.chosen_for(copy: Allowed, choice: Chosen) -> vault.Item {
+    let chosen = [earlier.clone() for earlier in copy.chosen if !earlier.answers(choice.query, choice.need)]
+    chosen.push(choice.clone())
+    with_copy_data(copy.item, CopyData { source: copy.source.clone(), term: copy.term, chosen })
+}
+
+fn Chosen.answers(chosen: Chosen, query: str, need: Need) -> bool { chosen.need == need && std.text.eq_ignore_ascii_case(chosen.query.trim(), query.trim()) }
+
+/// Only what an agent has a use for, and what doesn't differ between an item and a faithful copy of it.
+priv fn as_copied(item: vault.Item) -> vault.Item {
+    vault.Item {
+        id: "", folder_id: .None, organization_id: .None, favorite: false, reprompt: false, password_history: []
+        created_at: "", revised_at: "", archived_at: .None, deleted_at: .None
+        fields: without_data_fields(item.fields)
+        content: match item.content {
+            .Login(login) => .Login(vault.Login { password_revised_at: .None, passkeys: [], autofill_on_page_load: .None, http_authentication: .None, ..login.clone() })
+            other => other.clone()
+        }
+        ..item.clone()
+    }
+}
+
+pub fn copies_in(internal: [vault.Item]) -> Vec<Allowed> {
+    let found: Vec<Allowed> = []
+    for item in internal {
+        if data_in<CopyData>(item, COPY_KIND) is .Some(data) { found.push(Allowed { item: vault.Item { fields: without_data_fields(item.fields), ..item.clone() }, source: data.source, term: data.term, is_copy: true, chosen: data.chosen }) }
+    }
+    found
+}
+
+pub fn always_allowed(items: [vault.Item], internal: [vault.Item], organization: str) -> Vec<Allowed> {
+    let found = [copy.clone() for copy in copies_in(internal) if copy.term is .Always]
+    for item in items {
+        if item.organization_id == Option<str>.Some(organization.clone()) && item.deleted_at.is_none() { found.push(Allowed { item: item.clone(), source: item.id.clone(), term: .Always, is_copy: false }) }
+    }
+    found
+}

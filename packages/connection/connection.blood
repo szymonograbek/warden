@@ -16,8 +16,10 @@ priv fn http_method(method: session.Method) -> http.Method {
     }
 }
 
-priv fn http_request(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>) -> http.ClientRequest fails { http.InvalidHeader } {
-    let made = http.ClientRequest.new(http_method(request.method), "$address${request.path}").with_max_response_bytes(MAX_REPLY_BYTES)
+priv const SHORT_TIMEOUT: http.ClientTimeout = http.ClientTimeout { connect_ms: 3_000, headers_ms: 5_000, total_ms: 10_000, idle_ms: 5_000 }
+
+priv fn http_request(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>, timeout: http.ClientTimeout) -> http.ClientRequest fails { http.InvalidHeader } {
+    let made = http.ClientRequest.new(http_method(request.method), "$address${request.path}").with_max_response_bytes(MAX_REPLY_BYTES).with_timeout(timeout)
     match request.body {
         .Empty => {}
         .Json(text) | .Form(text) => { made.body = .Text { data: text.clone() } }
@@ -54,12 +56,22 @@ priv fn explain_tls(kind: http.TlsErrorKind, detail: str) -> str {
     }
 }
 
+priv fn exchange(address: str, request: session.Request, platform: session.Platform, access_token: Option<str>, timeout: http.ClientTimeout) -> session.Response needs { http.Client } fails { session.Offline } {
+    let made = try { http_request(address, request, platform, access_token, timeout)? } catch { _ => fail session.Offline { detail: "The request could not be written." } }
+    let reply = try { http.Client.execute(made)? } catch { error => fail session.Offline { detail: explain(error) } }
+    let body = try { std.text.from_utf8_slice(reply.body)? } catch { std.Malformed { .. } => fail session.Offline { detail: "The server sent a reply that could not be read." } }
+    session.Response { status: reply.status, body }
+}
+
 pub layer Https(address: str): session.Server needs { http.Client } {
     fn send(request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline } {
-        let made = try { http_request(address, request, platform, access_token)? } catch { _ => fail session.Offline { detail: "The request could not be written." } }
-        let reply = try { http.Client.execute(made)? } catch { error => fail session.Offline { detail: explain(error) } }
-        let body = try { std.text.from_utf8_slice(reply.body)? } catch { std.Malformed { .. } => fail session.Offline { detail: "The server sent a reply that could not be read." } }
-        session.Response { status: reply.status, body }
+        exchange(address, request, platform, access_token, http.ClientTimeout.default())?
+    }
+}
+
+pub layer HttpsWithShortTimeout(address: str): session.Server needs { http.Client } {
+    fn send(request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response fails { session.Offline } {
+        exchange(address, request, platform, access_token, SHORT_TIMEOUT)?
     }
 }
 

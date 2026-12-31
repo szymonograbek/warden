@@ -50,12 +50,14 @@ pub fn run(home: leases.Home, options: RunOptions) -> u8 needs { std.sys.Fs, std
     let launched = try launch_with(home, lease, wanted, options.command)
     if is_own_lease { let _ = try leases.ask(home, .RevokeLease { lease }) }
     match launched {
-        .Ok(launch) => {
-            let is_at_terminal = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) && std.sys.Stdio.is_tty(2)
-            if is_at_terminal { run_in_terminal(launch)? } else { run_piped(launch, std.sys.Stdio.is_tty(0))? }
-        }
+        .Ok(launch) => start(launch)?
         .Err(problem) => fail move problem
     }
+}
+
+fn start(launch: Launch) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Poll, pty.PtySys, std.os.Libc } fails { leases.Trouble } {
+    let is_at_terminal = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) && std.sys.Stdio.is_tty(2)
+    if is_at_terminal { run_in_terminal(launch)? } else { run_piped(launch, std.sys.Stdio.is_tty(0))? }
 }
 
 priv fn approve_own_run(home: leases.Home, items: Vec<str>, program: str) -> str needs { std.sys.Stdio, std.sys.Tty, std.sys.Unix, std.sys.Net } fails { leases.Trouble } {

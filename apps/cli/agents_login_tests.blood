@@ -1,0 +1,27 @@
+namespace warden
+
+priv const OLD_FORM: str = "-----BEGIN RSA PRIVATE KEY-----\nMAMCAQA=\n-----END RSA PRIVATE KEY-----\n"
+
+priv layer TakesAccounts: session.Server {
+    fn send(request: session.Request, platform: session.Platform, access_token: Option<str>) -> session.Response { session.Response { status: 200, body: "\"leave\"" } }
+}
+
+priv layer Openssl(prints: str): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output { std.sys.Output { status: .Code(0), stdout: prints.clone(), stderr: "" } }
+    fn self_path() -> str { "/warden" }
+    fn pid() -> u32 { 1 }
+    fn kill(pid: u64, sig: i32) {}
+    fn ignore_sigpipe() {}
+    fn exit(code: u8) {}
+}
+
+test "the account is made with whichever openssl is installed" {
+    provide { std.sys.Host, TakesAccounts } { register("agents@example.com", "made-up password")? }
+}
+
+test "a key Warden cannot use is blamed on openssl, not on the server" {
+    for printed in ["", "not a key", OLD_FORM] {
+        let outcome = provide { std.sys.Random.Live, TakesAccounts, Openssl(printed.clone()) } { try register("agents@example.com", "made-up password") }
+        assert outcome is .Err(leases.Trouble { message, .. }) && message.contains("the key that openssl made")
+    }
+}

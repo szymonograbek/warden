@@ -48,6 +48,7 @@ export type ToContent =
   | { kind: 'close_overlay'; ticket: string }
   | { kind: 'offer_save'; ticket: string }
   | { kind: 'fill_waits' }
+  | { kind: 'fill_login'; values: FillValues }
   | { kind: 'reopen_menu' };
 
 /** How `page/passkeys.ts`, which runs among the page's own scripts, talks to the content script. */

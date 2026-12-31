@@ -1,4 +1,4 @@
-namespace warden
+namespace lookup
 
 priv fn item_named(id: str, name: str, move content: vault.Content) -> vault.Item {
     vault.Item {
@@ -56,9 +56,4 @@ test "field names never include values, and empty fields are left out" {
     let names = field_names(login_named("1", "GitHub"))
     let expected: Vec<str> = ["username", "password", "totp", "code"]
     assert names == expected
-}
-
-test "text from other programs cannot move the cursor or reorder what is shown" {
-    assert leases.on_one_line("a\u{1b}[2Jb\nc\u{202e}d", 100) == "a\u{FFFD}[2Jb\u{FFFD}c\u{FFFD}d"
-    assert leases.on_one_line("żółw", 3) == "żół…"
 }
