@@ -67,17 +67,23 @@ priv fn secrets_from_tree(tree: cbor.Value, type: str, data: cbor.Value, format:
 /// The two formats name this part differently: https://github.com/bitwarden/sdk-internal/blob/main/crates/bitwarden-api-api/src/models/cipher_ssh_key_model.rs
 priv fn fingerprint_name(format: ItemFormat) -> str { if format == .Sealed { "fingerprint" } else { "keyFingerprint" } }
 
+priv fn ssh_key_from_tree(data: cbor.Value, format: ItemFormat) -> vault.SshKey fails { Error } {
+    // Vaultwarden keeps a key without keyFingerprint but answers null: https://github.com/dani-garcia/vaultwarden/blob/1.38.0/src/db/models/cipher.rs#L523
+    if data is .Null { fail .Unsupported }
+    vault.SshKey {
+        private_key: text_at(data, "privateKey")?
+        public_key: text_at(data, "publicKey")?
+        fingerprint: text_at(data, fingerprint_name(format))?
+    }
+}
+
 priv fn content_from_tree(type: str, data: cbor.Value, format: ItemFormat) -> vault.Content fails { Error } {
     match type {
         "login" => .Login(login_from_tree(data)?)
         "secureNote" => .Note
         "card" => .Card(card_from_tree(data)?)
         "identity" => .Identity(identity_from_tree(data)?)
-        "sshKey" => .SshKey(vault.SshKey {
-            private_key: text_at(data, "privateKey")?
-            public_key: text_at(data, "publicKey")?
-            fingerprint: text_at(data, fingerprint_name(format))?
-        })
+        "sshKey" => .SshKey(ssh_key_from_tree(data, format)?)
         "bankAccount" => .BankAccount(bank_account_from_tree(data)?)
         "passport" => .Passport(passport_from_tree(data)?)
         "driversLicense" => .DriversLicense(drivers_license_from_tree(data)?)
