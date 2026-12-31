@@ -1,20 +1,28 @@
 namespace screens
 
-struct Probe { model: Model, effects: Vec<Effect> = [] }
+@derive(Copy)
+enum Window { Main, QuickAccess }
+
+struct Probe { model: Model, effects: Vec<Effect> = [], window: Window = .Main }
 
 struct Rig { scene: ui.Scene<Msg>, shell: ui.FakeShell = ui.FakeShell {}, probe: Probe }
 
-fn draw_probe(p: Probe, mut v: ui.View<Msg>) { draw(p.model, mut v) }
+fn draw_probe(p: Probe, mut v: ui.View<Msg>) {
+    match p.window {
+        .Main => draw(p.model, mut v)
+        .QuickAccess => draw_quick(p.model, mut v)
+    }
+}
 
 fn probe_reply(mut p: Probe, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     for effect in update(mut p.model, move msg) { p.effects.push(effect.clone()) }
     cmds
 }
 
-fn Rig.open(move model: Model, width: f32 = 1120.0) -> Rig {
+fn Rig.open(move model: Model, width: f32 = 1120.0, window: Window = .Main) -> Rig {
     let scene = ui.Scene.open<Msg>(4096, width, 720.0)
     scene.prefer(.Instant)
-    let rig = Rig { scene: move scene, probe: Probe { model: move model } }
+    let rig = Rig { scene: move scene, probe: Probe { model: move model, window } }
     rig.paint()
     rig
 }
@@ -109,6 +117,17 @@ test "clicking a row opens it and arrows move from there, also from the search f
     assert chosen(r) == "c"
     r.key(.Up)
     assert chosen(r) == "b"
+}
+
+test "arrows move through Quick Access while its search field has the focus" {
+    let r = Rig.open(three(), QUICK_WIDTH, .QuickAccess)
+    r.send(.Quick(.Toggle))
+    r.input(.Focus { id: FocusTarget.QuickSearch.id() })
+    r.key(.Down)
+    r.key(.Down)
+    assert r.probe.model.quick is .Some(q) && q.chosen == 2
+    r.key(.Up)
+    assert r.probe.model.quick is .Some(q) && q.chosen == 1
 }
 
 test "clicking a value copies it and clicking its eye only reveals it" {

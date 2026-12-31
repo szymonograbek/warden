@@ -11,11 +11,12 @@ pub fn draw_list(mut v: ui.View<Msg>, m: Session, s: Skin, input: InputStyle, sh
     let hides_items = m.unreadable > 0 && m.place == .All
     let list_height = height - BAR_HEIGHT - TITLE_HEIGHT - (if banner { BANNER_HEIGHT } else { 0.0 }) - (if hides_items { UNREADABLE_HEIGHT } else { 0.0 })
     v.col("list", ui.Box { style: v.style(ui.Style { bg: .Some(s.list) }), ..b }) { mut v =>
-        if m.editor is .None && m.overlay is .None {
+        let is_browsing = m.editor is .None && m.overlay is .None
+        if is_browsing {
             v.key(.Down, ui.Mods {}, .Browse(.Step { by: 1, list_height }))
             v.key(.Up, ui.Mods {}, .Browse(.Step { by: -1, list_height }))
         }
-        draw_bar(mut v, m, s, shape)
+        draw_bar(mut v, m, s, shape, is_browsing, list_height)
         draw_title(mut v, m, s, rows)
         if banner { draw_failure(mut v, m, s) }
         if hides_items { draw_unreadable(mut v, m.unreadable, s) }
@@ -24,7 +25,7 @@ pub fn draw_list(mut v: ui.View<Msg>, m: Session, s: Skin, input: InputStyle, sh
     }
 }
 
-priv fn draw_bar(mut v: ui.View<Msg>, m: Session, s: Skin, shape: Shape) {
+priv fn draw_bar(mut v: ui.View<Msg>, m: Session, s: Skin, shape: Shape, is_browsing: bool, list_height: f32) {
     v.row("bar", ui.Box { h: px(BAR_HEIGHT), align: .Center, gap: 4.0, pad: pad(10.0, 0.0) }) { mut v =>
         if shape != .Wide { icon_button(mut v, "places", "Show sidebar", "sidebar.left", s, s.muted, .Browse(.ShowSidebar)) }
         well(mut v, "search", s, s.control_height()) { mut v =>
@@ -32,6 +33,10 @@ priv fn draw_bar(mut v: ui.View<Msg>, m: Session, s: Skin, shape: Shape) {
             v.field("input", "Search", m.query, input_spec(mut v, s, Blank.of(m.query.is_empty()), s.control_height()), { move t => .Browse(.Search(move t)) })
             v.on_key(.Enter, ui.Mods {}, .Browse(.OpenSelected))
             v.on_key(.Escape, ui.Mods {}, .Browse(.Search("")))
+            if is_browsing {
+                v.on_key(.Down, ui.Mods {}, .Browse(.Step { by: 1, list_height }))
+                v.on_key(.Up, ui.Mods {}, .Browse(.Step { by: -1, list_height }))
+            }
             if !m.query.is_empty() { icon_button(mut v, "clear", "Clear search", "xmark.circle.fill", s, s.faint, .Browse(.Search(""))) }
         }
         icon_button(mut v, "new", "New item", "plus", s, s.accent, .Browse(.PickType))
