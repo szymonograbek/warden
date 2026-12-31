@@ -35,7 +35,7 @@ fn session(m: Model) -> Session {
 }
 
 fn typed(text: str) -> ui.FieldChange {
-    ui.FieldChange { operation: .Type, selection: ui.FieldSelection { anchor: 0, caret: 9999 }, text: text.clone() }
+    ui.FieldChange { operation: .Type, selection: ui.doc.Selection { anchor: 0, caret: 9999 }, text: text.clone() }
 }
 
 fn names(s: Session) -> Vec<str> {

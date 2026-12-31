@@ -21,7 +21,7 @@ blood pkg fetch >/dev/null
 ui=$(sed -n '/name: "ui"/,/}/s/.*hash: "blake3:\([^"]*\)".*/\1/p' package.lock | head -1)
 mkdir -p "$out/$sdk"
 blood build bridge --emit staticlib --target "$target" -o "$out/$sdk/libwardenbridge.a"
-ln -sfn "$HOME/.cache/blood/pkgs/$ui" "$out/ui"
+ln -sfn "$HOME/.cache/blood/v1/pkgs/$ui" "$out/ui"
 if [[ $place == mac ]]; then
     blood build "$entry" --emit cdylib --target "$target" -o "$out/$sdk/libwarden.dylib"
     blood build warden.main --target "$target" -o "$out/$sdk/warden"

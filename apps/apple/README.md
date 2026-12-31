@@ -93,7 +93,7 @@ Requests show up as a number in the menu bar, as a notification if you allow it,
 
 ## Test
 
-`blood test apps/apple` covers the shared logic. The tests in `ui_tests` need a throwaway Vaultwarden with the account in `ui_tests/Warden.swift`, and a simulator that trusts its certificate:
+`blood test apps/apple --release` covers the shared logic. The tests in `ui_tests` need a throwaway Vaultwarden with the account in `ui_tests/Warden.swift`, and a simulator that trusts its certificate:
 
 ```sh
 ./build.sh simulator

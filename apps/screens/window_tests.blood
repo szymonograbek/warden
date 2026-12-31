@@ -276,6 +276,7 @@ test "while the sidebar's edge is dragged nothing else answers to the pointer" {
     let .Some(row) = r.scene.rect_of(row_id(1)) else { fail NotFound {} }
     let .Some(grip) = r.scene.rect_of(sidebar_grip()) else { fail NotFound {} }
     let y = row.y + row.h / 2.0
+    r.input(.Move { x: grip.x + 1.0, y })
     r.input(.Down { x: grip.x + 1.0, y })
     r.input(.Move { x: row.x + 100.0, y })
     assert r.scene.hovered() == sidebar_grip()

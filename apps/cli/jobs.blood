@@ -121,7 +121,7 @@ priv fn sign_in(home: leases.Home, account: NewAccount, second_step: Option<leas
         .Some(session.SecondStepCode { step: typed.step.to_session(), code: typed.code.clone(), remember: false })
     } else { .None }
     let device = device(device_id(home)?)
-    let outcome = provide { AccountRoots(new_certificate), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(account.server) } {
+    let outcome = provide { AccountRoots(new_certificate), http.DnsLookup, tls.Unaudited, http.ClientFetch(connection.fetch_config()), connection.Https(account.server) } {
         session.sign_in(account.server, account.email, account.password, device, entered)?
     }
     match outcome {
@@ -157,7 +157,7 @@ priv fn leases.StepKind.to_session(step: leases.StepKind) -> session.SecondStep 
 
 priv fn synced(home: leases.Home, signed_in: session.Session, item_id: str) -> JobResult needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.os.Libc } fails { session.Offline, session.Refusal, session.UnlockError, std.os.Errno, std.sys.IoError } {
     let live = signed_in.clone()
-    provide { AccountRoots(certificate_path(home)?), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(live.account.server) } { live.sync()? }
+    provide { AccountRoots(certificate_path(home)?), http.DnsLookup, tls.Unaudited, http.ClientFetch(connection.fetch_config()), connection.Https(live.account.server) } { live.sync()? }
     save_account(home, live.account)?
     opened(live, item_id)?
 }
@@ -171,7 +171,7 @@ priv fn changed(home: leases.Home, signed_in: session.Session, open: session.Ope
         .Restore(id) => session.restore_from_trash(id)
         .DeleteForever(id) => session.delete_forever(id)
     }
-    let response = provide { AccountRoots(certificate_path(home)?), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(live.account.server) } {
+    let response = provide { AccountRoots(certificate_path(home)?), http.DnsLookup, tls.Unaudited, http.ClientFetch(connection.fetch_config()), connection.Https(live.account.server) } {
         let answered = live.perform(request)?
         live.sync()?
         answered

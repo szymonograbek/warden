@@ -20,7 +20,7 @@ pub fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Ra
     let runner = ui.app.Runner.open<Window, screens.Msg>()
     defer runner.close()
     let spec = ui.app.WindowSpec {
-        kind: .Standard { initial_size: ui.app.Size { w: 1120.0, h: 720.0 }, min: .Some(ui.app.Size { w: 360.0, h: 480.0 }) }
+        kind: .Standard { initial_size: ui.Size { w: 1120.0, h: 720.0 }, min: .Some(ui.Size { w: 360.0, h: 480.0 }) }
         theme, screen_share_private: true, capacity: 4096
     }
     while runner.next(

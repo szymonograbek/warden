@@ -1,7 +1,7 @@
 namespace screens
 
 fn change(operation: ui.FieldOperation, from: u64, to: u64, text: str = "") -> ui.FieldChange {
-    ui.FieldChange { operation, selection: ui.FieldSelection { anchor: from, caret: to }, text: text.clone() }
+    ui.FieldChange { operation, selection: ui.doc.Selection { anchor: from, caret: to }, text: text.clone() }
 }
 
 test "a hidden field shows one bullet for each character and edits the real text" {

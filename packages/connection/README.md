@@ -3,7 +3,7 @@
 Sends `session` requests over HTTPS.
 
 ```blood
-provide { http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https("https://vault.example.com") } {
+provide { http.DnsLookup, tls.Unaudited, http.ClientFetch(connection.fetch_config()), connection.Https("https://vault.example.com") } {
     let outcome = session.sign_in(address, email, password, device, .None)?
 }
 ```
