@@ -11,12 +11,12 @@ priv const LONGEST_SLEEP_SECONDS: u64 = 30
 priv const READ_BYTES: u64 = 64 * 1024
 priv const SECOND_NS: u64 = 1_000_000_000
 
-priv enum WireKind {
+enum WireKind {
     Client
     Ssh(ssh.AgentRequests)
 }
 
-priv struct Wire {
+struct Wire {
     connection: u64
     socket: std.os.Fd
     kind: WireKind
@@ -183,7 +183,7 @@ priv fn hear(mut agent: Agent, mut wires: Vec<Wire>, connection: u64, is_readabl
     }
 }
 
-priv fn Wire.read(mut wire: Wire, now: u64) needs { std.sys.Net } {
+fn Wire.read(mut wire: Wire, now: u64) needs { std.sys.Net } {
     try {
         let count = std.sys.Net.recv_upto(wire.socket, mut wire.received, READ_BYTES)?
         if count == 0 { wire.is_finished = true }
@@ -209,7 +209,7 @@ priv fn Wire.write(mut wire: Wire) needs { std.sys.Net } {
     wire.sent = 0
 }
 
-priv fn answer_next(mut agent: Agent, mut wire: Wire, now: u64) needs { std.sys.Random, std.sys.Fs, std.sys.Process, DarwinProcesses } {
+fn answer_next(mut agent: Agent, mut wire: Wire, now: u64) needs { std.sys.Random, std.sys.Fs, std.sys.Process, DarwinProcesses } {
     while !wire.is_waiting_for_answer && !wire.is_finished {
         let is_asked = match wire.kind {
             .Client => ask_from_client(mut agent, mut wire, now)
@@ -243,20 +243,18 @@ priv fn ask_from_client(mut agent: Agent, mut wire: Wire, now: u64) -> bool need
 }
 
 priv fn ask_from_ssh(mut agent: Agent, mut wire: Wire, now: u64) -> bool needs { std.sys.Random } {
-    if wire.kind is .Ssh(requests) {
-        requests.push(wire.received)
-        wire.received.clear()
-        let next = requests.next() catch { ssh.BadFrameLength { .. } => {
-            wire.is_finished = true
-            return false
-        } }
-        let .Some(request) = next else { return false }
-        if (try new_lease_id()) is .Ok(lease_id) {
-            agent.ask_ssh(wire.connection, wire.requester, request, now, lease_id)
-            return true
-        }
-        wire.is_finished = true
+    let .Ssh(held) = wire.kind else { return false }
+    let requests = held.clone()
+    requests.push(wire.received)
+    wire.received.clear()
+    let next = try requests.next()
+    wire.kind = .Ssh(move requests)
+    if next is .Ok(.None) { return false }
+    if next is .Ok(.Some(request)) && (try new_lease_id()) is .Ok(lease_id) {
+        agent.ask_ssh(wire.connection, wire.requester, request, now, lease_id)
+        return true
     }
+    wire.is_finished = true
     false
 }
 
@@ -302,7 +300,7 @@ priv fn without_finished(mut agent: Agent, move wires: Vec<Wire>, mut poller: st
     kept
 }
 
-priv fn close_wire(move wire: Wire) needs { std.sys.Net } {
+fn close_wire(move wire: Wire) needs { std.sys.Net } {
     let Wire { socket, received, to_send, .. } = move wire
     received.zeroize()
     to_send.zeroize()
