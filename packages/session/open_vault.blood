@@ -4,6 +4,7 @@ namespace session
 @derive(Eq)
 pub struct UnreadableItem {
     pub id: str
+    pub name: Option<str>
     pub reason: bitwarden.Error
 }
 
@@ -99,7 +100,7 @@ pub fn OpenVault.read(move user_key: bitwarden.SymmetricKey, sync: str) -> OpenV
         let .Some(id) = text_in(entry, "id") else { fail .Unreadable }
         match (try keys.open_item(entry)) {
             .Ok(item) => if item.internal_kind().is_some() { internal.push(item) } else { items.push(item) }
-            .Err(reason) => unreadable.push(UnreadableItem { id: id.clone(), reason })
+            .Err(reason) => unreadable.push(UnreadableItem { id: id.clone(), name: try keys.item_name(entry), reason })
         }
         stored.insert(id, entry.clone())
     }

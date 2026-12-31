@@ -60,7 +60,7 @@ pub fn print_status(home: leases.Home, status: leases.AgentStatus, as_json: bool
     print("Server:  ${status.server}")?
     print("Account: ${leases.on_one_line(status.email, 200)}")?
     print("Vault:   ${unlocked_text(status, unix_now())}")?
-    if status.unreadable > 0 { print("         ${status.unreadable} items cannot be read by this version.")? }
+    if status.unreadable > 0 { print("         On the server but not listed, because Warden can't open them: ${status.unreadable}. They stay there untouched.")? }
     print("Leases:  ${status.active_leases} active, ${status.waiting_leases} waiting for approval")?
     print("Log:     ${home.audit_file()}")?
 }

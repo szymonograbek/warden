@@ -381,8 +381,16 @@ priv fn Agent.items(agent: Agent) -> [vault.Item] from { agent } fails { leases.
 
 priv fn Agent.item(agent: Agent, wanted: str) -> vault.Item fails { leases.Trouble } {
     let items = agent.items()?
-    lookup.find_item(items_in(items, false), wanted) catch { problem => fail leases.trouble(.Other, problem.explain()) }
+    lookup.find_item(items_in(items, false), wanted) catch { problem => fail leases.trouble(.Other, if problem is .NoItem { .. } && agent.cannot_open(wanted) { cannot_open_text(wanted) } else { problem.explain() }) }
 }
+
+priv fn Agent.cannot_open(agent: Agent, wanted: str) -> bool {
+    let .Some(held) = agent.unlocked else { return false }
+    for item in held.open.unreadable { if item.id == wanted || item.name == Option<str>.Some(wanted.clone()) { return true } }
+    false
+}
+
+priv fn cannot_open_text(wanted: str) -> str { "\"$wanted\" is on the server, but Warden can't open what the server sends for it. Warden leaves it there untouched." }
 
 priv fn Agent.item_or_trashed(agent: Agent, wanted: str) -> vault.Item fails { leases.Trouble } {
     match (try agent.item(wanted)) {

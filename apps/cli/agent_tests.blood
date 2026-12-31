@@ -587,3 +587,17 @@ test "whatever happens, an app signs without asking only when it was allowed sin
         agent.stop("end")
     }
 }
+
+test "asking for an item that Warden cannot open says that it is on the server" {
+    let agent = unlocked_agent([])?
+    let .Some(held) = agent.unlocked else {
+        assert false
+        return
+    }
+    held.open.unreadable = [session.UnreadableItem { id: "k", name: .Some("Laptop"), reason: .Unsupported }]
+    agent.unlocked = .Some(held)
+    agent.asked(PROGRAM, .ShowItem { item: "Laptop" })
+    assert agent.only_reply()? is .Failed { message, .. } && message.contains("is on the server")
+    agent.asked(PROGRAM, .ShowItem { item: "Desk" })
+    assert agent.only_reply()? is .Failed { message, .. } && message.contains("No item is named")
+}
