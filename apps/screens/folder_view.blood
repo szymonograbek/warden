@@ -56,12 +56,13 @@ priv fn draw_item_answer(mut v: ui.View<Msg>, m: Session, r: ItemRequest, p: Pag
 
 fn draw_item_search(mut v: ui.View<Msg>, m: Session, r: ItemRequest, search: ItemSearch, p: Page) {
     let s = p.s
-    v.key(.Down, ui.Mods {}, .Agents(.StepFound(1)))
-    v.key(.Up, ui.Mods {}, .Agents(.StepFound(-1)))
+    let arrows = Arrows { down: .Agents(.StepFound(1)), up: .Agents(.StepFound(-1)) }
+    v.key(.Down, ui.Mods {}, arrows.down.clone())
+    v.key(.Up, ui.Mods {}, arrows.up.clone())
     request_box(mut v, "request", r.title(), r.origin(p.now), s) { mut v =>
         exactly(mut v, "query", "It asks for", r.query, p)
         v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            search_field(mut v, "search", "Search your vault", search.query, s, { move t => .Agents(.SearchItems(move t)) }, .Agents(.PickFound), .Agents(.CloseItemSearch))
+            search_field(mut v, "search", "Search your vault", search.query, s, { move t => .Agents(.SearchItems(move t)) }, .Agents(.PickFound), .Agents(.CloseItemSearch), .Some(arrows))
             button(mut v, "close", "Cancel", .Quiet, s, .Agents(.CloseItemSearch))
         }
         if !search.query.trim().is_empty() { draw_found_items(mut v, m, search, s) }

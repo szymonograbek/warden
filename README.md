@@ -73,9 +73,11 @@ Warden is a personal project. It has its own cryptography, written in Blood, and
 
 ## For developers
 
-Everything except the thin layers that Apple and Chrome require is written in [Blood](https://github.com/anomalyco/blood). `packages/` holds the parts, most of them usable in other projects, and `apps/` holds what you run. [How it fits together](docs/architecture.md).
+Everything except the thin layers that Apple and Chrome require is written in [Blood](https://github.com/anomalyco/blood). `packages/` holds the parts, most of them usable in other projects, and `apps/` holds what you run. [How it fits together](docs/architecture.md). It needs Blood 0.0.28.
 
 ```sh
 blood check
 blood test --all-reaching
 ```
+
+Blood 0.0.28 links the tests of `apps/apple` together with calls into Apple's frameworks that they never make, and refuses them. Test with `--release` on a Mac and with `BLOOD_TEST_CC=clang` on Linux.

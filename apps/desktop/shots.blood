@@ -12,7 +12,7 @@ struct Shot {
     hover: Option<ui.Size> = .None
 }
 
-priv fn typed(text: str) -> ui.FieldChange { ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } }
+priv fn typed(text: str) -> ui.FieldChange { ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: text.clone() } }
 
 priv fn opened(id: str) -> Vec<screens.Msg> { [.Browse(.Open(id.clone()))] }
 

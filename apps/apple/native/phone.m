@@ -9,7 +9,6 @@
 enum { CAME_BACK = 1, THEME_CHANGED = 2, SWIPED_BACK = 3 };
 typedef NS_ENUM(NSUInteger, Typing) { TypingNothing, TypingText, TypingAddress, TypingEmail, TypingDigits, TypingSecret };
 
-/// Blood's view plus what an iPhone app needs around it: a real keyboard, paste, coasting and swiping back.
 @interface WardenSurface : BloodSurface <UIKeyInput, UIEditMenuInteractionDelegate>
 @end
 
@@ -17,9 +16,6 @@ static __weak WardenSurface *shown;
 
 @implementation WardenSurface {
     Typing _typing;
-    CADisplayLink *_coast;
-    CGFloat _speed;
-    CFTimeInterval _moved;
     UIEditMenuInteraction *_menu;
 }
 
@@ -98,42 +94,21 @@ static __weak WardenSurface *shown;
     if (pan.state == UIGestureRecognizerStateEnded && [pan translationInView:self].x > 50) [self tell:SWIPED_BACK];
 }
 
+/// In a list that Blood doesn't scroll itself, the touch that stops it would also press a row: https://github.com/anomalyco/blood/issues/7285
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    BOOL coasting = _coast != nil;
-    [self stopCoasting];
-    _speed = 0;
+    BOOL coasting = self.flingActive;
     [super touchesBegan:touches withEvent:event];
     if (!coasting) return;
     self.dragging = YES;
     [self point:UI_EV_BLUR at:self.origin];
 }
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    CGFloat before = self.previous.y;
-    [super touchesMoved:touches withEvent:event];
-    CFTimeInterval now = CACurrentMediaTime();
-    if (self.dragging && now > _moved) _speed = 0.4 * _speed + 0.6 * (self.previous.y - before) / MAX(now - _moved, 0.004);
-    _moved = now;
-}
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    BOOL dragged = self.dragging;
     [super touchesEnded:touches withEvent:event];
     [self settleKeyboard];
-    if (!dragged || fabs(_speed) < 80 || CACurrentMediaTime() - _moved > 0.08) return;
-    _coast = [CADisplayLink displayLinkWithTarget:self selector:@selector(coast:)];
-    [_coast addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesCancelled:touches withEvent:event];
     [self settleKeyboard];
-}
-- (void)coast:(CADisplayLink *)link {
-    [self send:Scroll mods:0 a:0 b:fixed(_speed * link.duration) text:nil];
-    _speed *= pow(UIScrollViewDecelerationRateNormal, link.duration * 1000);
-    if (fabs(_speed) < 20) [self stopCoasting];
-}
-- (void)stopCoasting {
-    [_coast invalidate];
-    _coast = nil;
 }
 @end
 

@@ -56,6 +56,18 @@ test "an SSH key saved in the classic format has the names that Bitwarden's API 
     }
 }
 
+test "an SSH key whose contents the server withholds is refused, so that no edit replaces them with nothing" {
+    provide { std.sys.Random.Live } {
+        let keys = unlocked()?
+        let ssh_key = item("Laptop", "", .SshKey(vault.SshKey { private_key: "private", public_key: "public", fingerprint: "SHA256:print" }))
+        let request = keys.create_item_request(ssh_key, .Classic)?
+        let start = request.find("\"sshKey\":")? + 9
+        let end = request.find_from("}", start)? + 1
+        let withheld: str = "${request[0..start].clone()}null${request[end..request.len()].clone()}"
+        assert (try keys.open_item(stored(withheld, ssh_key)?)) is .Err(.Unsupported)
+    }
+}
+
 test "editing keeps the item's key and format" {
     provide { std.sys.Random.Live } {
         let keys = unlocked()?

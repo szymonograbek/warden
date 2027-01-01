@@ -167,7 +167,7 @@ priv fn Phone.frame(mut phone: Phone, handle: u64) needs { ui.WindowHost, Native
         if node.label_len == 0 && sem.role is .Button { node = ui.engine.A11yNode { label_at: node.value_at, label_len: node.value_len, value_len: 0, ..node } }
         if node.label_len > 0 { nodes.push(node) }
     }
-    let _ = NativePhone.show_names(handle, nodes.view_of(), [], window.a11y.curr.bytes.view_of(), window.focused().bits, 0)
+    let _ = NativePhone.show_names(handle, nodes.view_of(), [], window.a11y.curr.name_bytes(), window.focused().bits, 0)
 }
 
 priv fn Phone.carry_out(mut phone: Phone) -> Option<screens.FocusTarget> needs { apple.NativeSys } {

@@ -64,7 +64,7 @@ priv fn draw_edge(mut v: ui.View<Msg>, key: str, s: Skin) { v.rect(key, ui.Box {
 
 priv fn draw_panes(mut v: ui.View<Msg>, m: Session, environment: Environment, p: Page) {
     let width = v.width()
-    let at = v.spring("pane", m.shown_pane().position(), ui.motion.GLIDE)
+    let at = v.spring("pane", m.shown_pane().position(), motion.GLIDE)
     let last = std.f32.ceil(at)
     let pane_box = ui.Box { w: px(width), h: .Fill, pad: ui.Insets { top: environment.insets.top } }
     v.row("body", ui.Box { w: px(width * (1.0 + last - at)), h: .Fill, justify: .End }) { mut v =>

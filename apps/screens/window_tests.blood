@@ -1,20 +1,28 @@
 namespace screens
 
-struct Probe { model: Model, effects: Vec<Effect> = [] }
+@derive(Copy)
+enum Window { Main, QuickAccess }
+
+struct Probe { model: Model, effects: Vec<Effect> = [], window: Window = .Main }
 
 struct Rig { scene: ui.Scene<Msg>, shell: ui.FakeShell = ui.FakeShell {}, probe: Probe }
 
-fn draw_probe(p: Probe, mut v: ui.View<Msg>) { draw(p.model, mut v) }
+fn draw_probe(p: Probe, mut v: ui.View<Msg>) {
+    match p.window {
+        .Main => draw(p.model, mut v)
+        .QuickAccess => draw_quick(p.model, mut v)
+    }
+}
 
 fn probe_reply(mut p: Probe, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     for effect in update(mut p.model, move msg) { p.effects.push(effect.clone()) }
     cmds
 }
 
-fn Rig.open(move model: Model, width: f32 = 1120.0) -> Rig {
+fn Rig.open(move model: Model, width: f32 = 1120.0, window: Window = .Main) -> Rig {
     let scene = ui.Scene.open<Msg>(4096, width, 720.0)
     scene.prefer(.Instant)
-    let rig = Rig { scene: move scene, probe: Probe { model: move model } }
+    let rig = Rig { scene: move scene, probe: Probe { model: move model, window } }
     rig.paint()
     rig
 }
@@ -107,6 +115,20 @@ test "an item for an agent is found by typing in the request, and the page is wh
     assert r.probe.effects == [.Allow { request_id: "two", item_id: "c", always: false }]
 }
 
+test "arrows move through the items found for an agent while the search field has the focus" {
+    let r = Rig.open(three())
+    r.send(.Browse(.Show(.Agents)))
+    r.send(.Host(.FolderChanged(AgentsFolder { requests: [ItemRequest { id: "one", machine: "lab", query: "quartz.example", reason: "", asked_at: NOW, purpose: .Fill, choices: [] }] })))
+    r.send(.Agents(.OpenItemSearch("one")))
+    r.input(.Focus { id: FocusTarget.ItemSearch.id() })
+    r.input(.Commit { text: "e" })
+    r.key(.Down)
+    r.key(.Down)
+    assert session(r.probe.model).item_search is .Some(search) && search.chosen == 2
+    r.key(.Up)
+    assert session(r.probe.model).item_search is .Some(search) && search.chosen == 1
+}
+
 test "typing a master password and pressing Enter unlocks" {
     let r = Rig.open(locked())
     r.input(.Focus { id: FocusTarget.Password.id() })
@@ -133,6 +155,17 @@ test "clicking a row opens it and arrows move from there, also from the search f
     assert chosen(r) == "c"
     r.key(.Up)
     assert chosen(r) == "b"
+}
+
+test "arrows move through Quick Access while its search field has the focus" {
+    let r = Rig.open(three(), QUICK_WIDTH, .QuickAccess)
+    r.send(.Quick(.Toggle))
+    r.input(.Focus { id: FocusTarget.QuickSearch.id() })
+    r.key(.Down)
+    r.key(.Down)
+    assert r.probe.model.quick is .Some(q) && q.chosen == 2
+    r.key(.Up)
+    assert r.probe.model.quick is .Some(q) && q.chosen == 1
 }
 
 test "clicking a value copies it and clicking its eye only reveals it" {
@@ -300,6 +333,7 @@ test "while the sidebar's edge is dragged nothing else answers to the pointer" {
     let .Some(row) = r.scene.rect_of(row_id(1)) else { fail NotFound {} }
     let .Some(grip) = r.scene.rect_of(sidebar_grip()) else { fail NotFound {} }
     let y = row.y + row.h / 2.0
+    r.input(.Move { x: grip.x + 1.0, y })
     r.input(.Down { x: grip.x + 1.0, y })
     r.input(.Move { x: row.x + 100.0, y })
     assert r.scene.hovered() == sidebar_grip()

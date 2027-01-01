@@ -95,7 +95,7 @@ Warden opens by itself when you log in, without showing its window, so that `ssh
 
 ## Test
 
-`blood test apps/apple` covers the shared logic. The tests in `ui_tests` need a throwaway Vaultwarden with the account in `ui_tests/Warden.swift`, and a simulator that trusts its certificate:
+`blood test apps/apple --release` covers the shared logic. The tests in `ui_tests` need a throwaway Vaultwarden with the account in `ui_tests/Warden.swift`, and a simulator that trusts its certificate:
 
 ```sh
 ./build.sh simulator

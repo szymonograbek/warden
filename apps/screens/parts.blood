@@ -108,12 +108,18 @@ pub fn input_spec(mut v: ui.View<Msg>, s: Skin, blank: Blank, height: f32, face:
     ui.FieldSpec { h: px(height), style }
 }
 
-pub fn search_field(mut v: ui.View<Msg>, key: str, hint: str, query: str, s: Skin, search: (move str) -> Msg, move enter: Msg, move escape: Msg) {
+pub struct Arrows { pub down: Msg, pub up: Msg }
+
+pub fn search_field(mut v: ui.View<Msg>, key: str, hint: str, query: str, s: Skin, search: (move str) -> Msg, move enter: Msg, move escape: Msg, arrows: Option<Arrows>) {
     well(mut v, key, s, s.control_height()) { mut v =>
         symbol(mut v, "icon", "magnifyingglass", s.pt(16.0), s.pt(12.0), s.faint)
         v.field("input", hint, query, input_spec(mut v, s, Blank.of(query.is_empty()), s.control_height()), { move t => search(move t) })
         v.on_key(.Enter, ui.Mods {}, enter.clone())
         v.on_key(.Escape, ui.Mods {}, escape.clone())
+        if arrows is .Some(a) {
+            v.on_key(.Down, ui.Mods {}, a.down.clone())
+            v.on_key(.Up, ui.Mods {}, a.up.clone())
+        }
         if !query.is_empty() { icon_button(mut v, "clear", "Clear search", "xmark.circle.fill", s, s.faint, search("")) }
     }
 }

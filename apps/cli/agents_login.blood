@@ -17,7 +17,7 @@ pub fn log_agents_in(home: leases.Home, login: AgentsLogin) needs { std.sys.Fs, 
     let device = agents_device(home)?
     let password = type_secret("Password of ${login.email}, or a new one to make the account: ")?
     defer std.text.zeroize(mut password)
-    provide { AccountRoots(agents_certificate(home)), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(server) } {
+    provide { AccountRoots(agents_certificate(home)), http.DnsLookup, tls.Unaudited, http.ClientFetch(connection.fetch_config()), connection.Https(server) } {
         let live = signed_in_or_registered(server, login.email, password, device)?
         let folder = AgentsFolder.signed_in(live, unix_now())?
         folder.save(home)?

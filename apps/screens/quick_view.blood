@@ -47,6 +47,8 @@ priv fn draw_quick_search(mut v: ui.View<Msg>, m: Session, quick: Quick, s: Skin
             symbol(mut v, "icon", "magnifyingglass", 22.0, 18.0, s.faint)
             v.field("input", "Search Warden", quick.query, input_spec(mut v, s, Blank.of(quick.query.is_empty()), 40.0, ui.FACE_REGULAR, 20.0), { move t => .Quick(.Search(move t)) })
             v.on_key(.Enter, ui.Mods {}, .Quick(.CopyMain))
+            v.on_key(.Down, ui.Mods {}, .Quick(.Step(1)))
+            v.on_key(.Up, ui.Mods {}, .Quick(.Step(-1)))
             v.on_key(.Escape, ui.Mods {}, .Quick(.Close))
         }
         divider(mut v, "line", s)

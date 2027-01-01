@@ -22,7 +22,7 @@ pub fn ask_for_secret(home: leases.Home, options: AskOptions) -> u8 needs { std.
     if wish is .Fill { .. } { require_browser(home)? }
     let folder = AgentsFolder.stored(home)?
     let machine = std.sys.Env.hostname() ?? "a computer"
-    let outcome = provide { AccountRoots(agents_certificate(home)), http.DnsLookup, http.ClientFetch(connection.fetch_config()), connection.Https(folder.server()) } {
+    let outcome = provide { AccountRoots(agents_certificate(home)), http.DnsLookup, tls.Unaudited, http.ClientFetch(connection.fetch_config()), connection.Https(folder.server()) } {
         folder.read()?
         mark_transcripts(mut folder, machine)?
         folder.save(home)?

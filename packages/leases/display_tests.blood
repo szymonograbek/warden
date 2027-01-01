@@ -1,0 +1,6 @@
+namespace leases
+
+test "text from other programs cannot move the cursor or reorder what is shown" {
+    assert on_one_line("a\u{1b}[2Jb\nc\u{202e}d", 100) == "a\u{FFFD}[2Jb\u{FFFD}c\u{FFFD}d"
+    assert on_one_line("żółw", 3) == "żół…"
+}

@@ -33,7 +33,7 @@ priv fn explain(error: http.ClientError) -> str {
     match error {
         .Request { kind, .. } => match kind {
             .Dns { host, .. } => "There is no server called $host."
-            .Connect { .. } => "The server did not answer."
+            .Connect { .. } | .PrivateAddress { .. } => "The server did not answer."
             .Tls { kind, detail } => explain_tls(kind, detail)
             .Timeout { .. } => "The server took too long to answer."
             .Insecure => "The server's address must start with https://."

@@ -11,6 +11,13 @@ priv fn json_flag(json: std.json.Value, name: str) -> bool {
     if json.get_view(name) is .Some(value) { value.as_bool() ?? false } else { false }
 }
 
+pub fn Keys.item_name(keys: Keys, stored: std.json.Value) -> str fails { Error } {
+    if sealed_container(stored).is_some() { fail .Unsupported }
+    let owner = owner_key(keys, json_optional_text(stored, "organizationId")?)?
+    let item_key = if json_optional_text(stored, "key")? is .Some(own) { owner.unwrap_key(own)? } else { owner }
+    item_key.open_text(json_text(stored, "name")?)?
+}
+
 pub fn Keys.open_item(keys: Keys, stored: std.json.Value) -> vault.Item fails { Error } {
     let organization_id = json_optional_text(stored, "organizationId")?
     let owner = owner_key(keys, organization_id)?
